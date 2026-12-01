@@ -1,0 +1,176 @@
+import { z } from "zod";
+import { getDataSource } from "@/data/dataSources";
+import { getActionManifest, registeredActionNames } from "@/manifests/actionCatalog";
+import { componentCatalog } from "@/manifests/componentCatalog";
+import {
+  getBindablePathsForSource,
+  isDeclaredDataSourcePath,
+  isRegisteredDataSource,
+} from "@/manifests/dataSourceCatalog";
+import { readDataPath } from "@/runtime/BindingEngine";
+import { ALLOWED_EVENT_ARG_REFS } from "@/runtime/EventEngine";
+import type { UISchema, UISchemaComponent } from "@/schema/uiSchema";
+
+/**
+ * UI Schema 语义校验结果。
+ */
+export interface SchemaSemanticValidationResult {
+  success: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+function validateProps(
+  comp: UISchemaComponent,
+  manifest: (typeof componentCatalog)[string],
+  errors: string[],
+): void {
+  for (const key of Object.keys(comp.props)) {
+    if (!manifest.props[key]) {
+      errors.push(
+        `组件 ${comp.id} (${comp.type}): props."${key}" 不是合法 Prop，参见组件 Manifest`,
+      );
+    }
+  }
+
+  for (const [propName, propDef] of Object.entries(manifest.props)) {
+    if (propDef.required && propDef.bindable) {
+      const bound = comp.bindings?.[propName];
+      if (!bound && !(propName in comp.props)) {
+        errors.push(
+          `组件 ${comp.id}: 必填且可绑定 Prop "${propName}" 需在 bindings 或 props 中提供`,
+        );
+      }
+    } else if (propDef.required && !propDef.bindable) {
+      if (!(propName in comp.props)) {
+        errors.push(`组件 ${comp.id}: 缺少必填 Prop "${propName}"`);
+      }
+    }
+  }
+}
+
+function validateBindings(comp: UISchemaComponent, errors: string[]): void {
+  const manifest = componentCatalog[comp.type];
+  if (!manifest || !comp.bindings) return;
+
+  for (const [propKey, binding] of Object.entries(comp.bindings)) {
+    const propManifest = manifest.props[propKey];
+    if (!propManifest) {
+      errors.push(
+        `组件 ${comp.id}: bindings."${propKey}" 不是合法 Prop（metric-card 用 value 而非 data；data-table 用 selectedRowId 而非 selectedRow）`,
+      );
+      continue;
+    }
+    if (!propManifest.bindable) {
+      errors.push(`组件 ${comp.id}: Prop "${propKey}" 不允许通过 bindings 绑定，应放在 props`);
+      continue;
+    }
+    if (!isRegisteredDataSource(binding.source)) {
+      errors.push(
+        `组件 ${comp.id}: 数据源 "${binding.source}" 不存在（合法名称见 GET /api/harness/data-sources）`,
+      );
+      continue;
+    }
+    if (!isDeclaredDataSourcePath(binding.source, binding.path)) {
+      const allowed = getBindablePathsForSource(binding.source).join(", ");
+      errors.push(
+        `组件 ${comp.id}: ${binding.source}.${binding.path} 不是合法 path（可选: ${allowed || "无"}）`,
+      );
+      continue;
+    }
+
+    const root = getDataSource(binding.source);
+    const read = readDataPath(root, binding.path);
+    if (!read.ok) {
+      errors.push(`组件 ${comp.id}: 无法读取 ${binding.source}.${binding.path}: ${read.error}`);
+    }
+  }
+}
+
+function validateEventRefs(
+  comp: UISchemaComponent,
+  errors: string[],
+): void {
+  const manifest = componentCatalog[comp.type];
+  if (!manifest?.events || !comp.events) return;
+
+  for (const [eventName, eventCfg] of Object.entries(comp.events)) {
+    if (!manifest.events[eventName]) {
+      errors.push(`组件 ${comp.id}: 事件 "${eventName}" 未在组件 Manifest 中声明`);
+      continue;
+    }
+    if (!registeredActionNames.has(eventCfg.action)) {
+      errors.push(`组件 ${comp.id}: Action "${eventCfg.action}" 未注册`);
+      continue;
+    }
+
+    const actionManifest = getActionManifest(eventCfg.action);
+    if (!actionManifest) continue;
+
+    const args = eventCfg.args ?? {};
+    for (const [paramKey, raw] of Object.entries(args)) {
+      if (!(paramKey in actionManifest.params)) {
+        errors.push(`组件 ${comp.id}: Action ${eventCfg.action} 不存在参数 "${paramKey}"`);
+      }
+      if (typeof raw === "string" && raw.startsWith("$event")) {
+        if (!ALLOWED_EVENT_ARG_REFS.has(raw)) {
+          errors.push(`组件 ${comp.id}: 不支持的事件参数引用 "${raw}"`);
+        }
+      }
+    }
+
+    for (const [paramKey, paramDef] of Object.entries(actionManifest.params)) {
+      if (paramDef.required && !(paramKey in args)) {
+        errors.push(
+          `组件 ${comp.id}: 事件 ${eventName} 缺少 Action 必填参数 "${paramKey}"`,
+        );
+      }
+    }
+  }
+}
+
+function validateColumns(comp: UISchemaComponent, errors: string[]): void {
+  if (comp.type !== "data-table") return;
+  const columns = comp.props.columns;
+  if (!Array.isArray(columns)) {
+    errors.push(`组件 ${comp.id}: columns 必须为数组`);
+    return;
+  }
+  const columnSchema = z.array(
+    z.object({
+      field: z.string().min(1),
+      label: z.string().min(1),
+    }),
+  );
+  const parsed = columnSchema.safeParse(columns);
+  if (!parsed.success) {
+    errors.push(`组件 ${comp.id}: columns 须为 { field, label }[]`);
+  }
+}
+
+/**
+ * 在 Zod 结构校验之后，进行契约一致性语义校验。
+ */
+export function validateUISchemaSemantics(schema: UISchema): SchemaSemanticValidationResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  for (const comp of schema.components) {
+    const manifest = componentCatalog[comp.type];
+    if (!manifest) {
+      errors.push(`组件 ${comp.id}: type "${comp.type}" 未在 ComponentRegistry / Manifest 注册`);
+      continue;
+    }
+
+    validateProps(comp, manifest, errors);
+    validateBindings(comp, errors);
+    validateEventRefs(comp, errors);
+    validateColumns(comp, errors);
+  }
+
+  return {
+    success: errors.length === 0,
+    errors,
+    warnings,
+  };
+}

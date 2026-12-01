@@ -1,0 +1,65 @@
+import { z } from "zod";
+import { uiState } from "@/data/mockData";
+
+/**
+ * Action 定义：Zod 参数校验 + 执行函数。
+ */
+/**
+ * Action 定义：Zod 参数校验 + 执行函数（execute 入参由 EventEngine safeParse 后传入）。
+ */
+export interface ActionDefinition {
+  schema: z.ZodType;
+  execute: (params: unknown) => void;
+}
+
+/** setSatelliteTypeFilter 参数 */
+const setSatelliteTypeFilterParams = z.object({
+  type: z.string().min(1, "type 不能为空"),
+});
+
+/** selectSatellite 参数 */
+const selectSatelliteParams = z.object({
+  id: z.string().min(1, "id 不能为空"),
+});
+
+/** clearSatelliteFilter 无参数 */
+const clearSatelliteFilterParams = z.object({});
+
+type SetSatelliteTypeFilterParams = z.infer<typeof setSatelliteTypeFilterParams>;
+type SelectSatelliteParams = z.infer<typeof selectSatelliteParams>;
+
+/**
+ * 已注册的 Action 表；未出现在此表中的 action 名称一律拒绝执行。
+ */
+export const actionRegistry: Record<string, ActionDefinition> = {
+  setSatelliteTypeFilter: {
+    schema: setSatelliteTypeFilterParams,
+    execute(params: unknown) {
+      const { type } = params as SetSatelliteTypeFilterParams;
+      uiState.selectedType = type;
+    },
+  },
+  selectSatellite: {
+    schema: selectSatelliteParams,
+    execute(params: unknown) {
+      const { id } = params as SelectSatelliteParams;
+      uiState.selectedSatelliteId = id;
+    },
+  },
+  clearSatelliteFilter: {
+    schema: clearSatelliteFilterParams,
+    execute(_params: unknown) {
+      uiState.selectedType = null;
+      uiState.selectedSatelliteId = null;
+    },
+  },
+};
+
+/**
+ * 按名称查找 Action。
+ *
+ * @param actionName - Schema events 中的 action 字段
+ */
+export function resolveAction(actionName: string): ActionDefinition | undefined {
+  return actionRegistry[actionName];
+}

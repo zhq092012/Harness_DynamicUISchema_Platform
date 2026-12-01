@@ -1,0 +1,46 @@
+/**
+ * DataSource Manifest：与 src/data/dataSources.ts 注册表一致。
+ */
+export const dataSourceManifest = {
+  version: "1.0",
+  sources: [
+    {
+      id: "satelliteOverview",
+      name: "卫星态势概览",
+      description: "MetricCard 数值",
+      fields: [
+        { path: "total", type: "number", bindable: true },
+        { path: "normal", type: "number", bindable: true },
+        { path: "abnormal", type: "number", bindable: true },
+        { path: "coverage", type: "number", bindable: true },
+      ],
+    },
+    {
+      id: "satelliteTypeStats",
+      name: "卫星类型统计",
+      description: "BarChart.data，勿用 satelliteTypeDistribution",
+      fields: [{ path: "rows", type: "array", bindable: true }],
+    },
+    {
+      id: "satelliteInventory",
+      name: "卫星台账",
+      description: "全量列表，勿用 satelliteList",
+      fields: [{ path: "rows", type: "array", bindable: true }],
+    },
+    {
+      id: "satelliteView",
+      name: "卫星筛选视图",
+      description: "DataTable.data 推荐来源",
+      fields: [{ path: "filteredSatellites", type: "array", bindable: true }],
+    },
+    {
+      id: "uiState",
+      name: "UI 状态",
+      description: "筛选与高亮",
+      fields: [
+        { path: "selectedType", type: "string|null", bindable: true },
+        { path: "selectedSatelliteId", type: "string|null", bindable: true },
+      ],
+    },
+  ],
+};

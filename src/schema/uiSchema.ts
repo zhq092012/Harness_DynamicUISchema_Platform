@@ -1,0 +1,247 @@
+import { z } from "zod";
+import { validateUISchemaSemantics } from "@/schema/schemaValidator";
+
+/**
+ * MetricCard 在 Schema 中允许的 status 取值。
+ */
+const metricCardStatusSchema = z.enum(["normal", "success", "warning", "danger"]);
+
+/**
+ * 单字段数据绑定：source + path，不含表达式。
+ */
+export const bindingReferenceSchema = z.object({
+  source: z.string().min(1, "bindings.source 不能为空"),
+  path: z.string().min(1, "bindings.path 不能为空"),
+});
+
+/**
+ * 单条事件 → Action 绑定。
+ */
+export const schemaEventBindingSchema = z.object({
+  action: z.string().min(1, "events.action 不能为空"),
+  args: z.record(z.string(), z.unknown()).optional(),
+});
+
+/**
+ * UI Schema 中单个组件实例的描述（Zod 运行时校验）。
+ */
+export const uiSchemaComponentSchema = z
+  .object({
+    /** 实例唯一 id，用于列表 key 与稳定更新 */
+    id: z.string().min(1, "组件 id 不能为空"),
+    /** 注册表中的组件类型 */
+    type: z.string().min(1, "组件 type 不能为空"),
+    /** 静态配置 props（不含应由 bindings 提供的动态字段） */
+    props: z.record(z.string(), z.unknown()),
+    /** 动态字段与 DataSource 的映射，可选 */
+    bindings: z.record(z.string(), bindingReferenceSchema).optional(),
+    /** 组件事件与 Action 的映射，可选 */
+    events: z.record(z.string(), schemaEventBindingSchema).optional(),
+  })
+  .superRefine((comp, ctx) => {
+    if (!comp.bindings) return;
+    for (const key of Object.keys(comp.bindings)) {
+      if (key in comp.props) {
+        ctx.addIssue({
+          code: "custom",
+          message: `组件 ${comp.id}: 动态字段 "${key}" 应放在 bindings 中，不应出现在 props`,
+          path: ["props", key],
+        });
+      }
+    }
+  });
+
+/**
+ * Harness Agent 返回的 UI Schema 根结构（Zod）。
+ */
+export const uiSchemaSchema = z.object({
+  version: z.literal("1.0"),
+  title: z.string(),
+  components: z.array(uiSchemaComponentSchema).min(1, "至少包含一个组件"),
+});
+
+/** 从 Zod 推导的 UI Schema 根类型 */
+export type UISchema = z.infer<typeof uiSchemaSchema>;
+
+/** UI Schema 中的单条组件实例类型 */
+export type UISchemaComponent = z.infer<typeof uiSchemaComponentSchema>;
+
+/** 单条绑定引用类型 */
+export type BindingReference = z.infer<typeof bindingReferenceSchema>;
+
+/** 单条事件绑定类型 */
+export type SchemaEventBinding = z.infer<typeof schemaEventBindingSchema>;
+
+/**
+ * Schema 解析成功时的结果。
+ */
+export interface ParseUiSchemaSuccess {
+  success: true;
+  data: UISchema;
+}
+
+/**
+ * Schema 解析失败时的结果。
+ */
+export interface ParseUiSchemaFailure {
+  success: false;
+  /** 人类可读错误信息列表 */
+  errors: string[];
+}
+
+/** parseUiSchema 的联合返回类型 */
+export type ParseUiSchemaResult = ParseUiSchemaSuccess | ParseUiSchemaFailure;
+
+/**
+ * 将原始 JSON 文本解析并校验为 UISchema。
+ * 不使用 eval；仅 JSON.parse + Zod。
+ *
+ * @param raw - 编辑器中的 JSON 字符串
+ * @returns 校验成功则返回 data，否则返回 errors
+ */
+export function parseUiSchema(raw: string): ParseUiSchemaResult {
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "JSON 解析失败";
+    return { success: false, errors: [`JSON 格式错误: ${message}`] };
+  }
+
+  const result = uiSchemaSchema.safeParse(json);
+  if (!result.success) {
+    const errors = result.error.issues.map(
+      (issue) => `${issue.path.join(".") || "root"}: ${issue.message}`,
+    );
+    return { success: false, errors };
+  }
+
+  const semantic = validateUISchemaSemantics(result.data);
+  if (!semantic.success) {
+    return { success: false, errors: semantic.errors };
+  }
+
+  return { success: true, data: result.data };
+}
+
+/**
+ * 默认示例 Schema：静态 props + bindings，业务数据来自 satelliteOverview。
+ */
+export const DEFAULT_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "卫星态势监控",
+  components: [
+    {
+      id: "satellite-total",
+      type: "metric-card",
+      props: {
+        title: "卫星总数",
+        unit: "颗",
+        status: "normal",
+      },
+      bindings: {
+        value: {
+          source: "satelliteOverview",
+          path: "total",
+        },
+      },
+    },
+    {
+      id: "satellite-normal",
+      type: "metric-card",
+      props: {
+        title: "正常卫星",
+        unit: "颗",
+        status: "success",
+      },
+      bindings: {
+        value: {
+          source: "satelliteOverview",
+          path: "normal",
+        },
+      },
+    },
+    {
+      id: "satellite-abnormal",
+      type: "metric-card",
+      props: {
+        title: "异常卫星",
+        unit: "颗",
+        status: "danger",
+      },
+      bindings: {
+        value: {
+          source: "satelliteOverview",
+          path: "abnormal",
+        },
+      },
+    },
+    {
+      id: "satellite-type-bar",
+      type: "bar-chart",
+      props: {
+        title: "卫星类型分布",
+        categoryField: "category",
+        valueField: "count",
+      },
+      bindings: {
+        data: {
+          source: "satelliteTypeStats",
+          path: "rows",
+        },
+        selectedCategory: {
+          source: "uiState",
+          path: "selectedType",
+        },
+      },
+      events: {
+        "category-click": {
+          action: "setSatelliteTypeFilter",
+          args: {
+            type: "$event.category",
+          },
+        },
+      },
+    },
+    {
+      id: "satellite-inventory-table",
+      type: "data-table",
+      props: {
+        title: "卫星列表",
+        rowKey: "id",
+        columns: [
+          { field: "id", label: "编号" },
+          { field: "name", label: "名称" },
+          { field: "type", label: "类型" },
+          { field: "status", label: "状态" },
+        ],
+      },
+      bindings: {
+        data: {
+          source: "satelliteView",
+          path: "filteredSatellites",
+        },
+        selectedRowId: {
+          source: "uiState",
+          path: "selectedSatelliteId",
+        },
+      },
+      events: {
+        "row-click": {
+          action: "selectSatellite",
+          args: {
+            id: "$event.id",
+          },
+        },
+        "clear-filter": {
+          action: "clearSatelliteFilter",
+        },
+      },
+    },
+  ],
+};
+
+/** 编辑器初始 JSON 文本（格式化） */
+export const DEFAULT_UI_SCHEMA_JSON = JSON.stringify(DEFAULT_UI_SCHEMA, null, 2);
+
+export { metricCardStatusSchema };

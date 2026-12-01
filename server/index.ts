@@ -1,0 +1,100 @@
+import cors from "cors";
+import express, { type Request, type Response } from "express";
+import { registerAgentProxy } from "./agentProxy.js";
+import os from "node:os";
+import { actionManifest } from "./actionManifest.js";
+import { componentManifestByType } from "./componentManifest.js";
+import { dataSourceManifest } from "./dataSourceManifest.js";
+
+/** API 监听端口（可用环境变量 HARNESS_API_PORT 覆盖） */
+const PORT = Number(process.env.HARNESS_API_PORT ?? 3001);
+
+/** 监听地址：0.0.0.0 允许局域网 IP（如 192.168.x.x）访问 */
+const HOST = process.env.HARNESS_API_HOST ?? "0.0.0.0";
+
+const app = express();
+
+app.use(cors());
+app.use(express.json({ limit: "2mb" }));
+
+app.get("/health", (_req: Request, res: Response) => {
+  res.type("application/json").status(200).json({
+    status: "ok",
+    service: "harness-component-demo",
+    timestamp: new Date().toISOString(),
+  });
+});
+
+/** 组件 Manifest 列表 */
+app.get("/api/harness/components", (_req: Request, res: Response) => {
+  res.type("application/json").status(200).json({
+    types: Object.keys(componentManifestByType),
+  });
+});
+
+function sendComponentManifest(type: string, res: Response): void {
+  const manifest = componentManifestByType[type];
+  if (!manifest) {
+    res.status(404).json({ error: `未知组件类型: ${type}` });
+    return;
+  }
+  res.type("application/json").status(200).json(manifest);
+}
+
+app.get("/api/harness/components/metric-card", (_req, res) =>
+  sendComponentManifest("metric-card", res),
+);
+app.get("/api/harness/components/bar-chart", (_req, res) =>
+  sendComponentManifest("bar-chart", res),
+);
+app.get("/api/harness/components/data-table", (_req, res) =>
+  sendComponentManifest("data-table", res),
+);
+
+app.get("/api/harness/data-sources", (_req: Request, res: Response) => {
+  res.type("application/json").status(200).json(dataSourceManifest);
+});
+
+app.get("/api/harness/actions", (_req: Request, res: Response) => {
+  res.type("application/json").status(200).json(actionManifest);
+});
+
+registerAgentProxy(app);
+
+/** 未匹配路由时返回可用 API 列表（便于排查旧进程/错误路径） */
+app.use((req: Request, res: Response) => {
+  res.status(404).json({
+    error: `Cannot ${req.method} ${req.path}`,
+    hint: "请确认已用最新代码重启 npm run server",
+    routes: [
+      "GET /health",
+      "GET /api/harness/components",
+      "GET /api/harness/components/metric-card",
+      "GET /api/harness/components/bar-chart",
+      "GET /api/harness/components/data-table",
+      "GET /api/harness/data-sources",
+      "GET /api/harness/actions",
+    ],
+  });
+});
+
+function printLanAddresses(): void {
+  const nets = os.networkInterfaces();
+  const ips: string[] = [];
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] ?? []) {
+      if (net.family === "IPv4" && !net.internal) {
+        ips.push(net.address);
+      }
+    }
+  }
+  for (const ip of ips) {
+    console.log(`[server] LAN: http://${ip}:${PORT}/api/harness/data-sources`);
+  }
+}
+
+app.listen(PORT, HOST, () => {
+  console.log(`[server] Harness API listening on http://${HOST}:${PORT}`);
+  console.log(`[server] Local: http://127.0.0.1:${PORT}/api/harness/data-sources`);
+  printLanAddresses();
+});
