@@ -281,10 +281,161 @@ export const dataTableManifest: ComponentManifest = {
   ],
 };
 
+export const map2dManifest: ComponentManifest = {
+  type: "map-2d",
+  name: "二维地图",
+  description:
+    "离线 JPEG（z4–z8）+ world.geojson Admin-0；国界数据 HTTP 加载，不写 Schema；showWorld* 等可 bindings",
+  props: {
+    title: {
+      type: "string",
+      required: false,
+      bindable: false,
+      description: "标题，默认「二维地图」",
+    },
+    height: {
+      type: "number",
+      required: false,
+      bindable: false,
+      description: "高度 px，默认 420",
+    },
+    center: {
+      type: "array",
+      required: false,
+      bindable: false,
+      description: "[经度, 纬度] WGS84，默认 [116.4, 39.9]",
+    },
+    zoom: {
+      type: "number",
+      required: false,
+      bindable: false,
+      description: "初始缩放，默认 5",
+    },
+    minZoom: {
+      type: "number",
+      required: false,
+      bindable: false,
+      description: "最小缩放，默认 4",
+    },
+    maxZoom: {
+      type: "number",
+      required: false,
+      bindable: false,
+      description: "最大缩放，默认 8",
+    },
+    tileScheme: {
+      type: "string",
+      required: false,
+      bindable: false,
+      description: "xyz 或 tms，默认 xyz",
+      enum: ["xyz", "tms"],
+    },
+    showWorldBoundary: {
+      type: "boolean",
+      required: false,
+      bindable: true,
+      description: "国家边界线",
+    },
+    showWorldFill: {
+      type: "boolean",
+      required: false,
+      bindable: true,
+      description: "国家填充",
+    },
+    worldBoundaryColor: {
+      type: "string",
+      required: false,
+      bindable: true,
+      description: "边界颜色",
+    },
+    worldBoundaryWidth: {
+      type: "number",
+      required: false,
+      bindable: true,
+      description: "边界线宽",
+    },
+    worldFillColor: {
+      type: "string",
+      required: false,
+      bindable: true,
+      description: "填充色",
+    },
+    worldFillOpacity: {
+      type: "number",
+      required: false,
+      bindable: true,
+      description: "填充透明度",
+    },
+    geojson: {
+      type: "object",
+      required: false,
+      bindable: true,
+      description: "业务 GeoJSON FeatureCollection",
+    },
+    showBusinessPoints: {
+      type: "boolean",
+      required: false,
+      bindable: false,
+      description: "业务点显隐",
+    },
+    showPointLabels: {
+      type: "boolean",
+      required: false,
+      bindable: false,
+      description: "点位标签",
+    },
+  },
+  events: {},
+  examples: [
+    {
+      props: {
+        title: "卫星态势地图",
+        center: [116.4, 39.9],
+        zoom: 5,
+        height: 520,
+        showBusinessPoints: true,
+        showPointLabels: true,
+      },
+      bindings: {
+        geojson: { source: "satelliteMapData", path: "featureCollection" },
+      },
+    },
+    {
+      props: {
+        title: "场景A 默认世界地图",
+        center: [116.4, 39.9],
+        zoom: 6,
+        tileScheme: "xyz",
+        showWorldBoundary: true,
+        showWorldFill: true,
+      },
+    },
+    {
+      props: {
+        title: "场景B 仅边界",
+        center: [116.4, 39.9],
+        zoom: 6,
+        showWorldBoundary: true,
+        showWorldFill: false,
+      },
+    },
+    {
+      props: {
+        title: "场景C 纯底图",
+        center: [116.4, 39.9],
+        zoom: 5,
+        showWorldBoundary: false,
+        showWorldFill: false,
+      },
+    },
+  ],
+};
+
 export const componentManifestByType: Record<string, ComponentManifest> = {
   "metric-card": metricCardManifest,
   "bar-chart": barChartManifest,
   "pie-chart": pieChartManifest,
   "line-chart": lineChartManifest,
   "data-table": dataTableManifest,
+  "map-2d": map2dManifest,
 };

@@ -48,5 +48,24 @@ export const dataSourceManifest = {
         { path: "selectedSatelliteId", type: "string|null", bindable: true },
       ],
     },
+    {
+      id: "satelliteMapData",
+      name: "卫星与地面站地图",
+      description: "Map2D bindings.geojson",
+      fields: [{ path: "featureCollection", type: "object", bindable: true }],
+    },
+    {
+      id: "mapLayerState",
+      name: "地图图层状态",
+      description: "Map2D 世界国界图层 Props",
+      fields: [
+        { path: "showWorldBoundary", type: "boolean", bindable: true },
+        { path: "showWorldFill", type: "boolean", bindable: true },
+        { path: "worldBoundaryColor", type: "string", bindable: true },
+        { path: "worldBoundaryWidth", type: "number", bindable: true },
+        { path: "worldFillColor", type: "string", bindable: true },
+        { path: "worldFillOpacity", type: "number", bindable: true },
+      ],
+    },
   ],
 };

@@ -1,4 +1,5 @@
 import type { DataSourceManifestEntry } from "@/manifests/types";
+import { getDataSource } from "@/data/dataSources";
 
 /**
  * 与 src/data/dataSources.ts 注册表一致的数据源 Manifest。
@@ -87,6 +88,62 @@ export const dataSourceCatalog: DataSourceManifestEntry[] = [
       },
     ],
   },
+  {
+    id: "satelliteMapData",
+    name: "卫星与地面站地图",
+    description: "Map2D.geojson 业务点 FeatureCollection（Mock 演示坐标）",
+    fields: [
+      {
+        path: "featureCollection",
+        type: "object",
+        bindable: true,
+        description: "GeoJSON FeatureCollection，含 satellite / ground-station Point",
+      },
+    ],
+  },
+  {
+    id: "mapLayerState",
+    name: "地图图层状态",
+    description: "Map2D 世界国界 fill/line Props 绑定来源",
+    fields: [
+      {
+        path: "showWorldBoundary",
+        type: "boolean",
+        bindable: true,
+        description: "Map2D.showWorldBoundary",
+      },
+      {
+        path: "showWorldFill",
+        type: "boolean",
+        bindable: true,
+        description: "Map2D.showWorldFill",
+      },
+      {
+        path: "worldBoundaryColor",
+        type: "string",
+        bindable: true,
+        description: "Map2D.worldBoundaryColor",
+      },
+      {
+        path: "worldBoundaryWidth",
+        type: "number",
+        bindable: true,
+        description: "Map2D.worldBoundaryWidth",
+      },
+      {
+        path: "worldFillColor",
+        type: "string",
+        bindable: true,
+        description: "Map2D.worldFillColor",
+      },
+      {
+        path: "worldFillOpacity",
+        type: "number",
+        bindable: true,
+        description: "Map2D.worldFillOpacity",
+      },
+    ],
+  },
 ];
 
 const fieldIndex = new Map<string, Set<string>>();
@@ -115,6 +172,11 @@ export function getBindablePathsForSource(sourceId: string): string[] {
   return entry.fields.filter((f) => f.bindable).map((f) => f.path);
 }
 
+/**
+ * 数据源是否在 Manifest 中声明，且已在运行时 dataSourceRegistry 挂载。
+ */
 export function isRegisteredDataSource(sourceId: string): boolean {
-  return fieldIndex.has(sourceId);
+  if (!fieldIndex.has(sourceId)) return false;
+  const root = getDataSource(sourceId);
+  return root !== undefined && typeof root === "object";
 }

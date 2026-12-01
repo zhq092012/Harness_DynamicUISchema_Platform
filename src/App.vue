@@ -22,6 +22,7 @@ import type {
 } from "@/agent/types";
 import {
   satelliteInventory,
+  satelliteMapData,
   satelliteOverview,
   satelliteTrend,
   satelliteTypeStats,
@@ -32,6 +33,13 @@ import {
   DEFAULT_WITH_PIE_UI_SCHEMA_JSON,
   LINE_CHART_DUAL_UI_SCHEMA_JSON,
   LINE_CHART_SINGLE_UI_SCHEMA_JSON,
+  MAP_2D_CHINA_UI_SCHEMA_JSON,
+  MAP_2D_DEFAULT_UI_SCHEMA_JSON,
+  MAP_2D_TMS_UI_SCHEMA_JSON,
+  MAP_2D_WORLD_BOUNDARY_UI_SCHEMA_JSON,
+  MAP_2D_WORLD_FULL_UI_SCHEMA_JSON,
+  MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA_JSON,
+  MAP_2D_SATELLITE_UI_SCHEMA_JSON,
   PIE_CHART_DONUT_UI_SCHEMA_JSON,
   PIE_CHART_TEST_UI_SCHEMA_JSON,
   parseUiSchema,
@@ -232,6 +240,214 @@ function onLoadLineChartSingleSchema(): void {
   lastGoodSchemaText.value = LINE_CHART_SINGLE_UI_SCHEMA_JSON;
   applySchemaFromText(true);
   agentStatusMessage.value = "已加载单系列折线图";
+}
+
+/** 地图测试：离线底图 XYZ */
+function onLoadMap2dDefaultSchema(): void {
+  schemaText.value = MAP_2D_DEFAULT_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = MAP_2D_DEFAULT_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  syncMapFormFromSchema();
+  agentStatusMessage.value = "已加载离线地图（scheme: xyz）";
+}
+
+/** 地图测试：中国区域高缩放 */
+function onLoadMap2dChinaSchema(): void {
+  schemaText.value = MAP_2D_CHINA_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = MAP_2D_CHINA_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  syncMapFormFromSchema();
+  agentStatusMessage.value = "已加载中国视角 zoom 7";
+}
+
+/** 地图测试：TMS scheme 对比 */
+function onLoadMap2dTmsSchema(): void {
+  schemaText.value = MAP_2D_TMS_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = MAP_2D_TMS_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  syncMapFormFromSchema();
+  agentStatusMessage.value = "已加载 TMS scheme 对比（待人工确认方向）";
+}
+
+function onLoadMapWorldFullSchema(): void {
+  schemaText.value = MAP_2D_WORLD_FULL_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = MAP_2D_WORLD_FULL_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  syncMapFormFromSchema();
+  agentStatusMessage.value = "场景A：底图+国界+填充";
+}
+
+function onLoadMapWorldBoundarySchema(): void {
+  schemaText.value = MAP_2D_WORLD_BOUNDARY_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = MAP_2D_WORLD_BOUNDARY_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  syncMapFormFromSchema();
+  agentStatusMessage.value = "场景B：仅国界";
+}
+
+function onLoadMapWorldRasterOnlySchema(): void {
+  schemaText.value = MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  syncMapFormFromSchema();
+  agentStatusMessage.value = "场景C：纯离线底图";
+}
+
+/** 卫星/地面站业务点地图 Schema */
+function onLoadMapSatelliteSchema(): void {
+  schemaText.value = MAP_2D_SATELLITE_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = MAP_2D_SATELLITE_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  syncMapFormFromSchema();
+  syncMapGeoFormFromMock();
+  agentStatusMessage.value = "已加载卫星态势地图（bindings.geojson）";
+}
+
+/** 地图视角表单（修改 center/zoom 后点「应用」触发 Map2D watch，不强制 remount） */
+const mapViewForm = ref({
+  centerLon: 116.4,
+  centerLat: 39.9,
+  zoom: 5,
+});
+
+/** 当前 Schema 是否包含 map-2d */
+const hasMap2dInActiveSchema = computed(() =>
+  Boolean(activeSchema.value?.components.some((c) => c.type === "map-2d")),
+);
+
+/** 当前 Schema 是否包含绑定 geojson 的 map-2d */
+const hasSatelliteMapBinding = computed(() =>
+  Boolean(
+    activeSchema.value?.components.some(
+      (c) =>
+        c.type === "map-2d" &&
+        c.bindings &&
+        "geojson" in c.bindings,
+    ),
+  ),
+);
+
+type MapGeoFeature = {
+  id?: string;
+  type: string;
+  geometry: { type: string; coordinates: number[] };
+  properties: Record<string, unknown>;
+};
+
+/** 地图业务点 Mock 编辑表单 */
+const mapGeoMockForm = ref({
+  featureId: "SAT-001",
+  lng: 116.4,
+  lat: 39.9,
+  status: "normal",
+  name: "曙光一号",
+});
+
+function findMapGeoFeature(id: string): MapGeoFeature | undefined {
+  const features = satelliteMapData.featureCollection
+    .features as MapGeoFeature[];
+  return features.find(
+    (f) => String(f.id) === id || String(f.properties?.id) === id,
+  );
+}
+
+/** 从 Mock 同步地图点编辑表单 */
+function syncMapGeoFormFromMock(): void {
+  const f = findMapGeoFeature(mapGeoMockForm.value.featureId);
+  if (!f || f.geometry.type !== "Point") return;
+  mapGeoMockForm.value.lng = Number(f.geometry.coordinates[0] ?? 116.4);
+  mapGeoMockForm.value.lat = Number(f.geometry.coordinates[1] ?? 39.9);
+  mapGeoMockForm.value.status = String(f.properties.status ?? "normal");
+  mapGeoMockForm.value.name = String(f.properties.name ?? "");
+}
+
+/**
+ * 将地图点表单写回 satelliteMapData（Schema 不变，地图 setData 刷新）。
+ */
+function applyMapGeoMockFromForm(): void {
+  const f = findMapGeoFeature(mapGeoMockForm.value.featureId);
+  if (!f || f.geometry.type !== "Point") return;
+  f.geometry.coordinates[0] = Number(mapGeoMockForm.value.lng);
+  f.geometry.coordinates[1] = Number(mapGeoMockForm.value.lat);
+  f.properties.status = mapGeoMockForm.value.status;
+  f.properties.name = mapGeoMockForm.value.name;
+}
+
+/** 新增一颗演示卫星（Mock） */
+function onAddMockSatellite(): void {
+  const features = satelliteMapData.featureCollection
+    .features as MapGeoFeature[];
+  const next = features.filter((f) => String(f.id).startsWith("SAT-")).length + 1;
+  const id = `SAT-${String(next).padStart(3, "0")}`;
+  features.push({
+    type: "Feature",
+    id,
+    geometry: { type: "Point", coordinates: [116.5, 39.7] },
+    properties: {
+      id,
+      name: `新卫星${next}`,
+      kind: "satellite",
+      satelliteType: "通信卫星",
+      status: "normal",
+    },
+  });
+}
+
+/** 删除当前选中 Feature（Mock） */
+function onRemoveMockMapFeature(): void {
+  const id = mapGeoMockForm.value.featureId;
+  const features = satelliteMapData.featureCollection
+    .features as MapGeoFeature[];
+  const idx = features.findIndex(
+    (f) => String(f.id) === id || String(f.properties?.id) === id,
+  );
+  if (idx >= 0) {
+    features.splice(idx, 1);
+    syncMapGeoFormFromMock();
+  }
+}
+
+/**
+ * 从当前 Schema 文本同步地图表单。
+ */
+function syncMapFormFromSchema(): void {
+  const result = parseUiSchema(schemaText.value);
+  if (!result.success) return;
+  const mapComp = result.data.components.find((c) => c.type === "map-2d");
+  if (!mapComp) return;
+  const center = mapComp.props.center;
+  if (Array.isArray(center) && center.length >= 2) {
+    mapViewForm.value.centerLon = Number(center[0]);
+    mapViewForm.value.centerLat = Number(center[1]);
+  }
+  if (typeof mapComp.props.zoom === "number") {
+    mapViewForm.value.zoom = mapComp.props.zoom;
+  }
+}
+
+/**
+ * 将表单中的 center/zoom 写回 Schema 并重新渲染（同一 component id，验证地图不重复创建）。
+ */
+function onApplyMapViewFromForm(): void {
+  let parsed: UISchema | null = null;
+  try {
+    const json = JSON.parse(schemaText.value) as UISchema;
+    parsed = json;
+  } catch {
+    agentStatusMessage.value = "Schema JSON 无效，无法应用地图视角";
+    return;
+  }
+  const mapComp = parsed.components.find((c) => c.type === "map-2d");
+  if (!mapComp) {
+    agentStatusMessage.value = "当前 Schema 无 map-2d 组件";
+    return;
+  }
+  mapComp.props.center = [mapViewForm.value.centerLon, mapViewForm.value.centerLat];
+  mapComp.props.zoom = mapViewForm.value.zoom;
+  schemaText.value = JSON.stringify(parsed, null, 2);
+  lastGoodSchemaText.value = schemaText.value;
+  applySchemaFromText(true);
+  agentStatusMessage.value = `已应用地图视角 [${mapViewForm.value.centerLon}, ${mapViewForm.value.centerLat}] zoom ${mapViewForm.value.zoom}`;
 }
 
 /**
@@ -621,6 +837,10 @@ function applyMockDataFromForm(): void {
     trendLast.normal = Number(mockForm.value.trendNormal);
     trendLast.abnormal = Number(mockForm.value.trendAbnormal);
   }
+
+  if (hasSatelliteMapBinding.value) {
+    applyMapGeoMockFromForm();
+  }
 }
 
 /**
@@ -729,6 +949,13 @@ function onPresetMockUpdate(): void {
         <button type="button" class="app__btn" @click="onLoadDefaultWithPieSchema">默认页 + 饼图</button>
         <button type="button" class="app__btn" @click="onLoadLineChartDualSchema">折线图（双系列）</button>
         <button type="button" class="app__btn" @click="onLoadLineChartSingleSchema">折线图（单系列）</button>
+        <button type="button" class="app__btn" @click="onLoadMap2dDefaultSchema">地图（离线 XYZ）</button>
+        <button type="button" class="app__btn" @click="onLoadMap2dChinaSchema">地图（中国视角）</button>
+        <button type="button" class="app__btn" @click="onLoadMap2dTmsSchema">地图（TMS 对比）</button>
+        <button type="button" class="app__btn" @click="onLoadMapWorldFullSchema">国界场景A（全图层）</button>
+        <button type="button" class="app__btn" @click="onLoadMapWorldBoundarySchema">国界场景B（仅线）</button>
+        <button type="button" class="app__btn" @click="onLoadMapWorldRasterOnlySchema">国界场景C（纯底图）</button>
+        <button type="button" class="app__btn" @click="onLoadMapSatelliteSchema">卫星态势地图</button>
       </div>
       <p class="app__agent-status" :class="generateStatus === 'error' ? 'app__err' : ''">
         状态：{{ generateStatusLabel }} · Harness {{ harnessConversationId || "未填写" }}
@@ -773,6 +1000,60 @@ function onPresetMockUpdate(): void {
 
         <div class="app__mock" aria-label="Mock DataSource 编辑">
           <h3 class="app__mock-title">Mock DataSource（Metric / Chart / Pie / Table）</h3>
+          <div v-if="hasSatelliteMapBinding" class="app__mock-map">
+            <h4 class="app__mock-subtitle">地图业务点 Mock（satelliteMapData）</h4>
+            <div class="app__mock-grid">
+              <label class="app__field">
+                <span>Feature id</span>
+                <select v-model="mapGeoMockForm.featureId" @change="syncMapGeoFormFromMock">
+                  <option v-for="f in satelliteMapData.featureCollection.features" :key="String(f.id)">
+                    {{ f.id }} · {{ (f.properties as Record<string, unknown>)?.name }}
+                  </option>
+                </select>
+              </label>
+              <label class="app__field">
+                <span>经度</span>
+                <input v-model.number="mapGeoMockForm.lng" type="number" step="0.01" />
+              </label>
+              <label class="app__field">
+                <span>纬度</span>
+                <input v-model.number="mapGeoMockForm.lat" type="number" step="0.01" />
+              </label>
+              <label class="app__field">
+                <span>status</span>
+                <select v-model="mapGeoMockForm.status">
+                  <option value="normal">normal</option>
+                  <option value="abnormal">abnormal</option>
+                </select>
+              </label>
+              <label class="app__field">
+                <span>名称</span>
+                <input v-model="mapGeoMockForm.name" type="text" />
+              </label>
+            </div>
+            <div class="app__actions">
+              <button type="button" class="app__btn" @click="onAddMockSatellite">新增卫星</button>
+              <button type="button" class="app__btn" @click="onRemoveMockMapFeature">删除当前点</button>
+            </div>
+          </div>
+          <div v-if="hasMap2dInActiveSchema" class="app__mock-map">
+            <h4 class="app__mock-subtitle">地图视角（map-2d props）</h4>
+            <div class="app__mock-grid">
+              <label class="app__field">
+                <span>经度 center[0]</span>
+                <input v-model.number="mapViewForm.centerLon" type="number" step="0.1" />
+              </label>
+              <label class="app__field">
+                <span>纬度 center[1]</span>
+                <input v-model.number="mapViewForm.centerLat" type="number" step="0.1" />
+              </label>
+              <label class="app__field">
+                <span>zoom</span>
+                <input v-model.number="mapViewForm.zoom" type="number" min="4" max="8" step="0.5" />
+              </label>
+            </div>
+            <button type="button" class="app__btn" @click="onApplyMapViewFromForm">应用地图视角</button>
+          </div>
           <div class="app__mock-grid">
             <label class="app__field">
               <span>卫星总数 total · 卡片</span>
@@ -1128,6 +1409,19 @@ code {
   margin: 0 0 10px;
   font-size: 14px;
   font-weight: 600;
+}
+
+.app__mock-map {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.app__mock-subtitle {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
 }
 
 .app__mock-grid {

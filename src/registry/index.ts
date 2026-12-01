@@ -4,6 +4,7 @@ import DataTable from "@/components/DataTable.vue";
 import MetricCard from "@/components/MetricCard.vue";
 import LineChart from "@/components/LineChart.vue";
 import PieChart from "@/components/PieChart.vue";
+import Map2D from "@/components/Map2D.vue";
 import { componentCatalog } from "@/manifests/componentCatalog";
 
 /**
@@ -48,6 +49,11 @@ export const componentRegistry: Record<string, HarnessComponentRegistration> = {
     name: "折线图",
     component: LineChart,
   },
+  "map-2d": {
+    type: "map-2d",
+    name: "二维地图",
+    component: Map2D,
+  },
 };
 
 /** 需要整行宽度的 Schema 组件 type */
@@ -56,6 +62,7 @@ export const fullWidthComponentTypes = new Set([
   "pie-chart",
   "line-chart",
   "data-table",
+  "map-2d",
 ]);
 
 /**

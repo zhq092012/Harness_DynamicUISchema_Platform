@@ -410,6 +410,156 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
       },
     ],
   },
+  "map-2d": {
+    type: "map-2d",
+    name: "二维地图",
+    description:
+      "离线 JPEG 底图 + 世界 Admin-0 国界（/geo/world.geojson）；世界数据不经 Schema/Props 内联；图层显隐见 showWorld*",
+    props: {
+      title: {
+        type: "string",
+        required: false,
+        bindable: false,
+        description: "区块标题",
+      },
+      height: {
+        type: "number",
+        required: false,
+        bindable: false,
+        description: "地图高度像素，默认 420",
+      },
+      center: {
+        type: "array",
+        required: false,
+        bindable: false,
+        description: "中心点 [lng, lat]，默认北京附近",
+      },
+      zoom: {
+        type: "number",
+        required: false,
+        bindable: false,
+        description: "初始 zoom，默认 5",
+      },
+      minZoom: {
+        type: "number",
+        required: false,
+        bindable: false,
+        description: "minZoom，默认 4",
+      },
+      maxZoom: {
+        type: "number",
+        required: false,
+        bindable: false,
+        description: "maxZoom，默认 8",
+      },
+      tileScheme: {
+        type: "string",
+        required: false,
+        bindable: false,
+        description: "离线瓦片 scheme，默认 xyz",
+        enum: ["xyz", "tms"],
+      },
+      showWorldBoundary: {
+        type: "boolean",
+        required: false,
+        bindable: true,
+        description: "国家边界线显隐",
+      },
+      showWorldFill: {
+        type: "boolean",
+        required: false,
+        bindable: true,
+        description: "国家区域填充显隐",
+      },
+      worldBoundaryColor: {
+        type: "string",
+        required: false,
+        bindable: true,
+        description: "边界颜色，默认 #64748b",
+      },
+      worldBoundaryWidth: {
+        type: "number",
+        required: false,
+        bindable: true,
+        description: "边界线宽，默认 0.8",
+      },
+      worldFillColor: {
+        type: "string",
+        required: false,
+        bindable: true,
+        description: "填充颜色，默认 #4F83CC",
+      },
+      worldFillOpacity: {
+        type: "number",
+        required: false,
+        bindable: true,
+        description: "填充透明度，默认 0.08",
+      },
+      geojson: {
+        type: "object",
+        required: false,
+        bindable: true,
+        description: "业务 FeatureCollection（Point），绑定 satelliteMapData.featureCollection",
+      },
+      showBusinessPoints: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "业务点显隐，默认 true",
+      },
+      showPointLabels: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "点位名称标签，默认 true",
+      },
+    },
+    events: {},
+    examples: [
+      {
+        props: {
+          title: "卫星与地面站分布",
+          height: 520,
+          center: [116.4, 39.9],
+          zoom: 5,
+          showBusinessPoints: true,
+          showPointLabels: true,
+        },
+        bindings: {
+          geojson: { source: "satelliteMapData", path: "featureCollection" },
+        },
+      },
+      {
+        props: {
+          title: "世界地图（底图+边界+填充）",
+          height: 420,
+          center: [116.4, 39.9],
+          zoom: 6,
+          tileScheme: "xyz",
+          showWorldBoundary: true,
+          showWorldFill: true,
+        },
+      },
+      {
+        props: {
+          title: "仅国界",
+          center: [116.4, 39.9],
+          zoom: 6,
+          showWorldBoundary: true,
+          showWorldFill: false,
+        },
+      },
+      {
+        props: {
+          title: "纯离线底图",
+          center: [116.4, 39.9],
+          zoom: 5,
+          showWorldBoundary: false,
+          showWorldFill: false,
+        },
+      },
+    ],
+  },
 };
 
 /** 已注册的组件 type 列表 */

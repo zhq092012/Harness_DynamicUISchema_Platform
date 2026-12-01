@@ -6,6 +6,8 @@ import os from "node:os";
 import { actionManifest } from "./actionManifest.js";
 import { componentManifestByType } from "./componentManifest.js";
 import { dataSourceManifest } from "./dataSourceManifest.js";
+import { registerOfflineTileRoutes } from "./offlineTiles.js";
+import { registerWorldGeoJsonRoute } from "./worldGeo.js";
 
 loadLocalEnv();
 
@@ -68,6 +70,13 @@ app.get("/api/harness/actions", (_req: Request, res: Response) => {
   res.type("application/json").status(200).json(actionManifest);
 });
 
+registerOfflineTileRoutes(app);
+registerWorldGeoJsonRoute(app);
+
+app.get("/api/harness/components/map-2d", (_req, res) =>
+  sendComponentManifest("map-2d", res),
+);
+
 registerAgentProxy(app);
 
 /** 未匹配路由时返回可用 API 列表（便于排查旧进程/错误路径） */
@@ -83,6 +92,9 @@ app.use((req: Request, res: Response) => {
       "GET /api/harness/components/pie-chart",
       "GET /api/harness/components/line-chart",
       "GET /api/harness/components/data-table",
+      "GET /api/harness/components/map-2d",
+      "GET /offline_tiles/:z/:x/:y",
+      "GET /geo/world.geojson",
       "GET /api/harness/data-sources",
       "GET /api/harness/actions",
       "POST /api/harness/conversations",

@@ -7,7 +7,7 @@ import {
   isDeclaredDataSourcePath,
   isRegisteredDataSource,
 } from "@/manifests/dataSourceCatalog";
-import { readDataPath } from "@/runtime/BindingEngine";
+import { readDataPath } from "@/runtime/readDataPath";
 import { ALLOWED_EVENT_ARG_REFS } from "@/runtime/EventEngine";
 import type { UISchema, UISchemaComponent } from "@/schema/uiSchema";
 
@@ -80,6 +80,13 @@ function validateBindings(comp: UISchemaComponent, errors: string[]): void {
     }
 
     const root = getDataSource(binding.source);
+    if (!root) {
+      errors.push(
+        `组件 ${comp.id}: 数据源 "${binding.source}" 未在运行时注册（请检查 src/data/dataSources.ts 是否包含该 source）`,
+      );
+      continue;
+    }
+
     const read = readDataPath(root, binding.path);
     if (!read.ok) {
       errors.push(`组件 ${comp.id}: 无法读取 ${binding.source}.${binding.path}: ${read.error}`);

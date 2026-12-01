@@ -388,4 +388,194 @@ export const LINE_CHART_SINGLE_UI_SCHEMA: UISchema = {
 export const LINE_CHART_DUAL_UI_SCHEMA_JSON = JSON.stringify(LINE_CHART_DUAL_UI_SCHEMA, null, 2);
 export const LINE_CHART_SINGLE_UI_SCHEMA_JSON = JSON.stringify(LINE_CHART_SINGLE_UI_SCHEMA, null, 2);
 
+/** 离线地图默认 Schema（scheme: xyz） */
+export const MAP_2D_DEFAULT_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "离线二维地图",
+  components: [
+    {
+      id: "offline-map-base",
+      type: "map-2d",
+      props: {
+        title: "离线底图（XYZ）",
+        height: 420,
+        center: [116.4, 39.9],
+        zoom: 5,
+        minZoom: 4,
+        maxZoom: 8,
+        tileScheme: "xyz",
+      },
+    },
+  ],
+};
+
+/** 中国区域高缩放 */
+export const MAP_2D_CHINA_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "离线地图 · 中国视角",
+  components: [
+    {
+      id: "offline-map-base",
+      type: "map-2d",
+      props: {
+        title: "中国区域 zoom 7",
+        height: 420,
+        center: [116.4, 39.9],
+        zoom: 7,
+        minZoom: 4,
+        maxZoom: 8,
+        tileScheme: "xyz",
+      },
+    },
+  ],
+};
+
+/** TMS scheme 对比 */
+export const MAP_2D_TMS_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "离线地图 · TMS 对比",
+  components: [
+    {
+      id: "offline-map-base",
+      type: "map-2d",
+      props: {
+        title: "TMS scheme 对比",
+        height: 420,
+        center: [116.4, 39.9],
+        zoom: 6,
+        minZoom: 4,
+        maxZoom: 8,
+        tileScheme: "tms",
+      },
+    },
+  ],
+};
+
+export const MAP_2D_DEFAULT_UI_SCHEMA_JSON = JSON.stringify(
+  MAP_2D_DEFAULT_UI_SCHEMA,
+  null,
+  2,
+);
+export const MAP_2D_CHINA_UI_SCHEMA_JSON = JSON.stringify(MAP_2D_CHINA_UI_SCHEMA, null, 2);
+export const MAP_2D_TMS_UI_SCHEMA_JSON = JSON.stringify(MAP_2D_TMS_UI_SCHEMA, null, 2);
+
+/** 场景 A：底图 + 国界 + 填充 */
+export const MAP_2D_WORLD_FULL_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "世界地图 · 全图层",
+  components: [
+    {
+      id: "offline-map-base",
+      type: "map-2d",
+      props: {
+        title: "场景A：底图+边界+填充",
+        height: 420,
+        center: [116.4, 39.9],
+        zoom: 6,
+        minZoom: 4,
+        maxZoom: 8,
+        tileScheme: "xyz",
+        showWorldBoundary: true,
+        showWorldFill: true,
+        worldBoundaryColor: "#64748b",
+        worldBoundaryWidth: 0.8,
+        worldFillColor: "#4F83CC",
+        worldFillOpacity: 0.08,
+      },
+    },
+  ],
+};
+
+/** 场景 B：仅国家边界 */
+export const MAP_2D_WORLD_BOUNDARY_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "世界地图 · 仅边界",
+  components: [
+    {
+      id: "offline-map-base",
+      type: "map-2d",
+      props: {
+        title: "场景B：仅国界",
+        height: 420,
+        center: [116.4, 39.9],
+        zoom: 6,
+        tileScheme: "xyz",
+        showWorldBoundary: true,
+        showWorldFill: false,
+      },
+    },
+  ],
+};
+
+/** 场景 C：纯离线底图 */
+export const MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "世界地图 · 纯底图",
+  components: [
+    {
+      id: "offline-map-base",
+      type: "map-2d",
+      props: {
+        title: "场景C：纯栅格",
+        height: 420,
+        center: [116.4, 39.9],
+        zoom: 5,
+        tileScheme: "xyz",
+        showWorldBoundary: false,
+        showWorldFill: false,
+      },
+    },
+  ],
+};
+
+export const MAP_2D_WORLD_FULL_UI_SCHEMA_JSON = JSON.stringify(
+  MAP_2D_WORLD_FULL_UI_SCHEMA,
+  null,
+  2,
+);
+export const MAP_2D_WORLD_BOUNDARY_UI_SCHEMA_JSON = JSON.stringify(
+  MAP_2D_WORLD_BOUNDARY_UI_SCHEMA,
+  null,
+  2,
+);
+export const MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA_JSON = JSON.stringify(
+  MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA,
+  null,
+  2,
+);
+
+/** 卫星与地面站业务点地图 */
+export const MAP_2D_SATELLITE_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "卫星态势地图",
+  components: [
+    {
+      id: "satellite-map",
+      type: "map-2d",
+      props: {
+        title: "卫星与地面站分布",
+        center: [116.4, 39.9],
+        zoom: 5,
+        height: 520,
+        minZoom: 4,
+        maxZoom: 8,
+        tileScheme: "xyz",
+        showWorldBoundary: true,
+        showWorldFill: true,
+        showBusinessPoints: true,
+        showPointLabels: true,
+      },
+      bindings: {
+        geojson: { source: "satelliteMapData", path: "featureCollection" },
+      },
+    },
+  ],
+};
+
+export const MAP_2D_SATELLITE_UI_SCHEMA_JSON = JSON.stringify(
+  MAP_2D_SATELLITE_UI_SCHEMA,
+  null,
+  2,
+);
+
 export { metricCardStatusSchema };

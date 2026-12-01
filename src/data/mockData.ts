@@ -69,6 +69,170 @@ export const uiState = reactive({
 });
 
 /**
+ * Map2D 世界国界图层 UI 状态（供 BindingEngine 绑定 map-2d 图层 Props）。
+ */
+export const mapLayerState = reactive({
+  showWorldBoundary: true,
+  showWorldFill: true,
+  worldBoundaryColor: "#64748b",
+  worldBoundaryWidth: 0.8,
+  worldFillColor: "#4F83CC",
+  worldFillOpacity: 0.08,
+});
+
+/**
+ * Map2D 业务空间点 Mock（演示用坐标，非真实轨道/实时位置）。
+ * 卫星与地面站共用一个 FeatureCollection。
+ */
+export const satelliteMapData = reactive({
+  featureCollection: {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        id: "SAT-001",
+        geometry: { type: "Point", coordinates: [116.4, 39.9] },
+        properties: {
+          id: "SAT-001",
+          name: "曙光一号",
+          kind: "satellite",
+          satelliteType: "通信卫星",
+          status: "normal",
+        },
+      },
+      {
+        type: "Feature",
+        id: "SAT-002",
+        geometry: { type: "Point", coordinates: [117.2, 39.1] },
+        properties: {
+          id: "SAT-002",
+          name: "慧眼二号",
+          kind: "satellite",
+          satelliteType: "侦察卫星",
+          status: "abnormal",
+        },
+      },
+      {
+        type: "Feature",
+        id: "SAT-003",
+        geometry: { type: "Point", coordinates: [115.9, 40.2] },
+        properties: {
+          id: "SAT-003",
+          name: "北斗替补",
+          kind: "satellite",
+          satelliteType: "导航卫星",
+          status: "normal",
+        },
+      },
+      {
+        type: "Feature",
+        id: "SAT-004",
+        geometry: { type: "Point", coordinates: [116.8, 38.6] },
+        properties: {
+          id: "SAT-004",
+          name: "探索者",
+          kind: "satellite",
+          satelliteType: "科学卫星",
+          status: "normal",
+        },
+      },
+      {
+        type: "Feature",
+        id: "SAT-005",
+        geometry: { type: "Point", coordinates: [117.5, 40.0] },
+        properties: {
+          id: "SAT-005",
+          name: "通信备份",
+          kind: "satellite",
+          satelliteType: "通信卫星",
+          status: "normal",
+        },
+      },
+      {
+        type: "Feature",
+        id: "SAT-006",
+        geometry: { type: "Point", coordinates: [115.5, 39.2] },
+        properties: {
+          id: "SAT-006",
+          name: "遥感先锋",
+          kind: "satellite",
+          satelliteType: "侦察卫星",
+          status: "normal",
+        },
+      },
+      {
+        type: "Feature",
+        id: "SAT-007",
+        geometry: { type: "Point", coordinates: [116.1, 38.2] },
+        properties: {
+          id: "SAT-007",
+          name: "导航试验",
+          kind: "satellite",
+          satelliteType: "导航卫星",
+          status: "abnormal",
+        },
+      },
+      {
+        type: "Feature",
+        id: "SAT-008",
+        geometry: { type: "Point", coordinates: [118.0, 39.6] },
+        properties: {
+          id: "SAT-008",
+          name: "科学探路",
+          kind: "satellite",
+          satelliteType: "科学卫星",
+          status: "normal",
+        },
+      },
+      {
+        type: "Feature",
+        id: "GS-001",
+        geometry: { type: "Point", coordinates: [116.7, 39.5] },
+        properties: {
+          id: "GS-001",
+          name: "北京地面站",
+          kind: "ground-station",
+          status: "normal",
+        },
+      },
+      {
+        type: "Feature",
+        id: "GS-002",
+        geometry: { type: "Point", coordinates: [117.0, 39.0] },
+        properties: {
+          id: "GS-002",
+          name: "天津测控站",
+          kind: "ground-station",
+          status: "normal",
+        },
+      },
+      {
+        type: "Feature",
+        id: "GS-003",
+        geometry: { type: "Point", coordinates: [115.8, 39.6] },
+        properties: {
+          id: "GS-003",
+          name: "张家口中继站",
+          kind: "ground-station",
+          status: "abnormal",
+        },
+      },
+      {
+        type: "Feature",
+        id: "GS-004",
+        geometry: { type: "Point", coordinates: [116.3, 38.8] },
+        properties: {
+          id: "GS-004",
+          name: "雄安地面站",
+          kind: "ground-station",
+          status: "normal",
+        },
+      },
+    ],
+  },
+});
+
+/**
  * 派生视图数据：按 selectedType 筛选卫星列表；无筛选时返回全部。
  */
 export const satelliteView = reactive({
