@@ -1,10 +1,13 @@
 import cors from "cors";
 import express, { type Request, type Response } from "express";
+import { loadLocalEnv } from "./loadEnv.js";
 import { registerAgentProxy } from "./agentProxy.js";
 import os from "node:os";
 import { actionManifest } from "./actionManifest.js";
 import { componentManifestByType } from "./componentManifest.js";
 import { dataSourceManifest } from "./dataSourceManifest.js";
+
+loadLocalEnv();
 
 /** API 监听端口（可用环境变量 HARNESS_API_PORT 覆盖） */
 const PORT = Number(process.env.HARNESS_API_PORT ?? 3001);
@@ -74,6 +77,10 @@ app.use((req: Request, res: Response) => {
       "GET /api/harness/components/data-table",
       "GET /api/harness/data-sources",
       "GET /api/harness/actions",
+      "POST /api/harness/conversations",
+      "GET /api/harness/conversations",
+      "GET /api/harness/conversations/:conversationId",
+      "POST /api/harness/agent/chat",
     ],
   });
 });
@@ -96,5 +103,24 @@ function printLanAddresses(): void {
 app.listen(PORT, HOST, () => {
   console.log(`[server] Harness API listening on http://${HOST}:${PORT}`);
   console.log(`[server] Local: http://127.0.0.1:${PORT}/api/harness/data-sources`);
+  console.log(`[server] Agent proxy: POST /api/harness/agent/chat`);
+  console.log(`[server] Harness upstream: ${describeHarnessUpstream()}`);
   printLanAddresses();
 });
+
+/**
+ * 启动日志里的上游地址。只输出 origin，查询和凭证不会出现在这里。
+ *
+ * @returns 可打印的上游说明
+ */
+function describeHarnessUpstream(): string {
+  const raw = process.env.HARNESS_BASE_URL?.trim();
+  if (!raw) {
+    return "HARNESS_BASE_URL missing";
+  }
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return "HARNESS_BASE_URL invalid";
+  }
+}

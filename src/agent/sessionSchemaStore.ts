@@ -1,0 +1,217 @@
+import type { AgentTurnMetadata } from "@/agent/types";
+
+/** localStorage 根键 */
+export const SESSION_SCHEMA_STORE_KEY = "harness-component-demo.sessionSchemaStore.v1";
+
+/**
+ * 单次成功生成后保存的 Schema 版本。
+ */
+export interface SchemaVersionRecord {
+  /** 版本 id */
+  versionId: string;
+  /** 所属 Harness 会话 */
+  conversationId: string;
+  /** 用户需求原文 */
+  userMessage: string;
+  /** 完整 Schema JSON */
+  uiSchemaText: string;
+  /** 组件 type 摘要 */
+  componentTypes: string[];
+  /** 创建时间 ISO */
+  createdAt: string;
+  /** 本轮 Harness 诊断 */
+  metadata?: AgentTurnMetadata;
+}
+
+/**
+ * 单个 conversationId 在浏览器侧的页面状态。
+ */
+export interface ConversationLocalState {
+  conversationId: string;
+  title: string;
+  /** 当前生效 Schema JSON；无则为 null */
+  currentSchemaText: string | null;
+  /** 按时间顺序的版本历史 */
+  schemaHistory: SchemaVersionRecord[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * 全站本地会话 Schema 存储。
+ */
+export interface SessionSchemaStore {
+  /** 当前选中的 Harness conversationId */
+  activeConversationId: string | null;
+  /** 按 conversationId 索引 */
+  conversations: Record<string, ConversationLocalState>;
+}
+
+/**
+ * 生成版本 id。
+ *
+ * @returns UUID 或时间戳后备
+ */
+export function createVersionId(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `ver-${Date.now()}`;
+}
+
+/**
+ * 读取存储；损坏时返回空仓库。
+ *
+ * @returns SessionSchemaStore
+ */
+export function loadSessionSchemaStore(): SessionSchemaStore {
+  try {
+    const raw = localStorage.getItem(SESSION_SCHEMA_STORE_KEY);
+    if (!raw) {
+      return { activeConversationId: null, conversations: {} };
+    }
+    const parsed = JSON.parse(raw) as SessionSchemaStore;
+    if (!parsed || typeof parsed !== "object" || !parsed.conversations) {
+      return { activeConversationId: null, conversations: {} };
+    }
+    return {
+      activeConversationId:
+        typeof parsed.activeConversationId === "string" ? parsed.activeConversationId : null,
+      conversations: parsed.conversations ?? {},
+    };
+  } catch {
+    return { activeConversationId: null, conversations: {} };
+  }
+}
+
+/**
+ * 写入 localStorage。
+ *
+ * @param store - 完整仓库
+ */
+export function saveSessionSchemaStore(store: SessionSchemaStore): void {
+  try {
+    localStorage.setItem(SESSION_SCHEMA_STORE_KEY, JSON.stringify(store));
+  } catch {
+    /* 存储禁用时静默失败 */
+  }
+}
+
+/**
+ * 确保某会话有本地状态桶。
+ *
+ * @param store - 仓库
+ * @param conversationId - Harness id
+ * @param title - 会话标题
+ * @returns 该会话状态
+ */
+export function ensureConversationState(
+  store: SessionSchemaStore,
+  conversationId: string,
+  title = "新会话",
+): ConversationLocalState {
+  const existing = store.conversations[conversationId];
+  if (existing) {
+    if (title && existing.title !== title) {
+      existing.title = title;
+      existing.updatedAt = new Date().toISOString();
+    }
+    return existing;
+  }
+  const now = new Date().toISOString();
+  const created: ConversationLocalState = {
+    conversationId,
+    title,
+    currentSchemaText: null,
+    schemaHistory: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  store.conversations[conversationId] = created;
+  return created;
+}
+
+/**
+ * 追加一条通过校验的 Schema 版本，并设为当前页。
+ *
+ * @param store - 仓库
+ * @param payload - 版本内容
+ */
+export function appendSchemaVersion(
+  store: SessionSchemaStore,
+  payload: {
+    conversationId: string;
+    title?: string;
+    userMessage: string;
+    uiSchemaText: string;
+    componentTypes: string[];
+    metadata?: AgentTurnMetadata;
+  },
+): SchemaVersionRecord {
+  const bucket = ensureConversationState(store, payload.conversationId, payload.title);
+  const record: SchemaVersionRecord = {
+    versionId: createVersionId(),
+    conversationId: payload.conversationId,
+    userMessage: payload.userMessage,
+    uiSchemaText: payload.uiSchemaText,
+    componentTypes: payload.componentTypes,
+    createdAt: new Date().toISOString(),
+    metadata: payload.metadata,
+  };
+  bucket.schemaHistory.push(record);
+  bucket.currentSchemaText = payload.uiSchemaText;
+  bucket.updatedAt = record.createdAt;
+  store.activeConversationId = payload.conversationId;
+  saveSessionSchemaStore(store);
+  return record;
+}
+
+/**
+ * 新建 Harness 会话后清空该会话页面状态。
+ *
+ * @param store - 仓库
+ * @param conversationId - 新 id
+ * @param title - 标题
+ */
+export function resetConversationPageState(
+  store: SessionSchemaStore,
+  conversationId: string,
+  title: string,
+): ConversationLocalState {
+  const now = new Date().toISOString();
+  const bucket: ConversationLocalState = {
+    conversationId,
+    title,
+    currentSchemaText: null,
+    schemaHistory: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  store.conversations[conversationId] = bucket;
+  store.activeConversationId = conversationId;
+  saveSessionSchemaStore(store);
+  return bucket;
+}
+
+/**
+ * 切换活跃会话。
+ *
+ * @param store - 仓库
+ * @param conversationId - 目标 id
+ */
+export function setActiveConversation(store: SessionSchemaStore, conversationId: string): void {
+  store.activeConversationId = conversationId;
+  saveSessionSchemaStore(store);
+}
+
+/**
+ * 取上一版本 Schema 文本（不含当前最新一条时可指定 skipCurrent）。
+ *
+ * @param bucket - 会话状态
+ * @returns 上一版 JSON；没有时 undefined
+ */
+export function getPreviousSchemaText(bucket: ConversationLocalState): string | undefined {
+  if (bucket.schemaHistory.length < 2) {
+    return undefined;
+  }
+  return bucket.schemaHistory[bucket.schemaHistory.length - 2]?.uiSchemaText;
+}

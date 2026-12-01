@@ -1,60 +1,112 @@
 import { isHarnessConversationId } from "@/agent/conversationId";
 import { extractUiSchemaText, type AgentTurnMetadata } from "@/agent/extractUiSchemaText";
+import { asRecord, isPlainObject, proxyJson, readProxyError } from "@/agent/httpTransport";
 import type {
   AgentClient,
   CreateConversationResult,
+  GetConversationResult,
   HarnessAgentRequest,
   HarnessAgentResponse,
+  HarnessConversationDetail,
+  HarnessConversationSummary,
+  ListConversationsResult,
 } from "@/agent/types";
 
-/**
- * 浏览器等待本地代理的上限。
- * 略长于服务端默认的 Harness 超时，让超时错误由代理返回。
- */
-const CLIENT_REQUEST_TIMEOUT_MS = 200_000;
+/** chat 请求超时 */
+const CLIENT_CHAT_TIMEOUT_MS = 200_000;
+
+/** 会话 CRUD 超时 */
+const CLIENT_CONVERSATION_TIMEOUT_MS = 30_000;
 
 /**
- * HTTP 适配器。浏览器只请求本地 Server Proxy，由代理访问 Harness。
+ * HTTP 适配器：只访问本地 /api/harness 代理。
  */
 export class HttpAgentAdapter implements AgentClient {
-  /**
-   * 最近一次请求携带的当前 Schema。
-   * 只存在于适配器实例中，发往 Harness 的请求体不包含它。
-   */
+  /** 最近一次 generatePage 保留的 currentSchema，不发给 Harness */
   private retainedSchema: HarnessAgentRequest["currentSchema"] = null;
 
   /**
-   * @param endpoint - 本地代理地址，默认 `/api/harness/agent/chat`
+   * @param proxyBase - 例如 `/api/harness`
    */
-  constructor(private readonly endpoint: string) {}
+  constructor(private readonly proxyBase: string) {}
 
-  /**
-   * 读取仍保留在适配器内的当前 Schema。
-   *
-   * @returns 最近一次 generatePage 收到的 Schema；还没有请求时为 null
-   */
+  /** @inheritdoc */
   get retainedCurrentSchema(): HarnessAgentRequest["currentSchema"] {
     return this.retainedSchema;
   }
 
-  /**
-   * 新建会话接口尚未确认，因此不访问网络。
-   *
-   * @returns 固定的未实现结果
-   */
-  async createConversation(): Promise<CreateConversationResult> {
+  /** @inheritdoc */
+  async createConversation(title?: string): Promise<CreateConversationResult> {
+    const { response, body } = await proxyJson(`${this.proxyBase}/conversations`, {
+      method: "POST",
+      body: { title: title?.trim() || "新会话" },
+      timeoutMs: CLIENT_CONVERSATION_TIMEOUT_MS,
+    });
+    const record = asRecord(body);
+    if (!response.ok || record?.success === false) {
+      return {
+        success: false,
+        error: readProxyError(body) ?? (typeof record?.error === "string" ? record.error : `HTTP ${response.status}`),
+      };
+    }
+    const conversationId = typeof record?.conversationId === "string" ? record.conversationId : undefined;
+    if (!isHarnessConversationId(conversationId)) {
+      return { success: false, error: "代理未返回合法 conversationId" };
+    }
     return {
-      success: false,
-      error: "新建会话接口尚未确认。请填写已有的 Harness conversationId。",
+      success: true,
+      conversationId,
+      title: typeof record?.title === "string" ? record.title : title,
     };
   }
 
-  /**
-   * 把 message 交给本地代理。conversationId 必须是真实 Harness 会话 ID。
-   *
-   * @param request - 用户消息、会话 ID、当前 Schema
-   * @returns 代理返回的统一结果；Schema 文本仍交给页面里的 Zod 校验
-   */
+  /** @inheritdoc */
+  async listConversations(): Promise<ListConversationsResult> {
+    const { response, body } = await proxyJson(`${this.proxyBase}/conversations`, {
+      method: "GET",
+      timeoutMs: CLIENT_CONVERSATION_TIMEOUT_MS,
+    });
+    const record = asRecord(body);
+    if (!response.ok || record?.success === false) {
+      return {
+        success: false,
+        conversations: [],
+        error: readProxyError(body) ?? `HTTP ${response.status}`,
+      };
+    }
+    const raw = record?.conversations;
+    const conversations = Array.isArray(raw)
+      ? raw
+          .map(normalizeConversationSummary)
+          .filter((item): item is HarnessConversationSummary => item !== null)
+      : [];
+    return { success: true, conversations };
+  }
+
+  /** @inheritdoc */
+  async getConversation(conversationId: string): Promise<GetConversationResult> {
+    if (!isHarnessConversationId(conversationId)) {
+      return { success: false, error: "conversationId 格式无效" };
+    }
+    const { response, body } = await proxyJson(
+      `${this.proxyBase}/conversations/${encodeURIComponent(conversationId)}`,
+      { method: "GET", timeoutMs: CLIENT_CONVERSATION_TIMEOUT_MS },
+    );
+    const record = asRecord(body);
+    if (!response.ok || record?.success === false) {
+      return {
+        success: false,
+        error: readProxyError(body) ?? `HTTP ${response.status}`,
+      };
+    }
+    const conversation = normalizeConversationDetail(record?.conversation);
+    if (!conversation) {
+      return { success: false, error: "代理返回的会话详情无效" };
+    }
+    return { success: true, conversation };
+  }
+
+  /** @inheritdoc */
   async generatePage(request: HarnessAgentRequest): Promise<HarnessAgentResponse> {
     this.retainedSchema = request.currentSchema;
 
@@ -62,40 +114,26 @@ export class HttpAgentAdapter implements AgentClient {
       return {
         success: false,
         adapterMode: "http",
-        error: "请填写已在 Harness 中存在的 conversationId。页面上的本地会话 ID 不会发给 Harness。",
+        error: "请先新建或选择 Harness 会话",
       };
     }
 
-    let response: Response;
-    try {
-      response = await fetch(this.endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({
-          message: request.message,
-          conversationId: request.conversationId,
-          currentSchema: request.currentSchema,
-        }),
-        signal: AbortSignal.timeout(CLIENT_REQUEST_TIMEOUT_MS),
-      });
-    } catch (error) {
-      return {
-        success: false,
-        adapterMode: "http",
-        error: `无法连接本地 Harness 代理: ${toErrorMessage(error)}`,
-      };
-    }
+    const { response, body } = await proxyJson(`${this.proxyBase}/agent/chat`, {
+      method: "POST",
+      body: {
+        message: request.message,
+        conversationId: request.conversationId,
+        currentSchema: request.currentSchema,
+      },
+      timeoutMs: CLIENT_CHAT_TIMEOUT_MS,
+    });
 
-    const body = await readResponseBody(response);
     const record = asRecord(body);
-    const metadata = readProxyMetadata(record) ?? (record ? undefined : undefined);
     const conversationId =
       record && typeof record.conversationId === "string"
         ? record.conversationId
         : request.conversationId;
+    const proxyMetadata = readProxyMetadata(record);
 
     if (!response.ok) {
       return {
@@ -103,8 +141,8 @@ export class HttpAgentAdapter implements AgentClient {
         adapterMode: "http",
         conversationId,
         status: record && typeof record.status === "string" ? record.status : undefined,
-        metadata: readProxyMetadata(record),
-        error: readError(record) ?? `本地代理 HTTP ${response.status}`,
+        metadata: proxyMetadata,
+        error: readProxyError(body) ?? `本地代理 HTTP ${response.status}`,
       };
     }
 
@@ -118,7 +156,7 @@ export class HttpAgentAdapter implements AgentClient {
         assistantMessage: message,
         uiSchemaText: JSON.stringify(record.uiSchema, null, 2),
         status: "done",
-        metadata: readProxyMetadata(record),
+        metadata: proxyMetadata,
       };
     }
 
@@ -129,7 +167,7 @@ export class HttpAgentAdapter implements AgentClient {
         adapterMode: "http",
         conversationId,
         status: extracted.status,
-        metadata: extracted.metadata ?? metadata,
+        metadata: extracted.metadata ?? proxyMetadata,
         error: extracted.error,
       };
     }
@@ -148,82 +186,53 @@ export class HttpAgentAdapter implements AgentClient {
 }
 
 /**
- * 把未知异常转成短错误文本。
+ * 规范化列表项。
  *
- * @param error - fetch 抛出的值
- * @returns 展示用说明
+ * @param value - 原始对象
+ * @returns 摘要或 null
  */
-function toErrorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    if (error.name === "TimeoutError" || error.name === "AbortError") {
-      return "等待本地代理超时";
-    }
-    return error.message;
+function normalizeConversationSummary(value: unknown): HarnessConversationSummary | null {
+  const record = asRecord(value);
+  if (!record || typeof record.id !== "string") {
+    return null;
   }
-  return "网络请求失败";
+  return {
+    id: record.id,
+    agent_id: typeof record.agent_id === "string" ? record.agent_id : undefined,
+    title: typeof record.title === "string" ? record.title : undefined,
+    status: typeof record.status === "string" ? record.status : undefined,
+    summary: typeof record.summary === "string" ? record.summary : undefined,
+    message_count: typeof record.message_count === "number" ? record.message_count : undefined,
+    created_at: typeof record.created_at === "string" ? record.created_at : undefined,
+    updated_at: typeof record.updated_at === "string" ? record.updated_at : undefined,
+  };
 }
 
 /**
- * 读取响应 JSON。非 JSON 时收成带 error 的对象，避免把 HTML 直接交给 Schema 解析。
+ * 规范化详情。
  *
- * @param response - fetch 响应
- * @returns 解析后的正文
+ * @param value - 原始对象
+ * @returns 详情或 null
  */
-async function readResponseBody(response: Response): Promise<unknown> {
-  const contentType = response.headers.get("content-type") ?? "";
-  if (contentType.includes("application/json")) {
-    try {
-      return await response.json();
-    } catch {
-      return { error: "本地代理返回了无法解析的 JSON" };
-    }
+function normalizeConversationDetail(value: unknown): HarnessConversationDetail | null {
+  const base = normalizeConversationSummary(value);
+  const record = asRecord(value);
+  if (!base || !record) {
+    return null;
   }
-
-  const text = await response.text();
-  return { error: text.replace(/\s+/g, " ").trim().slice(0, 300) || response.statusText };
+  const messages = Array.isArray(record.messages) ? record.messages : [];
+  return {
+    ...base,
+    meta: isPlainObject(record.meta) ? record.meta : undefined,
+    messages: messages as HarnessConversationDetail["messages"],
+  };
 }
 
 /**
- * 收窄为普通对象。
+ * 读取代理 metadata。
  *
- * @param value - 任意 JSON
- * @returns 对象本身，或 null
- */
-function asRecord(value: unknown): Record<string, unknown> | null {
-  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  return null;
-}
-
-/**
- * 判断值是可序列化的普通对象。
- *
- * @param value - 任意值
- * @returns 非 null、非数组的对象时为 true
- */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-/**
- * 读取错误字段。
- *
- * @param record - 代理 JSON
- * @returns 错误文本；没有时返回 undefined
- */
-function readError(record: Record<string, unknown> | null): string | undefined {
-  if (!record) {
-    return undefined;
-  }
-  return typeof record.error === "string" && record.error.trim() ? record.error : undefined;
-}
-
-/**
- * 读取代理已整理好的 metadata。
- *
- * @param record - 代理 JSON
- * @returns 诊断信息；没有 metadata 对象时返回 undefined
+ * @param record - 响应 JSON
+ * @returns 诊断信息
  */
 function readProxyMetadata(record: Record<string, unknown> | null): AgentTurnMetadata | undefined {
   if (!record || !isPlainObject(record.metadata)) {

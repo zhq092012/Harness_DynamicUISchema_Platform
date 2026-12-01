@@ -1,6 +1,25 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { createAgentClient, describeAgentClientMode } from "@/agent/createAgentClient";
+import { isHarnessConversationId } from "@/agent/conversationId";
+import {
+  appendSchemaVersion,
+  ensureConversationState,
+  getPreviousSchemaText,
+  loadSessionSchemaStore,
+  resetConversationPageState,
+  saveSessionSchemaStore,
+  setActiveConversation,
+  type SchemaVersionRecord,
+  type SessionSchemaStore,
+} from "@/agent/sessionSchemaStore";
+import { findLatestSchemaInMessages } from "@/agent/tryExtractSchemaFromMessage";
+import type {
+  AgentTurnMetadata,
+  HarnessConversationDetail,
+  HarnessConversationMessage,
+  HarnessConversationSummary,
+} from "@/agent/types";
 import {
   satelliteInventory,
   satelliteOverview,
@@ -51,19 +70,39 @@ const naturalLanguageInput = ref(
   "生成卫星态势页面：展示总数、正常数、异常数三个指标；用柱状图按类型筛选卫星；下方表格列出卫星并支持点击高亮与清除筛选。",
 );
 
-/** 多轮会话 ID */
-const conversationId = ref(
-  typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `conv-${Date.now()}`,
-);
+/** 本地 Schema 仓库（按 conversationId 隔离） */
+const sessionStore = ref<SessionSchemaStore>(loadSessionSchemaStore());
+
+/** 当前 Harness conversationId */
+const harnessConversationId = ref(sessionStore.value.activeConversationId ?? "");
+
+/** Harness 历史会话列表 */
+const conversationList = ref<HarnessConversationSummary[]>([]);
+
+/** 当前会话标题 */
+const currentConversationTitle = ref("");
+
+/** 当前会话 Harness messages（详情接口） */
+const harnessMessages = ref<HarnessConversationMessage[]>([]);
+
+/** 当前会话本地 Schema 历史 */
+const schemaHistory = ref<SchemaVersionRecord[]>([]);
+
+/** 最近一轮诊断信息 */
+const lastMetadata = ref<AgentTurnMetadata | undefined>();
+
+/** 上一次校验通过后用于渲染的 Schema JSON */
+const lastGoodSchemaText = ref(DEFAULT_UI_SCHEMA_JSON);
+
+/** 列表/详情加载状态 */
+const sessionBusy = ref(false);
 
 /** Agent 生成状态 */
 const generateStatus = ref<"idle" | "loading" | "success" | "error">("idle");
 const agentStatusMessage = ref("");
 
 /** Agent 返回的 UI Schema 展示（主路径只读；高级模式可编辑） */
-const schemaText = ref(DEFAULT_UI_SCHEMA_JSON);
+const schemaText = ref("");
 const schemaAdvancedEdit = ref(false);
 
 /** 当前用于渲染的 Schema（结构变更才替换；不含业务数据） */
@@ -144,12 +183,212 @@ function onRenderClick(): void {
 /** 加载含 BarChart / DataTable 的默认 Schema（本地演示，不经 Agent） */
 function onLoadDefaultSchema(): void {
   schemaText.value = DEFAULT_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = DEFAULT_UI_SCHEMA_JSON;
   applySchemaFromText(true);
   agentStatusMessage.value = "已加载本地默认 Schema（未调用 Agent）";
 }
 
 /**
- * 调用 Harness Qwen3 Agent 生成/更新整页 UI Schema（多轮携带 currentSchema）。
+ * 清空页面 Schema 与渲染状态（新建 Harness 会话后调用）。
+ */
+function clearPageSchemaState(): void {
+  schemaText.value = "";
+  activeSchema.value = null;
+  lastParseResult.value = null;
+  lastMetadata.value = undefined;
+  schemaHistory.value = [];
+  harnessMessages.value = [];
+  generateStatus.value = "idle";
+}
+
+/**
+ * 将本地仓库中的会话状态应用到页面。
+ *
+ * @param conversationId - Harness id
+ * @param title - 会话标题
+ */
+function applyLocalConversationState(conversationId: string, title: string): void {
+  const bucket = ensureConversationState(sessionStore.value, conversationId, title);
+  schemaHistory.value = [...bucket.schemaHistory];
+  if (bucket.currentSchemaText) {
+    schemaText.value = bucket.currentSchemaText;
+    lastGoodSchemaText.value = bucket.currentSchemaText;
+    applySchemaFromText(true);
+    return;
+  }
+  clearPageSchemaState();
+}
+
+/**
+ * 拉取 Harness 历史会话列表。
+ */
+async function refreshConversationList(): Promise<void> {
+  const result = await agentClient.listConversations();
+  if (!result.success) {
+    agentStatusMessage.value = result.error ?? "无法加载会话列表";
+    generateStatus.value = "error";
+    return;
+  }
+  conversationList.value = result.conversations.sort((a, b) =>
+    (b.updated_at ?? "").localeCompare(a.updated_at ?? ""),
+  );
+}
+
+/**
+ * 新建真实 Harness 会话并清空页面。
+ */
+async function onCreateHarnessConversation(): Promise<void> {
+  sessionBusy.value = true;
+  generateStatus.value = "loading";
+  agentStatusMessage.value = "正在创建 Harness 会话…";
+  const created = await agentClient.createConversation("新会话");
+  sessionBusy.value = false;
+  if (!created.success || !created.conversationId) {
+    generateStatus.value = "error";
+    agentStatusMessage.value = created.error ?? "创建会话失败";
+    return;
+  }
+  resetConversationPageState(sessionStore.value, created.conversationId, created.title ?? "新会话");
+  harnessConversationId.value = created.conversationId;
+  currentConversationTitle.value = created.title ?? "新会话";
+  naturalLanguageInput.value = "";
+  clearPageSchemaState();
+  await refreshConversationList();
+  generateStatus.value = "idle";
+  agentStatusMessage.value = `已创建会话 ${created.conversationId}`;
+}
+
+/**
+ * 加载会话详情：Harness messages + 本地 Schema 历史。
+ *
+ * @param conversationId - 目标 id
+ */
+async function loadConversationDetail(conversationId: string): Promise<HarnessConversationDetail | null> {
+  const detail = await agentClient.getConversation(conversationId);
+  if (!detail.success || !detail.conversation) {
+    agentStatusMessage.value = detail.error ?? "无法加载会话详情";
+    generateStatus.value = "error";
+    return null;
+  }
+  harnessMessages.value = detail.conversation.messages ?? [];
+  currentConversationTitle.value = detail.conversation.title ?? currentConversationTitle.value;
+  ensureConversationState(
+    sessionStore.value,
+    conversationId,
+    detail.conversation.title ?? "新会话",
+  );
+  return detail.conversation;
+}
+
+/**
+ * 切换到历史 Harness 会话。
+ *
+ * @param conversationId - 目标 id
+ */
+async function onSelectConversation(conversationId: string): Promise<void> {
+  if (generateStatus.value === "loading" || sessionBusy.value) {
+    return;
+  }
+  sessionBusy.value = true;
+  harnessConversationId.value = conversationId;
+  setActiveConversation(sessionStore.value, conversationId);
+  const summary = conversationList.value.find((item) => item.id === conversationId);
+  currentConversationTitle.value = summary?.title ?? conversationId;
+  applyLocalConversationState(conversationId, currentConversationTitle.value);
+  const detail = await loadConversationDetail(conversationId);
+  sessionBusy.value = false;
+  if (!detail) {
+    return;
+  }
+  const bucket = ensureConversationState(sessionStore.value, conversationId, detail.title ?? "新会话");
+  if (!bucket.currentSchemaText) {
+    const fromMessages = findLatestSchemaInMessages(detail.messages ?? []);
+    if (fromMessages) {
+      schemaText.value = fromMessages;
+      lastGoodSchemaText.value = fromMessages;
+      applySchemaFromText(true);
+      agentStatusMessage.value = "已从 Harness 历史消息恢复最近一份 Schema";
+    } else {
+      agentStatusMessage.value = "该会话暂无本地 Schema，且消息中未找到可校验的 UI Schema";
+    }
+  } else {
+    agentStatusMessage.value = `已恢复会话 ${conversationId} 的本地 Schema 历史`;
+  }
+  generateStatus.value = activeSchema.value ? "success" : "idle";
+}
+
+/**
+ * 恢复上一版本 Schema。
+ */
+function onRestorePreviousSchemaVersion(): void {
+  if (!harnessConversationId.value) {
+    return;
+  }
+  const bucket = sessionStore.value.conversations[harnessConversationId.value];
+  if (!bucket) {
+    return;
+  }
+  const previous = getPreviousSchemaText(bucket);
+  if (!previous) {
+    agentStatusMessage.value = "没有可恢复的上一版本";
+    generateStatus.value = "error";
+    return;
+  }
+  schemaText.value = previous;
+  bucket.currentSchemaText = previous;
+  bucket.updatedAt = new Date().toISOString();
+  saveSessionSchemaStore(sessionStore.value);
+  lastGoodSchemaText.value = previous;
+  applySchemaFromText(true);
+  schemaHistory.value = [...bucket.schemaHistory];
+  agentStatusMessage.value = "已恢复上一版本 Schema";
+  generateStatus.value = "success";
+}
+
+/**
+ * 从 Schema JSON 中摘出组件 id 和 type，供轮次记录对照。
+ *
+ * @param raw - 完整 Schema JSON 文本
+ * @returns 组件 type 与 id；解析失败时两个列表都为空
+ */
+function summarizeSchema(raw: string): { types: string[]; ids: string[] } {
+  try {
+    const parsed = JSON.parse(raw) as {
+      components?: Array<{ id?: unknown; type?: unknown }>;
+    };
+    const components = Array.isArray(parsed.components) ? parsed.components : [];
+    return {
+      types: components.map((item) => (typeof item.type === "string" ? item.type : "?")),
+      ids: components.map((item) => (typeof item.id === "string" ? item.id : "?")),
+    };
+  } catch {
+    return { types: [], ids: [] };
+  }
+}
+
+/**
+ * 激活某个历史版本到编辑区与渲染区。
+ *
+ * @param record - 本地版本记录
+ */
+function onActivateSchemaVersion(record: SchemaVersionRecord): void {
+  schemaText.value = record.uiSchemaText;
+  schemaAdvancedEdit.value = false;
+  lastGoodSchemaText.value = record.uiSchemaText;
+  if (harnessConversationId.value) {
+    const bucket = sessionStore.value.conversations[harnessConversationId.value];
+    if (bucket) {
+      bucket.currentSchemaText = record.uiSchemaText;
+      bucket.updatedAt = new Date().toISOString();
+      saveSessionSchemaStore(sessionStore.value);
+    }
+  }
+  applySchemaFromText(true);
+}
+
+/**
+ * 调用 Harness Qwen3 Agent 生成整页 UI Schema。
+ * currentSchema 传给 AgentClient 留存；Harness 请求体只有 goal。
  */
 async function onGenerateFromNaturalLanguage(): Promise<void> {
   const message = naturalLanguageInput.value.trim();
@@ -159,48 +398,80 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     return;
   }
 
+  const harnessId = harnessConversationId.value.trim();
+  if (!isHarnessConversationId(harnessId)) {
+    agentStatusMessage.value = "请先新建或选择 Harness 会话";
+    generateStatus.value = "error";
+    return;
+  }
+
   generateStatus.value = "loading";
-  agentStatusMessage.value = "正在请求 Harness Agent…";
+  agentStatusMessage.value = "正在通过本地代理请求 Harness…";
 
   const result = await agentClient.generatePage({
     message,
-    conversationId: conversationId.value,
-    currentSchema: schemaText.value.trim() ? schemaText.value : null,
+    conversationId: harnessId,
+    currentSchema: activeSchema.value,
   });
 
-  if (result.conversationId) {
-    conversationId.value = result.conversationId;
-  }
+  lastMetadata.value = result.metadata;
 
   if (!result.success || !result.uiSchemaText) {
     generateStatus.value = "error";
     agentStatusMessage.value =
       result.error ??
+      result.message ??
       result.assistantMessage ??
       `Agent 未返回有效 Schema（模式: ${result.adapterMode}）`;
     return;
   }
 
+  const parseResult = parseUiSchema(result.uiSchemaText);
+  lastParseResult.value = parseResult;
+  if (!parseResult.success) {
+    schemaText.value = lastGoodSchemaText.value;
+    applySchemaFromText(true);
+    generateStatus.value = "error";
+    agentStatusMessage.value = `Schema 校验未通过，已保留上一版页面：${parseResult.errors.join("；")}`;
+    return;
+  }
+
   schemaText.value = result.uiSchemaText;
   schemaAdvancedEdit.value = false;
-  applySchemaFromText(true);
+  lastGoodSchemaText.value = result.uiSchemaText;
+  commitSchema(parseResult.data);
 
-  const parseOk = lastParseResult.value?.success ?? false;
-  generateStatus.value = parseOk ? "success" : "error";
-  agentStatusMessage.value = parseOk
-    ? result.assistantMessage ?? "Agent 已返回 UI Schema，校验通过并完成渲染"
-  : `Agent 已返回 Schema，但校验失败：${lastParseResult.value && !lastParseResult.value.success ? lastParseResult.value.errors.join("；") : "未知"}`;
+  const summary = summarizeSchema(result.uiSchemaText);
+  const version = appendSchemaVersion(sessionStore.value, {
+    conversationId: harnessId,
+    title: currentConversationTitle.value,
+    userMessage: message,
+    uiSchemaText: result.uiSchemaText,
+    componentTypes: summary.types,
+    metadata: result.metadata,
+  });
+  schemaHistory.value = [...sessionStore.value.conversations[harnessId].schemaHistory];
+
+  const detail = await loadConversationDetail(harnessId);
+  if (detail) {
+    void version;
+  }
+
+  generateStatus.value = "success";
+  agentStatusMessage.value = result.message ?? result.assistantMessage ?? "页面生成完成";
 }
 
-/** 开始新会话 */
-function onNewConversation(): void {
-  conversationId.value =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : `conv-${Date.now()}`;
-  agentStatusMessage.value = `新会话：${conversationId.value}`;
-  generateStatus.value = "idle";
-}
+onMounted(async () => {
+  await refreshConversationList();
+  const active = sessionStore.value.activeConversationId;
+  if (active && isHarnessConversationId(active)) {
+    harnessConversationId.value = active;
+    const summary = conversationList.value.find((item) => item.id === active);
+    currentConversationTitle.value = summary?.title ?? active;
+    applyLocalConversationState(active, currentConversationTitle.value);
+    await loadConversationDetail(active);
+  }
+});
 
 /**
  * Schema 文本变更后自动刷新（防抖）；合法 JSON 则更新渲染区。
@@ -216,11 +487,13 @@ watch(schemaText, () => {
   }, 400);
 });
 
-/** 初始加载：若为旧版缓存 Schema 则自动升级到最新默认 */
-if (needsSchemaUpgrade(schemaText.value)) {
-  schemaText.value = DEFAULT_UI_SCHEMA_JSON;
+if (schemaText.value.trim()) {
+  if (needsSchemaUpgrade(schemaText.value)) {
+    schemaText.value = DEFAULT_UI_SCHEMA_JSON;
+  }
+  applySchemaFromText(true);
+  lastGoodSchemaText.value = schemaText.value;
 }
-applySchemaFromText(true);
 
 const validationSummary = computed(() => {
   const r = lastParseResult.value;
@@ -238,6 +511,11 @@ const generateStatusLabel = computed(() => {
   } as const;
   return map[generateStatus.value];
 });
+
+/** 诊断信息的可读 JSON，trace 与 usage 原样展示 */
+const metadataPreview = computed(() =>
+  lastMetadata.value ? JSON.stringify(lastMetadata.value, null, 2) : "",
+);
 
 const componentCount = computed(() => activeSchema.value?.components.length ?? 0);
 
@@ -307,12 +585,62 @@ function onPresetMockUpdate(): void {
       <h1 class="app__title">Harness UI 自然语言建站</h1>
       <p class="app__hint">
         用自然语言描述页面即可；Qwen3 Harness Agent 负责选择组件、绑定 DataSource、配置 Action。
-        前端仅转发 <code>message / conversationId / currentSchema</code>，不拼接 Prompt 或生成事件逻辑。
+        浏览器把 <code>message</code> 和真实 <code>conversationId</code> 交给本地代理，代理只向 Harness 发送 <code>goal</code>。
         当前 Agent：<code>{{ agentClientMode }}</code>
       </p>
     </header>
 
     <section class="app__nl" aria-label="自然语言需求">
+      <div class="app__session">
+        <div class="app__session-head">
+          <h2 class="app__session-title">Harness 会话</h2>
+          <div class="app__actions">
+            <button
+              type="button"
+              class="app__btn app__btn--primary"
+              :disabled="generateStatus === 'loading' || sessionBusy"
+              @click="onCreateHarnessConversation"
+            >
+              新建会话
+            </button>
+            <button
+              type="button"
+              class="app__btn"
+              :disabled="sessionBusy"
+              @click="refreshConversationList"
+            >
+              刷新列表
+            </button>
+          </div>
+        </div>
+        <p class="app__patch-note">
+          标题：<strong>{{ currentConversationTitle || "未选择" }}</strong> · conversationId：
+          <code>{{ harnessConversationId || "—" }}</code>
+        </p>
+        <ul v-if="conversationList.length" class="app__conv-list">
+          <li v-for="item in conversationList" :key="item.id">
+            <button
+              type="button"
+              class="app__conv-btn"
+              :class="{ 'app__conv-btn--active': item.id === harnessConversationId }"
+              :disabled="sessionBusy || generateStatus === 'loading'"
+              @click="onSelectConversation(item.id)"
+            >
+              <span class="app__conv-title">{{ item.title || item.id }}</span>
+              <span class="app__conv-meta">{{ item.id }} · {{ item.message_count ?? 0 }} 条</span>
+            </button>
+          </li>
+        </ul>
+        <p v-else class="app__patch-note">暂无历史会话，点击「新建会话」创建真实 Harness conversationId。</p>
+        <details v-if="harnessMessages.length" class="app__meta">
+          <summary>Harness 历史消息（{{ harnessMessages.length }}）</summary>
+          <ul class="app__msg-list">
+            <li v-for="msg in harnessMessages" :key="msg.id ?? msg.created_at">
+              <strong>{{ msg.role }}</strong>：{{ (msg.content ?? "").slice(0, 120) }}
+            </li>
+          </ul>
+        </details>
+      </div>
       <label class="app__nl-label" for="nl-input">自然语言需求</label>
       <textarea
         id="nl-input"
@@ -325,20 +653,35 @@ function onPresetMockUpdate(): void {
         <button
           type="button"
           class="app__btn app__btn--primary"
-          :disabled="generateStatus === 'loading'"
+          :disabled="generateStatus === 'loading' || !harnessConversationId"
           @click="onGenerateFromNaturalLanguage"
         >
           生成页面
         </button>
-        <button type="button" class="app__btn" :disabled="generateStatus === 'loading'" @click="onNewConversation">
-          新会话
+        <button type="button" class="app__btn" :disabled="!harnessConversationId" @click="onRestorePreviousSchemaVersion">
+          恢复上一版本
         </button>
         <button type="button" class="app__btn" @click="onLoadDefaultSchema">本地默认页（不经 Agent）</button>
       </div>
       <p class="app__agent-status" :class="generateStatus === 'error' ? 'app__err' : ''">
-        状态：{{ generateStatusLabel }} · 会话 {{ conversationId.slice(0, 8) }}…
+        状态：{{ generateStatusLabel }} · Harness {{ harnessConversationId || "未填写" }}
+        <span v-if="lastMetadata">
+          · steps {{ lastMetadata.steps ?? "—" }} · toolCalls {{ lastMetadata.toolCalls ?? "—" }} ·
+          elapsed {{ lastMetadata.elapsed ?? "—" }}
+        </span>
         <span v-if="agentStatusMessage"> — {{ agentStatusMessage }}</span>
       </p>
+      <ul v-if="schemaHistory.length" class="app__rounds">
+        <li v-for="(round, index) in schemaHistory" :key="round.versionId">
+          <button type="button" class="app__btn" @click="onActivateSchemaVersion(round)">
+            v{{ index + 1 }} · {{ round.componentTypes.join(", ") || "无组件" }}
+          </button>
+        </li>
+      </ul>
+      <details v-if="metadataPreview" class="app__meta">
+        <summary>Harness 诊断</summary>
+        <pre>{{ metadataPreview }}</pre>
+      </details>
     </section>
 
     <div class="app__main">
@@ -487,6 +830,109 @@ code {
   font-size: 13px;
   font-weight: 600;
   margin-bottom: 8px;
+}
+
+.app__nl-input {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-sizing: border-box;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 13px;
+}
+
+.app__session {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.app__session-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.app__session-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.app__conv-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.app__conv-btn {
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  cursor: pointer;
+}
+
+.app__conv-btn--active {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.app__conv-title {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.app__conv-meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #64748b;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.app__msg-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.app__rounds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app__meta {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.app__meta pre {
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border-radius: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .app__nl-textarea {

@@ -1,82 +1,114 @@
 import type { AgentTurnMetadata } from "@/agent/extractUiSchemaText";
+import type { HarnessConversationMessage } from "@/agent/tryExtractSchemaFromMessage";
 import type { UISchema } from "@/schema/uiSchema";
 
-export type { AgentTurnMetadata };
+export type { AgentTurnMetadata, HarnessConversationMessage };
 
 /**
  * 发给 AgentClient 的一轮请求。
- * currentSchema 只留在客户端和本地代理可见的请求里，Harness 上游目前只接收 goal。
+ * currentSchema 只留在客户端，Harness chat 只接收 goal。
  */
 export interface HarnessAgentRequest {
-  /** 用户自然语言需求，映射为 Harness goal */
+  /** 用户自然语言，映射为 goal */
   message: string;
-  /**
-   * 真实 Harness conversationId。
-   * 没有已确认会话时为 null。本地随机 ID 不能填在这里。
-   */
+  /** 真实 Harness conversationId；未选会话时为 null */
   conversationId: string | null;
-  /**
-   * 当前页面 Schema。首轮可为 null。
-   * 适配器会保留它，但不得把它写成已经发送给 Harness。
-   */
+  /** 当前页面 Schema，首轮可为 null */
   currentSchema: UISchema | null;
 }
 
 /**
- * 预留的新建会话结果。当前 Harness 创建接口尚未确认，success 应为 false。
+ * Harness 会话列表项（来自 GET /api/conversations）。
+ */
+export interface HarnessConversationSummary {
+  /** 会话 id */
+  id: string;
+  agent_id?: string;
+  title?: string;
+  status?: string;
+  summary?: string;
+  message_count?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/**
+ * Harness 会话详情（来自 GET /api/conversations/{id}）。
+ */
+export interface HarnessConversationDetail extends HarnessConversationSummary {
+  meta?: Record<string, unknown>;
+  messages: HarnessConversationMessage[];
+}
+
+/**
+ * 创建会话结果。
  */
 export interface CreateConversationResult {
-  /** 是否已在 Harness 创建会话 */
   success: boolean;
-  /** 新建成功时的真实会话 ID */
   conversationId?: string;
-  /** 未实现或失败时的说明 */
+  title?: string;
   error?: string;
 }
 
 /**
- * Agent 适配层返回给页面的统一结果。
- * uiSchemaText 是完整 Schema JSON，由现有 parseUiSchema 做 Zod 校验。
+ * 列表查询结果。
+ */
+export interface ListConversationsResult {
+  success: boolean;
+  conversations: HarnessConversationSummary[];
+  error?: string;
+}
+
+/**
+ * 会话详情结果。
+ */
+export interface GetConversationResult {
+  success: boolean;
+  conversation?: HarnessConversationDetail;
+  error?: string;
+}
+
+/**
+ * generatePage 统一响应。
  */
 export interface HarnessAgentResponse {
-  /** JSON 对象已从 final_answer 取出时为 true；Zod 是否通过由页面继续判断 */
+  /** final_answer 已解析为 Schema 对象时为 true；Zod 由页面继续校验 */
   success: boolean;
-  /** mock | http */
   adapterMode: "mock" | "http";
-  /** 本轮使用的真实 Harness 会话 ID */
   conversationId?: string;
-  /** 给页面的说明，成功时为「页面生成完成」 */
   message?: string;
-  /** 与 message 相同，保留原有页面读取字段 */
   assistantMessage?: string;
-  /** 完整 UI Schema JSON 文本 */
   uiSchemaText?: string;
-  /** Harness status 或本地错误状态 */
   status?: string;
-  /** steps、toolCalls、elapsed、usage、trace、governance */
   metadata?: AgentTurnMetadata;
-  /** 失败原因 */
   error?: string;
 }
 
 /**
- * Agent 客户端契约。
- * generatePage 走本地代理；createConversation 目前只占位，不猜测创建接口。
+ * AgentClient：Mock 与 HTTP 共用契约。
  */
 export interface AgentClient {
   /**
-   * 按自然语言生成或更新整页 UI Schema。
+   * POST /api/conversations。
    *
-   * @param request - 用户消息、真实会话 ID、仅本地保留的当前 Schema
-   * @returns 统一的 Agent 响应
+   * @param title - 会话标题，默认「新会话」
    */
-  generatePage(request: HarnessAgentRequest): Promise<HarnessAgentResponse>;
+  createConversation(title?: string): Promise<CreateConversationResult>;
+
+  /** GET /api/conversations */
+  listConversations(): Promise<ListConversationsResult>;
 
   /**
-   * 预留：向 Harness 新建会话。
-   * 创建接口尚未确认，实现不得发起猜测请求。
+   * GET /api/conversations/{conversationId}
    *
-   * @returns 未实现时的失败结果
+   * @param conversationId - 真实会话 id
    */
-  createConversation(): Promise<CreateConversationResult>;
+  getConversation(conversationId: string): Promise<GetConversationResult>;
+
+  /**
+   * POST chat，经本地代理转发 goal。
+   *
+   * @param request - 消息、会话、本地 currentSchema
+   */
+  generatePage(request: HarnessAgentRequest): Promise<HarnessAgentResponse>;
 }

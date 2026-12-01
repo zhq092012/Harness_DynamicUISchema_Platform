@@ -1,3 +1,5 @@
+import { isolateSchemaJson } from "@/agent/schemaText";
+
 /**
  * Harness 诊断字段。保留上游 trace、usage、governance，供页面和排障使用。
  */
@@ -14,6 +16,8 @@ export interface AgentTurnMetadata {
   trace?: unknown[];
   /** 上游 governance，原样保留 */
   governance?: unknown;
+  /** 上游 context_used，原样保留 */
+  contextUsed?: unknown;
 }
 
 /**
@@ -77,6 +81,7 @@ export function readHarnessDiagnostics(body: unknown): AgentTurnMetadata | undef
     usage: record.usage ?? {},
     trace: Array.isArray(record.trace) ? record.trace : [],
     governance: record.governance ?? {},
+    contextUsed: record.context_used,
   };
 }
 
@@ -99,38 +104,6 @@ function readHarnessError(value: unknown): string | undefined {
     }
   }
   return undefined;
-}
-
-/**
- * 去掉包住整个回答的 Markdown JSON 围栏。
- * 围栏外还有自然语言时拒绝提取，避免把说明文字当成 UI Schema。
- *
- * @param raw - final_answer 原文
- * @returns 可交给 JSON.parse 的文本，或明确错误
- */
-function isolateSchemaJson(raw: string): { ok: true; jsonText: string } | { ok: false; error: string } {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return { ok: false, error: "final_answer 为空，无法解析 UI Schema" };
-  }
-
-  const fenced = trimmed.match(/^```(?:json|JSON)?[ \t]*\r?\n?([\s\S]*?)\r?\n?```[ \t]*$/);
-  if (!fenced && trimmed.includes("```")) {
-    return {
-      ok: false,
-      error: "final_answer 含有 Markdown 围栏以外的内容，不能当作 UI Schema",
-    };
-  }
-
-  const jsonText = (fenced ? fenced[1] : trimmed).trim();
-  if (!jsonText.startsWith("{") || !jsonText.endsWith("}")) {
-    return {
-      ok: false,
-      error: "final_answer 不是 UI Schema JSON 对象",
-    };
-  }
-
-  return { ok: true, jsonText };
 }
 
 /**
@@ -176,7 +149,7 @@ export function extractUiSchemaText(body: unknown): ExtractUiSchemaResult {
     };
   }
 
-  const isolated = isolateSchemaJson(record.final_answer);
+  const isolated = isolateSchemaJson(record.final_answer, "final_answer");
   if (!isolated.ok) {
     return { ok: false, error: isolated.error, status, metadata };
   }
