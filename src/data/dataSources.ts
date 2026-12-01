@@ -1,6 +1,7 @@
 import {
   satelliteInventory,
   satelliteOverview,
+  satelliteTrend,
   satelliteTypeStats,
   satelliteView,
   uiState,
@@ -12,6 +13,7 @@ import {
 export const dataSourceRegistry: Record<string, object> = {
   satelliteOverview,
   satelliteTypeStats,
+  satelliteTrend,
   satelliteInventory,
   uiState,
   satelliteView,

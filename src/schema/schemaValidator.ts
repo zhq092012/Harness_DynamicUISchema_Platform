@@ -129,6 +129,35 @@ function validateEventRefs(
   }
 }
 
+/**
+ * 校验 line-chart 的 series 配置。
+ *
+ * @param comp - Schema 组件
+ * @param errors - 错误列表
+ */
+function validateLineChartSeries(comp: UISchemaComponent, errors: string[]): void {
+  if (comp.type !== "line-chart") return;
+  const series = comp.props.series;
+  if (!Array.isArray(series)) {
+    errors.push(`组件 ${comp.id}: series 必须为数组`);
+    return;
+  }
+  if (series.length < 1) {
+    errors.push(`组件 ${comp.id}: series 至少包含一个系列`);
+    return;
+  }
+  const seriesSchema = z.array(
+    z.object({
+      field: z.string().min(1),
+      name: z.string().min(1),
+    }),
+  );
+  const parsed = seriesSchema.safeParse(series);
+  if (!parsed.success) {
+    errors.push(`组件 ${comp.id}: series 须为 { field, name }[]`);
+  }
+}
+
 function validateColumns(comp: UISchemaComponent, errors: string[]): void {
   if (comp.type !== "data-table") return;
   const columns = comp.props.columns;
@@ -166,6 +195,7 @@ export function validateUISchemaSemantics(schema: UISchema): SchemaSemanticValid
     validateBindings(comp, errors);
     validateEventRefs(comp, errors);
     validateColumns(comp, errors);
+    validateLineChartSeries(comp, errors);
   }
 
   return {

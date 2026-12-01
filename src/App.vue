@@ -23,11 +23,17 @@ import type {
 import {
   satelliteInventory,
   satelliteOverview,
+  satelliteTrend,
   satelliteTypeStats,
 } from "@/data/mockData";
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
 import {
   DEFAULT_UI_SCHEMA_JSON,
+  DEFAULT_WITH_PIE_UI_SCHEMA_JSON,
+  LINE_CHART_DUAL_UI_SCHEMA_JSON,
+  LINE_CHART_SINGLE_UI_SCHEMA_JSON,
+  PIE_CHART_DONUT_UI_SCHEMA_JSON,
+  PIE_CHART_TEST_UI_SCHEMA_JSON,
   parseUiSchema,
   type ParseUiSchemaResult,
   type UISchema,
@@ -186,6 +192,46 @@ function onLoadDefaultSchema(): void {
   lastGoodSchemaText.value = DEFAULT_UI_SCHEMA_JSON;
   applySchemaFromText(true);
   agentStatusMessage.value = "已加载本地默认 Schema（未调用 Agent）";
+}
+
+/** 加载仅饼图测试 Schema */
+function onLoadPieChartTestSchema(): void {
+  schemaText.value = PIE_CHART_TEST_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = PIE_CHART_TEST_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  agentStatusMessage.value = "已加载饼图测试 Schema（satelliteTypeStats.rows）";
+}
+
+/** 加载环形图测试 Schema */
+function onLoadPieDonutTestSchema(): void {
+  schemaText.value = PIE_CHART_DONUT_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = PIE_CHART_DONUT_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  agentStatusMessage.value = "已加载环形图测试 Schema";
+}
+
+/** 默认页 + 饼图（保留原有指标/柱图/表格） */
+function onLoadDefaultWithPieSchema(): void {
+  schemaText.value = DEFAULT_WITH_PIE_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = DEFAULT_WITH_PIE_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  agentStatusMessage.value = "已加载默认页 + PieChart";
+}
+
+/** 加载双系列折线图测试 Schema */
+function onLoadLineChartDualSchema(): void {
+  schemaText.value = LINE_CHART_DUAL_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = LINE_CHART_DUAL_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  agentStatusMessage.value = "已加载双系列折线图（satelliteTrend.rows）";
+}
+
+/** 加载单系列折线图测试 Schema */
+function onLoadLineChartSingleSchema(): void {
+  schemaText.value = LINE_CHART_SINGLE_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = LINE_CHART_SINGLE_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  agentStatusMessage.value = "已加载单系列折线图";
 }
 
 /**
@@ -529,6 +575,12 @@ function getCommStatRow(): Record<string, unknown> | undefined {
   return satelliteTypeStats.rows.find((row) => row.category === "通信");
 }
 
+/** 折线图 Mock 最后一行（11:00） */
+function getTrendLastRow(): Record<string, unknown> | undefined {
+  const rows = satelliteTrend.rows;
+  return rows.length > 0 ? rows[rows.length - 1] : undefined;
+}
+
 function getSat001Row(): Record<string, unknown> | undefined {
   return satelliteInventory.rows.find((row) => row.id === "SAT-001");
 }
@@ -540,6 +592,8 @@ const mockForm = ref({
   abnormal: satelliteOverview.abnormal,
   coverage: satelliteOverview.coverage,
   commCount: Number(getCommStatRow()?.count ?? 42),
+  trendNormal: Number(getTrendLastRow()?.normal ?? 132),
+  trendAbnormal: Number(getTrendLastRow()?.abnormal ?? 12),
   sat001Status: String(getSat001Row()?.status ?? "正常"),
 });
 
@@ -561,6 +615,12 @@ function applyMockDataFromForm(): void {
   if (sat001) {
     sat001.status = String(mockForm.value.sat001Status);
   }
+
+  const trendLast = getTrendLastRow();
+  if (trendLast) {
+    trendLast.normal = Number(mockForm.value.trendNormal);
+    trendLast.abnormal = Number(mockForm.value.trendAbnormal);
+  }
 }
 
 /**
@@ -573,6 +633,8 @@ function onPresetMockUpdate(): void {
     abnormal: 8,
     coverage: 97.2,
     commCount: 55,
+    trendNormal: 140,
+    trendAbnormal: 15,
     sat001Status: "维护中",
   };
   applyMockDataFromForm();
@@ -662,6 +724,11 @@ function onPresetMockUpdate(): void {
           恢复上一版本
         </button>
         <button type="button" class="app__btn" @click="onLoadDefaultSchema">本地默认页（不经 Agent）</button>
+        <button type="button" class="app__btn" @click="onLoadPieChartTestSchema">饼图测试 Schema</button>
+        <button type="button" class="app__btn" @click="onLoadPieDonutTestSchema">环形图测试 Schema</button>
+        <button type="button" class="app__btn" @click="onLoadDefaultWithPieSchema">默认页 + 饼图</button>
+        <button type="button" class="app__btn" @click="onLoadLineChartDualSchema">折线图（双系列）</button>
+        <button type="button" class="app__btn" @click="onLoadLineChartSingleSchema">折线图（单系列）</button>
       </div>
       <p class="app__agent-status" :class="generateStatus === 'error' ? 'app__err' : ''">
         状态：{{ generateStatusLabel }} · Harness {{ harnessConversationId || "未填写" }}
@@ -705,7 +772,7 @@ function onPresetMockUpdate(): void {
         </div>
 
         <div class="app__mock" aria-label="Mock DataSource 编辑">
-          <h3 class="app__mock-title">Mock DataSource（Metric / Chart / Table）</h3>
+          <h3 class="app__mock-title">Mock DataSource（Metric / Chart / Pie / Table）</h3>
           <div class="app__mock-grid">
             <label class="app__field">
               <span>卫星总数 total · 卡片</span>
@@ -728,6 +795,14 @@ function onPresetMockUpdate(): void {
               <input v-model.number="mockForm.commCount" type="number" min="0" />
             </label>
             <label class="app__field">
+              <span>11:00 normal · 折线图</span>
+              <input v-model.number="mockForm.trendNormal" type="number" min="0" />
+            </label>
+            <label class="app__field">
+              <span>11:00 abnormal · 折线图</span>
+              <input v-model.number="mockForm.trendAbnormal" type="number" min="0" />
+            </label>
+            <label class="app__field">
               <span>SAT-001 状态 · 表格</span>
               <input v-model="mockForm.sat001Status" type="text" />
             </label>
@@ -739,8 +814,8 @@ function onPresetMockUpdate(): void {
             </button>
           </div>
           <p class="app__patch-note">
-            点击「应用 Mock 数据」会同时写入 satelliteOverview、satelliteTypeStats、satelliteInventory；
-            Schema 不变，MetricCard / BarChart / DataTable 经 BindingEngine 自动刷新。
+            点击「应用 Mock 数据」会写入 satelliteOverview、satelliteTypeStats、satelliteTrend、satelliteInventory；
+            Schema 不变，各图表经 BindingEngine 自动刷新。
           </p>
         </div>
       </aside>

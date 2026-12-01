@@ -112,6 +112,219 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
       },
     ],
   },
+  "pie-chart": {
+    type: "pie-chart",
+    name: "饼图",
+    description:
+      "按分类展示占比的饼图/环形图；数据行字段由 categoryField、valueField 指定；仅 data 支持 bindings",
+    props: {
+      title: {
+        type: "string",
+        required: true,
+        bindable: false,
+        description: "图表标题",
+      },
+      data: {
+        type: "array",
+        required: true,
+        bindable: true,
+        description: "饼图数据行（对象数组）",
+        items: { type: "object" },
+      },
+      categoryField: {
+        type: "string",
+        required: false,
+        bindable: false,
+        description: "分类字段名，默认 category",
+      },
+      valueField: {
+        type: "string",
+        required: false,
+        bindable: false,
+        description: "数值字段名，默认 count",
+      },
+      showLegend: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "是否显示图例，默认 true",
+      },
+      showLabel: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "是否在扇区显示标签，默认 false",
+      },
+      showPercentage: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "标签是否显示百分比（需 showLabel 为 true），默认 true",
+      },
+      innerRadius: {
+        type: "string|number",
+        required: false,
+        bindable: false,
+        description: "环形图内半径（如 40 或 \"40%\"）；0 为普通饼图，默认 0",
+      },
+      height: {
+        type: "number",
+        required: false,
+        bindable: false,
+        description: "图表高度（像素），默认 280",
+      },
+    },
+    events: {
+      "segment-click": {
+        description: "点击扇区；Action 参数仅可使用 $event.category（不可用 $event.value）",
+        payload: {
+          category: "string",
+          value: "number",
+        },
+      },
+    },
+    examples: [
+      {
+        props: {
+          title: "卫星类型分布（饼图）",
+          categoryField: "category",
+          valueField: "count",
+          showLegend: true,
+          showLabel: true,
+          showPercentage: true,
+          innerRadius: 0,
+          height: 280,
+        },
+        bindings: {
+          data: { source: "satelliteTypeStats", path: "rows" },
+        },
+        events: {
+          "segment-click": {
+            action: "setSatelliteTypeFilter",
+            args: { type: "$event.category" },
+          },
+        },
+      },
+    ],
+  },
+  "line-chart": {
+    type: "line-chart",
+    name: "折线图",
+    description:
+      "时间趋势或多系列对比折线图；数据来自 bindings.data（如 satelliteTrend.rows）；series 在 props 中配置字段与名称",
+    props: {
+      title: {
+        type: "string",
+        required: true,
+        bindable: false,
+        description: "图表标题",
+      },
+      data: {
+        type: "array",
+        required: true,
+        bindable: true,
+        description: "折线图数据行",
+        items: { type: "object" },
+      },
+      xField: {
+        type: "string",
+        required: false,
+        bindable: false,
+        description: "X 轴字段名，默认 time",
+      },
+      series: {
+        type: "array",
+        required: true,
+        bindable: false,
+        description: "系列配置 { field, name }[]",
+        items: {
+          type: "object",
+          properties: {
+            field: { type: "string" },
+            name: { type: "string" },
+          },
+          required: ["field", "name"],
+        },
+      },
+      showLegend: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "显示图例，默认 true",
+      },
+      showTooltip: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "显示 Tooltip，默认 true",
+      },
+      smooth: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "平滑曲线，默认 false",
+      },
+      showSymbol: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "显示拐点，默认 true",
+      },
+      height: {
+        type: "number",
+        required: false,
+        bindable: false,
+        description: "高度像素，默认 280",
+      },
+      xAxisName: {
+        type: "string",
+        required: false,
+        bindable: false,
+        description: "X 轴名称",
+      },
+      yAxisName: {
+        type: "string",
+        required: false,
+        bindable: false,
+        description: "Y 轴名称",
+      },
+    },
+    events: {},
+    examples: [
+      {
+        props: {
+          title: "卫星数量趋势",
+          xField: "time",
+          series: [
+            { field: "normal", name: "正常卫星" },
+            { field: "abnormal", name: "异常卫星" },
+          ],
+          showLegend: true,
+          showTooltip: true,
+          smooth: true,
+          showSymbol: true,
+          xAxisName: "时间",
+          yAxisName: "数量",
+          height: 280,
+        },
+        bindings: {
+          data: { source: "satelliteTrend", path: "rows" },
+        },
+      },
+      {
+        props: {
+          title: "异常卫星趋势（单系列）",
+          xField: "time",
+          series: [{ field: "abnormal", name: "异常卫星" }],
+          smooth: false,
+          showLegend: false,
+        },
+        bindings: {
+          data: { source: "satelliteTrend", path: "rows" },
+        },
+      },
+    ],
+  },
   "data-table": {
     type: "data-table",
     name: "数据表格",

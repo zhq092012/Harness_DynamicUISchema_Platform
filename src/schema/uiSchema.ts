@@ -244,4 +244,148 @@ export const DEFAULT_UI_SCHEMA: UISchema = {
 /** 编辑器初始 JSON 文本（格式化） */
 export const DEFAULT_UI_SCHEMA_JSON = JSON.stringify(DEFAULT_UI_SCHEMA, null, 2);
 
+/**
+ * 仅饼图的本地测试 Schema（绑定 satelliteTypeStats.rows）。
+ */
+export const PIE_CHART_TEST_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "饼图组件测试",
+  components: [
+    {
+      id: "satellite-type-pie",
+      type: "pie-chart",
+      props: {
+        title: "卫星类型分布（饼图）",
+        categoryField: "category",
+        valueField: "count",
+        showLegend: true,
+        showLabel: true,
+        showPercentage: true,
+        innerRadius: 0,
+        height: 280,
+      },
+      bindings: {
+        data: { source: "satelliteTypeStats", path: "rows" },
+      },
+      events: {
+        "segment-click": {
+          action: "setSatelliteTypeFilter",
+          args: { type: "$event.category" },
+        },
+      },
+    },
+  ],
+};
+
+/** 环形图测试 Schema（innerRadius 40%） */
+export const PIE_CHART_DONUT_UI_SCHEMA: UISchema = {
+  ...PIE_CHART_TEST_UI_SCHEMA,
+  title: "环形图组件测试",
+  components: [
+    {
+      ...PIE_CHART_TEST_UI_SCHEMA.components[0],
+      id: "satellite-type-donut",
+      props: {
+        ...PIE_CHART_TEST_UI_SCHEMA.components[0].props,
+        title: "卫星类型分布（环形图）",
+        innerRadius: "40%",
+      },
+    },
+  ],
+};
+
+/** 在默认态势页基础上追加饼图，不影响单独加载默认 Schema */
+export const DEFAULT_WITH_PIE_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "卫星态势监控（含饼图）",
+  components: [
+    ...DEFAULT_UI_SCHEMA.components,
+    {
+      id: "satellite-type-pie",
+      type: "pie-chart",
+      props: {
+        title: "卫星类型分布（饼图）",
+        categoryField: "category",
+        valueField: "count",
+        showLegend: true,
+        showLabel: false,
+        showPercentage: true,
+        innerRadius: 0,
+        height: 280,
+      },
+      bindings: {
+        data: { source: "satelliteTypeStats", path: "rows" },
+      },
+      events: {
+        "segment-click": {
+          action: "setSatelliteTypeFilter",
+          args: { type: "$event.category" },
+        },
+      },
+    },
+  ],
+};
+
+export const PIE_CHART_TEST_UI_SCHEMA_JSON = JSON.stringify(PIE_CHART_TEST_UI_SCHEMA, null, 2);
+export const PIE_CHART_DONUT_UI_SCHEMA_JSON = JSON.stringify(PIE_CHART_DONUT_UI_SCHEMA, null, 2);
+export const DEFAULT_WITH_PIE_UI_SCHEMA_JSON = JSON.stringify(DEFAULT_WITH_PIE_UI_SCHEMA, null, 2);
+
+/** 双系列折线图测试 Schema */
+export const LINE_CHART_DUAL_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "折线图双系列测试",
+  components: [
+    {
+      id: "satellite-trend-line",
+      type: "line-chart",
+      props: {
+        title: "卫星数量趋势",
+        xField: "time",
+        series: [
+          { field: "normal", name: "正常卫星" },
+          { field: "abnormal", name: "异常卫星" },
+        ],
+        showLegend: true,
+        showTooltip: true,
+        smooth: true,
+        showSymbol: true,
+        xAxisName: "时间",
+        yAxisName: "数量",
+        height: 280,
+      },
+      bindings: {
+        data: { source: "satelliteTrend", path: "rows" },
+      },
+    },
+  ],
+};
+
+/** 单系列折线图测试 Schema */
+export const LINE_CHART_SINGLE_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "折线图单系列测试",
+  components: [
+    {
+      id: "satellite-abnormal-line",
+      type: "line-chart",
+      props: {
+        title: "异常卫星趋势",
+        xField: "time",
+        series: [{ field: "abnormal", name: "异常卫星" }],
+        showLegend: false,
+        showTooltip: true,
+        smooth: false,
+        showSymbol: true,
+        height: 280,
+      },
+      bindings: {
+        data: { source: "satelliteTrend", path: "rows" },
+      },
+    },
+  ],
+};
+
+export const LINE_CHART_DUAL_UI_SCHEMA_JSON = JSON.stringify(LINE_CHART_DUAL_UI_SCHEMA, null, 2);
+export const LINE_CHART_SINGLE_UI_SCHEMA_JSON = JSON.stringify(LINE_CHART_SINGLE_UI_SCHEMA, null, 2);
+
 export { metricCardStatusSchema };

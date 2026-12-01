@@ -37,6 +37,18 @@ export const satelliteTypeStats = reactive({
 });
 
 /**
+ * 折线图 Mock：卫星数量随时间变化（多系列 normal / abnormal）。
+ */
+export const satelliteTrend = reactive({
+  rows: [
+    { time: "08:00", normal: 120, abnormal: 8 },
+    { time: "09:00", normal: 125, abnormal: 10 },
+    { time: "10:00", normal: 128, abnormal: 9 },
+    { time: "11:00", normal: 132, abnormal: 12 },
+  ] as Array<Record<string, unknown>>,
+});
+
+/**
  * 卫星列表 Mock：供 DataTable 绑定。
  */
 export const satelliteInventory = reactive({

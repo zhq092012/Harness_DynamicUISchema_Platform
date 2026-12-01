@@ -30,6 +30,19 @@ export const dataSourceCatalog: DataSourceManifestEntry[] = [
     ],
   },
   {
+    id: "satelliteTrend",
+    name: "卫星趋势",
+    description: "LineChart.data 来源，多系列时间序列",
+    fields: [
+      {
+        path: "rows",
+        type: "array",
+        bindable: true,
+        description: "时间序列行，含 time、normal、abnormal 等字段",
+      },
+    ],
+  },
+  {
     id: "satelliteInventory",
     name: "卫星台账",
     description: "原始卫星列表（未筛选）",

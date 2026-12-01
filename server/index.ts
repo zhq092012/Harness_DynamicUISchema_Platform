@@ -50,6 +50,12 @@ app.get("/api/harness/components/metric-card", (_req, res) =>
 app.get("/api/harness/components/bar-chart", (_req, res) =>
   sendComponentManifest("bar-chart", res),
 );
+app.get("/api/harness/components/pie-chart", (_req, res) =>
+  sendComponentManifest("pie-chart", res),
+);
+app.get("/api/harness/components/line-chart", (_req, res) =>
+  sendComponentManifest("line-chart", res),
+);
 app.get("/api/harness/components/data-table", (_req, res) =>
   sendComponentManifest("data-table", res),
 );
@@ -74,6 +80,8 @@ app.use((req: Request, res: Response) => {
       "GET /api/harness/components",
       "GET /api/harness/components/metric-card",
       "GET /api/harness/components/bar-chart",
+      "GET /api/harness/components/pie-chart",
+      "GET /api/harness/components/line-chart",
       "GET /api/harness/components/data-table",
       "GET /api/harness/data-sources",
       "GET /api/harness/actions",

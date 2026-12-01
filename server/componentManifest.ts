@@ -89,6 +89,146 @@ export const barChartManifest: ComponentManifest = {
   ],
 };
 
+export const pieChartManifest: ComponentManifest = {
+  type: "pie-chart",
+  name: "饼图",
+  description:
+    "饼图/环形图；绑定 satelliteTypeStats.rows 等数组数据源；EventEngine 仅支持 args 使用 $event.category",
+  props: {
+    title: { type: "string", required: true, bindable: false, description: "图表标题" },
+    data: {
+      type: "array",
+      required: true,
+      bindable: true,
+      description: "数据行数组",
+      items: { type: "object" },
+    },
+    categoryField: {
+      type: "string",
+      required: false,
+      bindable: false,
+      description: "分类字段，默认 category",
+    },
+    valueField: {
+      type: "string",
+      required: false,
+      bindable: false,
+      description: "数值字段，默认 count",
+    },
+    showLegend: {
+      type: "boolean",
+      required: false,
+      bindable: false,
+      description: "显示图例，默认 true",
+    },
+    showLabel: {
+      type: "boolean",
+      required: false,
+      bindable: false,
+      description: "显示扇区标签，默认 false",
+    },
+    showPercentage: {
+      type: "boolean",
+      required: false,
+      bindable: false,
+      description: "标签含百分比，默认 true",
+    },
+    innerRadius: {
+      type: "string|number",
+      required: false,
+      bindable: false,
+      description: "内半径，0 为饼图，40 等为环形图",
+    },
+    height: {
+      type: "number",
+      required: false,
+      bindable: false,
+      description: "高度 px，默认 280",
+    },
+  },
+  events: {
+    "segment-click": {
+      description: "点击扇区",
+      payload: { category: "string", value: "number" },
+    },
+  },
+  examples: [
+    {
+      props: {
+        title: "卫星类型分布（饼图）",
+        categoryField: "category",
+        valueField: "count",
+        showLegend: true,
+        showLabel: true,
+        showPercentage: true,
+        innerRadius: 0,
+      },
+      bindings: {
+        data: { source: "satelliteTypeStats", path: "rows" },
+      },
+      events: {
+        "segment-click": {
+          action: "setSatelliteTypeFilter",
+          args: { type: "$event.category" },
+        },
+      },
+    },
+  ],
+};
+
+export const lineChartManifest: ComponentManifest = {
+  type: "line-chart",
+  name: "折线图",
+  description:
+    "时间趋势与多系列对比；绑定 satelliteTrend.rows；series 为 props 内 { field, name }[]；第一版无 events",
+  props: {
+    title: { type: "string", required: true, bindable: false, description: "图表标题" },
+    data: {
+      type: "array",
+      required: true,
+      bindable: true,
+      description: "数据行",
+      items: { type: "object" },
+    },
+    xField: { type: "string", required: false, bindable: false, description: "默认 time" },
+    series: {
+      type: "array",
+      required: true,
+      bindable: false,
+      description: "{ field, name }[]",
+      items: {
+        type: "object",
+        properties: { field: { type: "string" }, name: { type: "string" } },
+        required: ["field", "name"],
+      },
+    },
+    showLegend: { type: "boolean", required: false, bindable: false, description: "默认 true" },
+    showTooltip: { type: "boolean", required: false, bindable: false, description: "默认 true" },
+    smooth: { type: "boolean", required: false, bindable: false, description: "默认 false" },
+    showSymbol: { type: "boolean", required: false, bindable: false, description: "默认 true" },
+    height: { type: "number", required: false, bindable: false, description: "默认 280" },
+    xAxisName: { type: "string", required: false, bindable: false, description: "X 轴名" },
+    yAxisName: { type: "string", required: false, bindable: false, description: "Y 轴名" },
+  },
+  events: {},
+  examples: [
+    {
+      props: {
+        title: "卫星数量趋势",
+        xField: "time",
+        series: [
+          { field: "normal", name: "正常卫星" },
+          { field: "abnormal", name: "异常卫星" },
+        ],
+        smooth: true,
+        xAxisName: "时间",
+        yAxisName: "数量",
+      },
+      bindings: { data: { source: "satelliteTrend", path: "rows" } },
+    },
+  ],
+};
+
 export const dataTableManifest: ComponentManifest = {
   type: "data-table",
   name: "数据表格",
@@ -144,5 +284,7 @@ export const dataTableManifest: ComponentManifest = {
 export const componentManifestByType: Record<string, ComponentManifest> = {
   "metric-card": metricCardManifest,
   "bar-chart": barChartManifest,
+  "pie-chart": pieChartManifest,
+  "line-chart": lineChartManifest,
   "data-table": dataTableManifest,
 };

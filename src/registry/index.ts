@@ -2,6 +2,8 @@ import type { Component } from "vue";
 import BarChart from "@/components/BarChart.vue";
 import DataTable from "@/components/DataTable.vue";
 import MetricCard from "@/components/MetricCard.vue";
+import LineChart from "@/components/LineChart.vue";
+import PieChart from "@/components/PieChart.vue";
 import { componentCatalog } from "@/manifests/componentCatalog";
 
 /**
@@ -36,10 +38,25 @@ export const componentRegistry: Record<string, HarnessComponentRegistration> = {
     name: "数据表格",
     component: DataTable,
   },
+  "pie-chart": {
+    type: "pie-chart",
+    name: "饼图",
+    component: PieChart,
+  },
+  "line-chart": {
+    type: "line-chart",
+    name: "折线图",
+    component: LineChart,
+  },
 };
 
 /** 需要整行宽度的 Schema 组件 type */
-export const fullWidthComponentTypes = new Set(["bar-chart", "data-table"]);
+export const fullWidthComponentTypes = new Set([
+  "bar-chart",
+  "pie-chart",
+  "line-chart",
+  "data-table",
+]);
 
 /**
  * 按类型解析已注册的 Vue 组件。

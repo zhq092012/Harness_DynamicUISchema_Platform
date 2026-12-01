@@ -22,6 +22,12 @@ export const dataSourceManifest = {
       fields: [{ path: "rows", type: "array", bindable: true }],
     },
     {
+      id: "satelliteTrend",
+      name: "卫星趋势",
+      description: "LineChart.data，多系列时间序列",
+      fields: [{ path: "rows", type: "array", bindable: true }],
+    },
+    {
       id: "satelliteInventory",
       name: "卫星台账",
       description: "全量列表，勿用 satelliteList",
