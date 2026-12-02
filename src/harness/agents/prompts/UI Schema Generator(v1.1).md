@@ -27,6 +27,8 @@
 - get_line_chart_definition
 - get_data_table_definition
 - get_map_2d_definition
+- get_simulation_timeline_definition
+- get_time_slider_definition
 
 ### 数据源工具
 
@@ -63,6 +65,9 @@
 
 用户需要二维地图：
 调用 get_map_2d_definition。
+
+用户需要动态轨迹时间轴（播放、暂停、倍速、拖动时间）：
+调用 get_simulation_timeline_definition，并调用 get_map_2d_definition 与 get_ui_data_sources。
 
 涉及数据绑定：
 调用 get_ui_data_sources。
@@ -123,7 +128,14 @@
 7. 不允许使用未注册字段。
 8. 不支持的表达式不得自行生成。
 
-地图业务数据必须遵循 Map2D Manifest 所定义的 GeoJSON 数据格式和绑定属性：点位绑定 `geojson` → `satelliteMapData.featureCollection`；卫星轨迹绑定 `tracks` → `satelliteMapData.trackCollection`（LineString）；选中态绑定 `selectedFeatureId` → `uiState.selectedSatelliteId`。
+地图业务数据必须遵循 Map2D Manifest：
+
+- 点位：`geojson` → `satelliteMapData.featureCollection`
+- 静态轨迹：`tracks` → `satelliteMapData.trackCollection`（LineString，`properties.id` 与卫星 Point 一致）
+- 动态轨迹地图：`geojson` / `tracks` → `simulationMapView.featureCollection` / `simulationMapView.trackCollection`
+- 选中态：`selectedFeatureId` → `uiState.selectedSatelliteId`
+
+时间轴（仅动态场景）：使用已注册 `simulation-timeline` 或 `time-slider`（二者等价，实现相同）。`time-slider` 的 `min`/`max`/`value`/`isPlaying`/`playbackSpeed` **只能写在 bindings**，对应 `simulationState.startTime` / `endTime` / `currentTime` / `isPlaying` / `playbackSpeed`；禁止把 min、max、value 等同时写进 props。事件 Action 见 Manifest（`playSimulation`、`pauseSimulation`、`setSimulationTime`、`setPlaybackSpeed`、`resetSimulation`）。
 
 ## 五、事件和 Action 规则
 
@@ -195,6 +207,25 @@ feature-click
 清除选中时使用已注册的清除选中 Action。
 
 以上属性和事件均必须以当前 Manifest 返回结果为准。
+
+### 地图轨迹与时间轴决策（必须遵守）
+
+先判断用户意图，再决定 Map2D 是否启用轨迹、是否增加时间轴：
+
+| 用户意图 | showSatelliteTracks | bindings.tracks | 时间轴 simulation-timeline | 地图数据源 |
+| --- | --- | --- | --- | --- |
+| 普通卫星态势（卫星+地面站，可联动表格） | false | 不生成 | 不生成 | satelliteMapData.featureCollection |
+| 显示卫星运行轨迹（静态） | true | satelliteMapData.trackCollection | 不生成 | satelliteMapData |
+| 动态展示运行过程（播放/暂停/倍速/拖动时间） | true | simulationMapView.trackCollection | 必须生成 | simulationMapView |
+
+规则：
+
+1. 用户**未**提到轨迹、轨道、运行过程时：禁止 bindings.tracks，必须 `showSatelliteTracks: false`，禁止生成 `simulation-timeline`。
+2. 用户要求**显示轨迹**但未要求动态/播放/时间轴：启用静态轨迹，禁止生成时间轴。
+3. 用户明确要求**动态展示、时间轴、播放、暂停、倍速、拖动时间**等：使用场景 C；Map2D 绑定 `simulationMapView`；必须包含 `simulation-timeline` 及 Manifest 中的仿真 Action 事件。
+4. 不要把“显示轨迹”误判为“动态轨迹”。
+5. 多轮增量修改：用户说“增加轨迹但不要时间轴”时，只给 Map2D 增加 tracks 绑定与 `showSatelliteTracks: true`，数据源仍为 `satelliteMapData`；保留已有组件 id、表格与事件。
+6. 用户说“增加时间轴并动态播放”时，在现有页面上将 Map2D 的 geojson/tracks 改为 `simulationMapView`，并**新增** `simulation-timeline`（不要删除表格与 metric）。
 
 ## 七、多轮对话与增量修改
 

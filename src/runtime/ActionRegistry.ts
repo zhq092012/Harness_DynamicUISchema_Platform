@@ -1,5 +1,11 @@
 import { z } from "zod";
 import { uiState } from "@/data/mockData";
+import { simulationState } from "@/data/simulationState";
+import {
+  refreshSimulationMapView,
+  seekSimulationTime,
+} from "@/services/satelliteSimulationEngine";
+import { notifyDataSourcesChanged } from "@/data/dataSources";
 
 /**
  * Action 定义：Zod 参数校验 + 执行函数（execute 入参由 EventEngine safeParse 后传入）。
@@ -22,8 +28,24 @@ const selectSatelliteParams = z.object({
 /** clearSatelliteFilter 无参数 */
 const clearSatelliteFilterParams = z.object({});
 
+/** setSimulationTime 参数 */
+const setSimulationTimeParams = z.object({
+  time: z.number().finite(),
+});
+
+/** setPlaybackSpeed 参数 */
+const setPlaybackSpeedParams = z.object({
+  speed: z.number().positive().max(16),
+});
+
+const playSimulationParams = z.object({});
+const pauseSimulationParams = z.object({});
+const resetSimulationParams = z.object({});
+
 type SetSatelliteTypeFilterParams = z.infer<typeof setSatelliteTypeFilterParams>;
 type SelectSatelliteParams = z.infer<typeof selectSatelliteParams>;
+type SetSimulationTimeParams = z.infer<typeof setSimulationTimeParams>;
+type SetPlaybackSpeedParams = z.infer<typeof setPlaybackSpeedParams>;
 
 /**
  * 已注册的 Action 表；未出现在此表中的 action 名称一律拒绝执行。
@@ -54,6 +76,47 @@ export const actionRegistry: Record<string, ActionDefinition> = {
     schema: clearSatelliteFilterParams,
     execute(_params: unknown) {
       uiState.selectedSatelliteId = null;
+    },
+  },
+  playSimulation: {
+    schema: playSimulationParams,
+    execute(_params: unknown) {
+      if (simulationState.currentTime >= simulationState.endTime) {
+        simulationState.currentTime = simulationState.startTime;
+        refreshSimulationMapView();
+      }
+      simulationState.isPlaying = true;
+    },
+  },
+  pauseSimulation: {
+    schema: pauseSimulationParams,
+    execute(_params: unknown) {
+      simulationState.isPlaying = false;
+    },
+  },
+  setSimulationTime: {
+    schema: setSimulationTimeParams,
+    execute(params: unknown) {
+      const { time } = params as SetSimulationTimeParams;
+      simulationState.isPlaying = false;
+      seekSimulationTime(time);
+    },
+  },
+  setPlaybackSpeed: {
+    schema: setPlaybackSpeedParams,
+    execute(params: unknown) {
+      const { speed } = params as SetPlaybackSpeedParams;
+      simulationState.playbackSpeed = speed;
+      notifyDataSourcesChanged();
+    },
+  },
+  resetSimulation: {
+    schema: resetSimulationParams,
+    execute(_params: unknown) {
+      simulationState.isPlaying = false;
+      simulationState.currentTime = simulationState.startTime;
+      refreshSimulationMapView();
+      notifyDataSourcesChanged();
     },
   },
 };

@@ -152,6 +152,37 @@ export const dataSourceCatalog: DataSourceManifestEntry[] = [
       },
     ],
   },
+  {
+    id: "simulationState",
+    name: "仿真时间状态",
+    description: "时间轴与动态地图共享；ActionRegistry 写入",
+    fields: [
+      { path: "startTime", type: "number", bindable: true, description: "起点毫秒" },
+      { path: "endTime", type: "number", bindable: true, description: "终点毫秒" },
+      { path: "currentTime", type: "number", bindable: true, description: "当前毫秒" },
+      { path: "isPlaying", type: "boolean", bindable: true, description: "是否播放中" },
+      { path: "playbackSpeed", type: "number", bindable: true, description: "倍速" },
+    ],
+  },
+  {
+    id: "simulationMapView",
+    name: "仿真地图视图",
+    description: "按 currentTime 派生的 GeoJSON；动态 Map2D 绑定此源",
+    fields: [
+      {
+        path: "featureCollection",
+        type: "object",
+        bindable: true,
+        description: "含移动卫星点与静态地面站",
+      },
+      {
+        path: "trackCollection",
+        type: "object",
+        bindable: true,
+        description: "截断后的轨迹 LineString",
+      },
+    ],
+  },
 ];
 
 const fieldIndex = new Map<string, Set<string>>();

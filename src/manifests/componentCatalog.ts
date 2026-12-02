@@ -519,7 +519,8 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
         type: "boolean",
         required: false,
         bindable: false,
-        description: "卫星轨迹显隐，默认 true",
+        description:
+          "卫星轨迹显隐。普通态势地图（无轨迹需求）必须为 false 且不要 bindings.tracks；静态/动态轨迹场景为 true",
       },
       showBusinessPoints: {
         type: "boolean",
@@ -552,7 +553,28 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
     examples: [
       {
         props: {
-          title: "卫星与地面站分布",
+          title: "场景A 卫星态势（无轨迹）",
+          height: 520,
+          center: [116.4, 39.9],
+          zoom: 5,
+          showBusinessPoints: true,
+          showPointLabels: true,
+          showSatelliteTracks: false,
+        },
+        bindings: {
+          geojson: { source: "satelliteMapData", path: "featureCollection" },
+          selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
+        },
+        events: {
+          "feature-click": {
+            action: "selectSatellite",
+            args: { id: "$event.id" },
+          },
+        },
+      },
+      {
+        props: {
+          title: "场景B 静态轨迹",
           height: 520,
           center: [116.4, 39.9],
           zoom: 5,
@@ -563,6 +585,28 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
         bindings: {
           geojson: { source: "satelliteMapData", path: "featureCollection" },
           tracks: { source: "satelliteMapData", path: "trackCollection" },
+          selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
+        },
+        events: {
+          "feature-click": {
+            action: "selectSatellite",
+            args: { id: "$event.id" },
+          },
+        },
+      },
+      {
+        props: {
+          title: "场景C 动态轨迹",
+          height: 520,
+          center: [116.4, 39.9],
+          zoom: 5,
+          showBusinessPoints: true,
+          showPointLabels: true,
+          showSatelliteTracks: true,
+        },
+        bindings: {
+          geojson: { source: "simulationMapView", path: "featureCollection" },
+          tracks: { source: "simulationMapView", path: "trackCollection" },
           selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
         },
         events: {
@@ -599,6 +643,152 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
           zoom: 5,
           showWorldBoundary: false,
           showWorldFill: false,
+        },
+      },
+    ],
+  },
+  "time-slider": {
+    type: "time-slider",
+    name: "时间轴",
+    description:
+      "与 simulation-timeline 同义；动态轨迹场景专用。min/max/value 等动态字段只能放在 bindings，禁止写入 props",
+    props: {
+      title: {
+        type: "string",
+        required: false,
+        bindable: false,
+        description: "标题",
+      },
+      min: {
+        type: "number",
+        required: true,
+        bindable: true,
+        description: "绑定 simulationState.startTime（毫秒）",
+      },
+      max: {
+        type: "number",
+        required: true,
+        bindable: true,
+        description: "绑定 simulationState.endTime",
+      },
+      value: {
+        type: "number",
+        required: true,
+        bindable: true,
+        description: "绑定 simulationState.currentTime",
+      },
+      isPlaying: {
+        type: "boolean",
+        required: true,
+        bindable: true,
+        description: "绑定 simulationState.isPlaying",
+      },
+      playbackSpeed: {
+        type: "number",
+        required: true,
+        bindable: true,
+        description: "绑定 simulationState.playbackSpeed",
+      },
+    },
+    events: {
+      seek: { description: "拖动时间轴", payload: { time: "number" } },
+      play: { description: "播放", payload: {} },
+      pause: { description: "暂停", payload: {} },
+      "speed-change": { description: "修改倍速", payload: { speed: "number" } },
+      reset: { description: "重置", payload: {} },
+    },
+    examples: [
+      {
+        props: { title: "卫星运行时间轴" },
+        bindings: {
+          min: { source: "simulationState", path: "startTime" },
+          max: { source: "simulationState", path: "endTime" },
+          value: { source: "simulationState", path: "currentTime" },
+          isPlaying: { source: "simulationState", path: "isPlaying" },
+          playbackSpeed: { source: "simulationState", path: "playbackSpeed" },
+        },
+        events: {
+          seek: { action: "setSimulationTime", args: { time: "$event.time" } },
+          play: { action: "playSimulation" },
+          pause: { action: "pauseSimulation" },
+          "speed-change": { action: "setPlaybackSpeed", args: { speed: "$event.speed" } },
+          reset: { action: "resetSimulation" },
+        },
+      },
+    ],
+  },
+  "simulation-timeline": {
+    type: "simulation-timeline",
+    name: "仿真时间轴",
+    description:
+      "仅当用户明确要求动态展示卫星轨迹时使用；通过 simulationState 与 Map2D(simulationMapView) 联动",
+    props: {
+      title: {
+        type: "string",
+        required: false,
+        bindable: false,
+        description: "标题，默认「仿真时间轴」",
+      },
+      startTime: {
+        type: "number",
+        required: true,
+        bindable: true,
+        description: "绑定 simulationState.startTime（毫秒）",
+      },
+      endTime: {
+        type: "number",
+        required: true,
+        bindable: true,
+        description: "绑定 simulationState.endTime",
+      },
+      currentTime: {
+        type: "number",
+        required: true,
+        bindable: true,
+        description: "绑定 simulationState.currentTime",
+      },
+      isPlaying: {
+        type: "boolean",
+        required: true,
+        bindable: true,
+        description: "绑定 simulationState.isPlaying",
+      },
+      playbackSpeed: {
+        type: "number",
+        required: true,
+        bindable: true,
+        description: "绑定 simulationState.playbackSpeed",
+      },
+    },
+    events: {
+      seek: {
+        description: "拖动时间轴",
+        payload: { time: "number" },
+      },
+      play: { description: "播放", payload: {} },
+      pause: { description: "暂停", payload: {} },
+      "speed-change": {
+        description: "修改倍速",
+        payload: { speed: "number" },
+      },
+      reset: { description: "重置到起点", payload: {} },
+    },
+    examples: [
+      {
+        props: { title: "卫星运行仿真" },
+        bindings: {
+          startTime: { source: "simulationState", path: "startTime" },
+          endTime: { source: "simulationState", path: "endTime" },
+          currentTime: { source: "simulationState", path: "currentTime" },
+          isPlaying: { source: "simulationState", path: "isPlaying" },
+          playbackSpeed: { source: "simulationState", path: "playbackSpeed" },
+        },
+        events: {
+          seek: { action: "setSimulationTime", args: { time: "$event.time" } },
+          play: { action: "playSimulation" },
+          pause: { action: "pauseSimulation" },
+          "speed-change": { action: "setPlaybackSpeed", args: { speed: "$event.speed" } },
+          reset: { action: "resetSimulation" },
         },
       },
     ],

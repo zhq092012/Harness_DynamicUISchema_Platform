@@ -18,7 +18,10 @@ export function traceMapMockPipeline(
   label: string,
   detail?: unknown,
 ): void {
-  if (!import.meta.env.DEV) return;
+  const isDev =
+    typeof import.meta !== "undefined" &&
+    Boolean((import.meta as { env?: { DEV?: boolean } }).env?.DEV);
+  if (!isDev) return;
   if (detail !== undefined) {
     console.info(`[MapMockTrace#${step}] ${label}`, detail);
   } else {

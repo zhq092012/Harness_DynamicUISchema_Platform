@@ -28,6 +28,35 @@ export const actionCatalog: ActionManifestEntry[] = [
     description: "仅清除 uiState.selectedSatelliteId，不影响类型筛选",
     params: {},
   },
+  {
+    name: "playSimulation",
+    description: "开始仿真时间自动推进（simulationState.isPlaying=true）",
+    params: {},
+  },
+  {
+    name: "pauseSimulation",
+    description: "暂停仿真时间推进",
+    params: {},
+  },
+  {
+    name: "setSimulationTime",
+    description: "设置 simulationState.currentTime 并刷新 simulationMapView",
+    params: {
+      time: { type: "number", required: true, description: "目标时刻（毫秒）" },
+    },
+  },
+  {
+    name: "setPlaybackSpeed",
+    description: "设置 simulationState.playbackSpeed",
+    params: {
+      speed: { type: "number", required: true, description: "倍速，建议 0.5~4" },
+    },
+  },
+  {
+    name: "resetSimulation",
+    description: "暂停并将 currentTime 重置为 startTime",
+    params: {},
+  },
 ];
 
 export const registeredActionNames = new Set(actionCatalog.map((a) => a.name));

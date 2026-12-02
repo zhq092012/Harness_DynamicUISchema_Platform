@@ -5,6 +5,7 @@ import MetricCard from "@/components/MetricCard.vue";
 import LineChart from "@/components/LineChart.vue";
 import PieChart from "@/components/PieChart.vue";
 import Map2D from "@/components/Map2D.vue";
+import SimulationTimeline from "@/components/SimulationTimeline.vue";
 import { componentCatalog } from "@/manifests/componentCatalog";
 
 /**
@@ -54,6 +55,16 @@ export const componentRegistry: Record<string, HarnessComponentRegistration> = {
     name: "二维地图",
     component: Map2D,
   },
+  "simulation-timeline": {
+    type: "simulation-timeline",
+    name: "仿真时间轴",
+    component: SimulationTimeline,
+  },
+  "time-slider": {
+    type: "time-slider",
+    name: "时间轴",
+    component: SimulationTimeline,
+  },
 };
 
 /** 需要整行宽度的 Schema 组件 type */
@@ -63,6 +74,8 @@ export const fullWidthComponentTypes = new Set([
   "line-chart",
   "data-table",
   "map-2d",
+  "simulation-timeline",
+  "time-slider",
 ]);
 
 /**

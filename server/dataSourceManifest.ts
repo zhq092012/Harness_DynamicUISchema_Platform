@@ -70,5 +70,26 @@ export const dataSourceManifest = {
         { path: "worldFillOpacity", type: "number", bindable: true },
       ],
     },
+    {
+      id: "simulationState",
+      name: "仿真时间状态",
+      description: "时间轴 bindings + 播放 Action",
+      fields: [
+        { path: "startTime", type: "number", bindable: true },
+        { path: "endTime", type: "number", bindable: true },
+        { path: "currentTime", type: "number", bindable: true },
+        { path: "isPlaying", type: "boolean", bindable: true },
+        { path: "playbackSpeed", type: "number", bindable: true },
+      ],
+    },
+    {
+      id: "simulationMapView",
+      name: "仿真地图视图",
+      description: "动态 Map2D geojson/tracks",
+      fields: [
+        { path: "featureCollection", type: "object", bindable: true },
+        { path: "trackCollection", type: "object", bindable: true },
+      ],
+    },
   ],
 };

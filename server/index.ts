@@ -76,6 +76,12 @@ registerWorldGeoJsonRoute(app);
 app.get("/api/harness/components/map-2d", (_req, res) =>
   sendComponentManifest("map-2d", res),
 );
+app.get("/api/harness/components/simulation-timeline", (_req, res) =>
+  sendComponentManifest("simulation-timeline", res),
+);
+app.get("/api/harness/components/time-slider", (_req, res) =>
+  sendComponentManifest("time-slider", res),
+);
 
 registerAgentProxy(app);
 
@@ -93,6 +99,8 @@ app.use((req: Request, res: Response) => {
       "GET /api/harness/components/line-chart",
       "GET /api/harness/components/data-table",
       "GET /api/harness/components/map-2d",
+      "GET /api/harness/components/simulation-timeline",
+      "GET /api/harness/components/time-slider",
       "GET /offline_tiles/:z/:x/:y",
       "GET /geo/world.geojson",
       "GET /api/harness/data-sources",
@@ -122,6 +130,9 @@ function printLanAddresses(): void {
 
 app.listen(PORT, HOST, () => {
   console.log(`[server] Harness API listening on http://${HOST}:${PORT}`);
+  console.log(
+    `[server] DataSource ids: ${dataSourceManifest.sources.map((s) => s.id).join(", ")}`,
+  );
   console.log(`[server] Local: http://127.0.0.1:${PORT}/api/harness/data-sources`);
   console.log(`[server] Agent proxy: POST /api/harness/agent/chat`);
   console.log(`[server] Harness upstream: ${describeHarnessUpstream()}`);

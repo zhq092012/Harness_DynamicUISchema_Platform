@@ -390,7 +390,8 @@ export const map2dManifest: ComponentManifest = {
       type: "boolean",
       required: false,
       bindable: false,
-      description: "是否显示卫星轨迹，默认 true",
+      description:
+        "轨迹显隐。无轨迹需求时为 false 且不要 bindings.tracks；静态/动态轨迹为 true",
     },
     showBusinessPoints: {
       type: "boolean",
@@ -420,7 +421,28 @@ export const map2dManifest: ComponentManifest = {
   examples: [
     {
       props: {
-        title: "卫星态势地图",
+        title: "场景A 卫星态势（无轨迹）",
+        center: [116.4, 39.9],
+        zoom: 5,
+        height: 520,
+        showBusinessPoints: true,
+        showPointLabels: true,
+        showSatelliteTracks: false,
+      },
+      bindings: {
+        geojson: { source: "satelliteMapData", path: "featureCollection" },
+        selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
+      },
+      events: {
+        "feature-click": {
+          action: "selectSatellite",
+          args: { id: "$event.id" },
+        },
+      },
+    },
+    {
+      props: {
+        title: "场景B 静态轨迹",
         center: [116.4, 39.9],
         zoom: 5,
         height: 520,
@@ -442,7 +464,29 @@ export const map2dManifest: ComponentManifest = {
     },
     {
       props: {
-        title: "场景A 默认世界地图",
+        title: "场景C 动态轨迹",
+        center: [116.4, 39.9],
+        zoom: 5,
+        height: 520,
+        showBusinessPoints: true,
+        showPointLabels: true,
+        showSatelliteTracks: true,
+      },
+      bindings: {
+        geojson: { source: "simulationMapView", path: "featureCollection" },
+        tracks: { source: "simulationMapView", path: "trackCollection" },
+        selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
+      },
+      events: {
+        "feature-click": {
+          action: "selectSatellite",
+          args: { id: "$event.id" },
+        },
+      },
+    },
+    {
+      props: {
+        title: "默认世界地图",
         center: [116.4, 39.9],
         zoom: 6,
         tileScheme: "xyz",
@@ -452,7 +496,7 @@ export const map2dManifest: ComponentManifest = {
     },
     {
       props: {
-        title: "场景B 仅边界",
+        title: "仅边界",
         center: [116.4, 39.9],
         zoom: 6,
         showWorldBoundary: true,
@@ -461,11 +505,97 @@ export const map2dManifest: ComponentManifest = {
     },
     {
       props: {
-        title: "场景C 纯底图",
+        title: "纯底图",
         center: [116.4, 39.9],
         zoom: 5,
         showWorldBoundary: false,
         showWorldFill: false,
+      },
+    },
+  ],
+};
+
+export const timeSliderManifest: ComponentManifest = {
+  type: "time-slider",
+  name: "时间轴",
+  description:
+    "动态卫星轨迹专用（与 simulation-timeline 等价）；min/max/value/isPlaying/playbackSpeed 仅允许 bindings",
+  props: {
+    title: { type: "string", required: false, bindable: false },
+    min: { type: "number", required: true, bindable: true },
+    max: { type: "number", required: true, bindable: true },
+    value: { type: "number", required: true, bindable: true },
+    isPlaying: { type: "boolean", required: true, bindable: true },
+    playbackSpeed: { type: "number", required: true, bindable: true },
+  },
+  events: {
+    seek: { description: "拖动", payload: { time: "number" } },
+    play: { description: "播放", payload: {} },
+    pause: { description: "暂停", payload: {} },
+    "speed-change": { description: "倍速", payload: { speed: "number" } },
+    reset: { description: "重置", payload: {} },
+  },
+  examples: [
+    {
+      props: { title: "卫星运行时间轴" },
+      bindings: {
+        min: { source: "simulationState", path: "startTime" },
+        max: { source: "simulationState", path: "endTime" },
+        value: { source: "simulationState", path: "currentTime" },
+        isPlaying: { source: "simulationState", path: "isPlaying" },
+        playbackSpeed: { source: "simulationState", path: "playbackSpeed" },
+      },
+      events: {
+        seek: { action: "setSimulationTime", args: { time: "$event.time" } },
+        play: { action: "playSimulation" },
+        pause: { action: "pauseSimulation" },
+        "speed-change": { action: "setPlaybackSpeed", args: { speed: "$event.speed" } },
+        reset: { action: "resetSimulation" },
+      },
+    },
+  ],
+};
+
+export const simulationTimelineManifest: ComponentManifest = {
+  type: "simulation-timeline",
+  name: "仿真时间轴",
+  description: "动态卫星轨迹场景专用；绑定 simulationState，事件驱动仿真 Action",
+  props: {
+    title: {
+      type: "string",
+      required: false,
+      bindable: false,
+      description: "标题",
+    },
+    startTime: { type: "number", required: true, bindable: true },
+    endTime: { type: "number", required: true, bindable: true },
+    currentTime: { type: "number", required: true, bindable: true },
+    isPlaying: { type: "boolean", required: true, bindable: true },
+    playbackSpeed: { type: "number", required: true, bindable: true },
+  },
+  events: {
+    seek: { description: "拖动时间", payload: { time: "number" } },
+    play: { description: "播放", payload: {} },
+    pause: { description: "暂停", payload: {} },
+    "speed-change": { description: "倍速", payload: { speed: "number" } },
+    reset: { description: "重置", payload: {} },
+  },
+  examples: [
+    {
+      props: { title: "卫星运行仿真" },
+      bindings: {
+        startTime: { source: "simulationState", path: "startTime" },
+        endTime: { source: "simulationState", path: "endTime" },
+        currentTime: { source: "simulationState", path: "currentTime" },
+        isPlaying: { source: "simulationState", path: "isPlaying" },
+        playbackSpeed: { source: "simulationState", path: "playbackSpeed" },
+      },
+      events: {
+        seek: { action: "setSimulationTime", args: { time: "$event.time" } },
+        play: { action: "playSimulation" },
+        pause: { action: "pauseSimulation" },
+        "speed-change": { action: "setPlaybackSpeed", args: { speed: "$event.speed" } },
+        reset: { action: "resetSimulation" },
       },
     },
   ],
@@ -478,4 +608,6 @@ export const componentManifestByType: Record<string, ComponentManifest> = {
   "line-chart": lineChartManifest,
   "data-table": dataTableManifest,
   "map-2d": map2dManifest,
+  "simulation-timeline": simulationTimelineManifest,
+  "time-slider": timeSliderManifest,
 };

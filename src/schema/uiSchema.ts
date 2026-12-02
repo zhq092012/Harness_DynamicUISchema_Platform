@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeAgentUiSchema } from "@/schema/normalizeAgentSchema";
 import { validateUISchemaSemantics } from "@/schema/schemaValidator";
 
 /**
@@ -109,7 +110,12 @@ export function parseUiSchemaStructure(raw: string): ParseUiSchemaStructureResul
     return { success: false, errors: [`JSON 格式错误: ${message}`] };
   }
 
-  const result = uiSchemaSchema.safeParse(json);
+  const normalized =
+    json !== null && typeof json === "object" && "components" in json
+      ? normalizeAgentUiSchema(json as UISchema)
+      : json;
+
+  const result = uiSchemaSchema.safeParse(normalized);
   if (!result.success) {
     const errors = result.error.issues.map(
       (issue) => `${issue.path.join(".") || "root"}: ${issue.message}`,
@@ -136,7 +142,12 @@ export function parseUiSchema(raw: string): ParseUiSchemaResult {
     return { success: false, errors: [`JSON 格式错误: ${message}`] };
   }
 
-  const result = uiSchemaSchema.safeParse(json);
+  const normalized =
+    json !== null && typeof json === "object" && "components" in json
+      ? normalizeAgentUiSchema(json as UISchema)
+      : json;
+
+  const result = uiSchemaSchema.safeParse(normalized);
   if (!result.success) {
     const errors = result.error.issues.map(
       (issue) => `${issue.path.join(".") || "root"}: ${issue.message}`,
@@ -640,11 +651,10 @@ export const MAP_2D_LINKAGE_UI_SCHEMA: UISchema = {
         showWorldFill: true,
         showBusinessPoints: true,
         showPointLabels: true,
-        showSatelliteTracks: true,
+        showSatelliteTracks: false,
       },
       bindings: {
         geojson: { source: "satelliteMapData", path: "featureCollection" },
-        tracks: { source: "satelliteMapData", path: "trackCollection" },
         selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
       },
       events: {
@@ -686,6 +696,94 @@ export const MAP_2D_LINKAGE_UI_SCHEMA: UISchema = {
 
 export const MAP_2D_LINKAGE_UI_SCHEMA_JSON = JSON.stringify(
   MAP_2D_LINKAGE_UI_SCHEMA,
+  null,
+  2,
+);
+
+/** 场景 B：态势 + 静态轨迹 + 表格联动 */
+export const MAP_2D_LINKAGE_TRACKS_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "卫星地图轨迹与表格联动",
+  components: MAP_2D_LINKAGE_UI_SCHEMA.components.map((component) => {
+    if (component.id !== "satellite-map") return { ...component };
+    return {
+      ...component,
+      props: { ...component.props, showSatelliteTracks: true },
+      bindings: {
+        ...component.bindings,
+        tracks: { source: "satelliteMapData", path: "trackCollection" },
+      },
+    };
+  }),
+};
+
+export const MAP_2D_LINKAGE_TRACKS_UI_SCHEMA_JSON = JSON.stringify(
+  MAP_2D_LINKAGE_TRACKS_UI_SCHEMA,
+  null,
+  2,
+);
+
+/** 场景 C：动态轨迹 + 时间轴 + 表格联动 */
+export const MAP_2D_DYNAMIC_SIMULATION_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "卫星动态轨迹仿真",
+  components: [
+    ...MAP_2D_LINKAGE_UI_SCHEMA.components
+      .filter((c) => c.id === "satellite-total" || c.id === "satellite-inventory-table")
+      .map((c) => ({ ...c })),
+    {
+      id: "satellite-map",
+      type: "map-2d",
+      props: {
+        title: "卫星动态态势",
+        center: [116.4, 39.9],
+        zoom: 5,
+        height: 520,
+        minZoom: 4,
+        maxZoom: 8,
+        tileScheme: "xyz",
+        showWorldBoundary: true,
+        showWorldFill: true,
+        showBusinessPoints: true,
+        showPointLabels: true,
+        showSatelliteTracks: true,
+      },
+      bindings: {
+        geojson: { source: "simulationMapView", path: "featureCollection" },
+        tracks: { source: "simulationMapView", path: "trackCollection" },
+        selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
+      },
+      events: {
+        "feature-click": {
+          action: "selectSatellite",
+          args: { id: "$event.id" },
+        },
+      },
+    },
+    {
+      id: "satellite-simulation-timeline",
+      type: "simulation-timeline",
+      props: { title: "卫星运行时间轴" },
+      bindings: {
+        startTime: { source: "simulationState", path: "startTime" },
+        endTime: { source: "simulationState", path: "endTime" },
+        currentTime: { source: "simulationState", path: "currentTime" },
+        isPlaying: { source: "simulationState", path: "isPlaying" },
+        playbackSpeed: { source: "simulationState", path: "playbackSpeed" },
+      },
+      events: {
+        seek: { action: "setSimulationTime", args: { time: "$event.time" } },
+        play: { action: "playSimulation" },
+        pause: { action: "pauseSimulation" },
+        "speed-change": { action: "setPlaybackSpeed", args: { speed: "$event.speed" } },
+        reset: { action: "resetSimulation" },
+      },
+    },
+  ],
+};
+
+export const MAP_2D_DYNAMIC_SIMULATION_UI_SCHEMA_JSON = JSON.stringify(
+  MAP_2D_DYNAMIC_SIMULATION_UI_SCHEMA,
   null,
   2,
 );

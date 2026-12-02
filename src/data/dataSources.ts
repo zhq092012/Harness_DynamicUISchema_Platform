@@ -10,6 +10,7 @@ import {
   satelliteMapData,
   uiState,
 } from "@/data/mockData";
+import { simulationMapView, simulationState } from "@/data/simulationState";
 
 /**
  * Mock DataSource 就地变更时递增，驱动 SchemaRenderer 重新执行 BindingEngine。
@@ -38,6 +39,8 @@ export const dataSourceRegistry: Record<string, object> = {
   mapLayerState,
   satelliteMapData,
   satelliteView,
+  simulationState,
+  simulationMapView,
 };
 
 /**
@@ -83,6 +86,8 @@ const FALLBACK_SOURCE_EXPORTS: Record<string, object> = {
   mapLayerState,
   satelliteMapData,
   satelliteView,
+  simulationState,
+  simulationMapView,
 };
 
 /**
