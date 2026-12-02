@@ -18,12 +18,14 @@ import {
   watch,
 } from "vue";
 import { dataSourceBindRevision } from "@/data/dataSources";
+import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { getLastWorldGeoJsonMetrics } from "@/services/geoJsonService";
 import {
   clearBusinessPointLayerState,
-  ensureBusinessPointLayers,
   EMPTY_FEATURE_COLLECTION,
   normalizeBusinessGeoJson,
+  prepareBusinessPointsForStyleChange,
+  requestBusinessPointSync,
   syncBusinessPointVisibility,
   type BusinessPointStyleProps,
 } from "@/services/mapBusinessPointLayers";
@@ -117,26 +119,36 @@ const worldLayerStyle = computed<WorldLayerStyleProps>(() => ({
   worldFillOpacity: props.worldFillOpacity,
 }));
 
-/** 业务点 GeoJSON（规范化） */
-const businessGeoJson = computed(() =>
-  normalizeBusinessGeoJson(props.geojson),
-);
-
 const businessPointStyle = computed<BusinessPointStyleProps>(() => ({
   showBusinessPoints: props.showBusinessPoints,
   showPointLabels: props.showPointLabels,
 }));
 
+/** 业务点数据 + 绑定修订号（单一路径驱动 MapLibre 提交） */
+const businessPointPayload = computed(() => ({
+  collection: normalizeBusinessGeoJson(props.geojson),
+  style: businessPointStyle.value,
+  revision: dataSourceBindRevision.value,
+}));
+
 /**
- * 同步业务点 Source/Layer（setData + 显隐，不重建地图）。
+ * 将当前 Props 中的业务点数据排队提交到 MapLibre。
+ *
+ * @param map - MapLibre 实例
  */
-function syncBusinessPointLayers(map: Map): void {
-  if (!map.isStyleLoaded()) return;
-  ensureBusinessPointLayers(
-    map,
-    businessGeoJson.value,
-    businessPointStyle.value,
-  );
+function queueBusinessPointCommit(map: Map): void {
+  const payload = businessPointPayload.value;
+  const sat001 = summarizeSat001(payload.collection);
+  traceMapMockPipeline(5, "Map2D queueBusinessPointCommit", {
+    revision: payload.revision,
+    styleLoaded: map.isStyleLoaded(),
+    hasSource: Boolean(map.getSource("business-points")),
+    sat001,
+  });
+  if (sat001 && Array.isArray(sat001.coordinates)) {
+    mapStatus.value = `业务点同步 SAT-001 [${sat001.coordinates[0]}, ${sat001.coordinates[1]}] ${String(sat001.status ?? "")}`;
+  }
+  requestBusinessPointSync(map, payload.collection, payload.style);
 }
 
 /**
@@ -144,8 +156,8 @@ function syncBusinessPointLayers(map: Map): void {
  */
 async function mountMapOverlays(map: Map): Promise<void> {
   await mountWorldAdminLayers(map);
-  syncBusinessPointLayers(map);
-  const n = businessGeoJson.value.features.length;
+  queueBusinessPointCommit(map);
+  const n = businessPointPayload.value.collection.features.length;
   if (n > 0) {
     mapStatus.value = `${mapStatus.value} · 业务点 ${n}`;
   }
@@ -269,6 +281,8 @@ function syncSchemeFromProps(): void {
   const map = mapInstance.value;
   if (!map) return;
   mapStatus.value = `切换 scheme: ${props.tileScheme}…`;
+  prepareBusinessPointsForStyleChange(map);
+  clearWorldAdminLayerState(map);
   map.setStyle(buildOfflineRasterStyle(props.tileScheme));
   map.once("load", () => {
     syncCameraFromProps();
@@ -338,30 +352,19 @@ watch(
 
     void ensureWorldAdminLayers(map, style).then(() => {
       syncWorldAdminLayerStyle(map, style);
-      syncBusinessPointLayers(map);
+      queueBusinessPointCommit(map);
     });
   },
   { deep: true },
 );
 
-/**
- * 须在父级 SchemaRenderer 完成 props 下发后再 setData，否则仍用上一份 geojson。
- */
 watch(
-  () => dataSourceBindRevision.value,
-  () => {
-    void nextTick(() => {
-      const map = mapInstance.value;
-      if (map) syncBusinessPointLayers(map);
-    });
-  },
-);
-
-watch(
-  () => props.geojson,
+  businessPointPayload,
   () => {
     const map = mapInstance.value;
-    if (map) syncBusinessPointLayers(map);
+    if (!map) return;
+    traceMapMockPipeline(6, "Map2D businessPointPayload 变更");
+    queueBusinessPointCommit(map);
   },
   { deep: true, flush: "post" },
 );
@@ -370,7 +373,6 @@ watch(businessPointStyle, (style) => {
   const map = mapInstance.value;
   if (!map) return;
   syncBusinessPointVisibility(map, style);
-  syncBusinessPointLayers(map);
 });
 </script>
 

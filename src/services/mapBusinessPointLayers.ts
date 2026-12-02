@@ -1,5 +1,9 @@
 import type { FeatureCollection } from "geojson";
 import type { CircleLayerSpecification, Map } from "maplibre-gl";
+import {
+  summarizeSat001,
+  traceMapMockPipeline,
+} from "@/dev/mapMockDataTrace";
 /** 业务点 GeoJSON Source id */
 export const BUSINESS_POINTS_SOURCE_ID = "business-points";
 
@@ -26,8 +30,18 @@ export interface BusinessPointStyleProps {
 /** 是否已为该 Map 实例创建业务点 Source/Layer */
 const installedByMap = new WeakMap<Map, boolean>();
 
-/** 上次 setData 的内容指纹，避免无变化时重复 setData */
-const dataFingerprintByMap = new WeakMap<Map, string>();
+/** 待提交的业务点数据（永远只保留最新一份） */
+interface PendingBusinessPoints {
+  collection: FeatureCollection;
+  style: BusinessPointStyleProps;
+  sequence: number;
+}
+
+const pendingByMap = new WeakMap<Map, PendingBusinessPoints>();
+const flushScheduledByMap = new WeakMap<Map, boolean>();
+
+/** 全局单调递增序号，用于合并连续更新 */
+let businessPointSequence = 0;
 
 /**
  * 将未知输入规范化为 FeatureCollection。
@@ -115,6 +129,99 @@ export function syncBusinessPointVisibility(
 }
 
 /**
+ * 记录最新 GeoJSON，并在地图与 Style 就绪后提交（合并连续变更）。
+ *
+ * @param map - MapLibre 地图
+ * @param collection - 业务 FeatureCollection
+ * @param style - 显隐
+ */
+export function requestBusinessPointSync(
+  map: Map,
+  collection: FeatureCollection,
+  style: BusinessPointStyleProps,
+): void {
+  businessPointSequence += 1;
+  pendingByMap.set(map, {
+    collection,
+    style,
+    sequence: businessPointSequence,
+  });
+  traceMapMockPipeline(7, "requestBusinessPointSync 入队", {
+    sequence: businessPointSequence,
+    sat001: summarizeSat001(collection),
+    featureCount: collection.features.length,
+  });
+  scheduleBusinessPointFlush(map);
+}
+
+/**
+ * Style 被替换前调用，避免 WeakMap 认为图层仍存在。
+ *
+ * @param map - MapLibre 地图
+ */
+export function prepareBusinessPointsForStyleChange(map: Map): void {
+  clearBusinessPointLayerState(map);
+}
+
+/**
+ * 已有 Source 时可 setData；仅在需要新建 Source 时才要求 Style 已加载。
+ * 首次 load 之后 isStyleLoaded() 经常为 false，不能只等 load（该事件不会再来）。
+ *
+ * @param map - MapLibre 地图
+ */
+function canCommitBusinessPoints(map: Map): boolean {
+  if (map.getSource(BUSINESS_POINTS_SOURCE_ID)) return true;
+  return Boolean(map.isStyleLoaded());
+}
+
+function scheduleBusinessPointFlush(map: Map): void {
+  if (flushScheduledByMap.get(map)) return;
+  flushScheduledByMap.set(map, true);
+
+  const run = (): void => {
+    flushScheduledByMap.set(map, false);
+    flushBusinessPointSync(map);
+  };
+
+  if (canCommitBusinessPoints(map)) {
+    queueMicrotask(run);
+    return;
+  }
+
+  traceMapMockPipeline(8, "Style 未就绪，等待 idle 后提交（不依赖已结束的 load）");
+  map.once("idle", run);
+}
+
+/**
+ * 将 pending 中的最新数据写入 Source/Layer。
+ *
+ * @param map - MapLibre 地图
+ */
+function flushBusinessPointSync(map: Map): void {
+  const pending = pendingByMap.get(map);
+  if (!pending) return;
+
+  if (!canCommitBusinessPoints(map)) {
+    scheduleBusinessPointFlush(map);
+    return;
+  }
+
+  const appliedSeq = pending.sequence;
+  try {
+    ensureBusinessPointLayers(map, pending.collection, pending.style);
+  } catch (error) {
+    traceMapMockPipeline(8, "setData 失败，idle 后重试", error);
+    map.once("idle", () => scheduleBusinessPointFlush(map));
+    return;
+  }
+
+  const latest = pendingByMap.get(map);
+  if (latest && latest.sequence > appliedSeq) {
+    scheduleBusinessPointFlush(map);
+  }
+}
+
+/**
  * 幂等创建 Source/Layer，并用 setData 更新业务点（不重建地图）。
  *
  * @param map - MapLibre 地图
@@ -126,22 +233,28 @@ export function ensureBusinessPointLayers(
   collection: FeatureCollection,
   style: BusinessPointStyleProps,
 ): void {
-  if (!map.isStyleLoaded()) return;
-
   const plain = JSON.parse(JSON.stringify(collection)) as FeatureCollection;
   const fingerprint = fingerprintFeatureCollection(plain);
+
+  const sourceExists = Boolean(map.getSource(BUSINESS_POINTS_SOURCE_ID));
+  traceMapMockPipeline(8, "ensureBusinessPointLayers", {
+    styleLoaded: map.isStyleLoaded(),
+    sourceExists,
+    fingerprint,
+    sat001: summarizeSat001(plain),
+  });
 
   if (!map.getSource(BUSINESS_POINTS_SOURCE_ID)) {
     map.addSource(BUSINESS_POINTS_SOURCE_ID, {
       type: "geojson",
       data: plain,
     });
-    dataFingerprintByMap.set(map, fingerprint);
+    traceMapMockPipeline(9, "addSource business-points", { fingerprint });
   } else {
     const src = map.getSource(BUSINESS_POINTS_SOURCE_ID);
     if (src && "setData" in src && typeof src.setData === "function") {
       src.setData(plain);
-      dataFingerprintByMap.set(map, fingerprint);
+      traceMapMockPipeline(9, "GeoJSONSource.setData", { fingerprint });
     }
   }
 
@@ -193,5 +306,6 @@ export function ensureBusinessPointLayers(
  */
 export function clearBusinessPointLayerState(map: Map): void {
   installedByMap.delete(map);
-  dataFingerprintByMap.delete(map);
+  pendingByMap.delete(map);
+  flushScheduledByMap.delete(map);
 }

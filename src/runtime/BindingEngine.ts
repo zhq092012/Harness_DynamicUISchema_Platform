@@ -8,6 +8,7 @@ import {
 } from "@/manifests/dataSourceCatalog";
 import { componentCatalog } from "@/manifests/componentCatalog";
 import { getBindablePropsForType } from "@/registry";
+import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { readDataPath } from "@/runtime/readDataPath";
 import type { BindingReference, UISchemaComponent } from "@/schema/uiSchema";
 
@@ -104,7 +105,12 @@ function cloneBoundValueForProps(propKey: string, value: unknown): unknown {
     const fc = value as FeatureCollection;
     if (fc.type === "FeatureCollection" && Array.isArray(fc.features)) {
       const raw = toRaw(fc) as FeatureCollection;
-      return JSON.parse(JSON.stringify(raw)) as FeatureCollection;
+      const cloned = JSON.parse(JSON.stringify(raw)) as FeatureCollection;
+      traceMapMockPipeline(4, "BindingEngine geojson 快照", {
+        sat001: summarizeSat001(cloned),
+        featureCount: cloned.features.length,
+      });
+      return cloned;
     }
   }
   return trackDeepReactive(value);

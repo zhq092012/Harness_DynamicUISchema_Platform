@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { dataSourceBindRevision } from "@/data/dataSources";
+import { traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { buildSchemaEventListeners } from "@/runtime/EventEngine";
 import { mergeBoundProps } from "@/runtime/BindingEngine";
 import { fullWidthComponentTypes, resolveComponent } from "@/registry";
@@ -16,7 +17,8 @@ const props = defineProps<{
 }>();
 
 const renderedList = computed(() => {
-  void dataSourceBindRevision.value;
+  const revision = dataSourceBindRevision.value;
+  void revision;
   return props.schema.components.map((instance) => {
     const registration = resolveComponent(instance.type);
     const bound = mergeBoundProps(
@@ -24,6 +26,14 @@ const renderedList = computed(() => {
       instance.props,
       instance.bindings,
     );
+    if (instance.type === "map-2d" && revision > 0) {
+      traceMapMockPipeline(3, "SchemaRenderer renderedList 重算", {
+        revision,
+        componentId: instance.id,
+        bindingErrors: bound.errors.length,
+        hasGeojson: "geojson" in bound.props,
+      });
+    }
     const boundProps = { ...bound.props };
     if (
       boundProps.selectedCategory === null ||

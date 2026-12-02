@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import {
   satelliteInventory,
   satelliteOverview,
@@ -20,6 +21,9 @@ export const dataSourceBindRevision = ref(0);
  */
 export function notifyDataSourcesChanged(): void {
   dataSourceBindRevision.value += 1;
+  traceMapMockPipeline(2, "notifyDataSourcesChanged", {
+    revision: dataSourceBindRevision.value,
+  });
 }
 
 /**

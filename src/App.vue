@@ -28,6 +28,7 @@ import {
   satelliteTypeStats,
 } from "@/data/mockData";
 import { notifyDataSourcesChanged } from "@/data/dataSources";
+import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
 import {
   DEFAULT_UI_SCHEMA_JSON,
@@ -344,11 +345,25 @@ const mapGeoMockForm = ref({
   name: "曙光一号",
 });
 
+/**
+ * 下拉若未设置 option value，v-model 可能为 `SAT-001 · 曙光一号`，需还原为 id。
+ *
+ * @param raw - 表单中的 Feature id
+ */
+function normalizeMapFeatureId(raw: string): string {
+  const trimmed = String(raw).trim();
+  const sep = trimmed.indexOf(" · ");
+  if (sep > 0) return trimmed.slice(0, sep).trim();
+  return trimmed;
+}
+
 function findMapGeoFeature(id: string): MapGeoFeature | undefined {
+  const featureId = normalizeMapFeatureId(id);
   const features = satelliteMapData.featureCollection
     .features as MapGeoFeature[];
   return features.find(
-    (f) => String(f.id) === id || String(f.properties?.id) === id,
+    (f) =>
+      String(f.id) === featureId || String(f.properties?.id) === featureId,
   );
 }
 
@@ -370,6 +385,10 @@ function publishMapFeatureCollection(): void {
     JSON.stringify(satelliteMapData.featureCollection),
   ) as typeof satelliteMapData.featureCollection;
   satelliteMapData.featureCollection = next;
+  traceMapMockPipeline(1, "Mock featureCollection 已写入", {
+    sat001: summarizeSat001(next),
+    featureCount: next.features.length,
+  });
   notifyDataSourcesChanged();
 }
 
@@ -377,7 +396,8 @@ function publishMapFeatureCollection(): void {
  * 将地图点表单写回 satelliteMapData（Schema 不变，地图 setData 刷新）。
  */
 function applyMapGeoMockFromForm(): void {
-  const id = mapGeoMockForm.value.featureId;
+  const id = normalizeMapFeatureId(mapGeoMockForm.value.featureId);
+  mapGeoMockForm.value.featureId = id;
   const features = satelliteMapData.featureCollection
     .features as MapGeoFeature[];
   const idx = features.findIndex(
@@ -407,11 +427,12 @@ function onApplyMapGeoMockOnly(): void {
     return;
   }
   applyMapGeoMockFromForm();
-  const applied = findMapGeoFeature(mapGeoMockForm.value.featureId);
+  const id = normalizeMapFeatureId(mapGeoMockForm.value.featureId);
+  const applied = findMapGeoFeature(id);
   const c = applied?.geometry?.coordinates;
   agentStatusMessage.value = c
-    ? `已应用 ${mapGeoMockForm.value.featureId} → Mock 数据 [${c[0]}, ${c[1]}] status=${String(applied?.properties?.status ?? "")}`
-    : `应用失败：未找到 ${mapGeoMockForm.value.featureId}`;
+    ? `已应用 ${id} → Mock 数据 [${c[0]}, ${c[1]}] status=${String(applied?.properties?.status ?? "")}`
+    : `应用失败：未找到 Feature id「${id}」（请从下拉重新选择）`;
 }
 
 /** 新增一颗演示卫星（Mock） */
@@ -1066,7 +1087,11 @@ function onPresetMockUpdate(): void {
               <label class="app__field">
                 <span>Feature id</span>
                 <select v-model="mapGeoMockForm.featureId">
-                  <option v-for="f in satelliteMapData.featureCollection.features" :key="String(f.id)">
+                  <option
+                    v-for="f in satelliteMapData.featureCollection.features"
+                    :key="String(f.id)"
+                    :value="String(f.id ?? (f.properties as Record<string, unknown>)?.id ?? '')"
+                  >
                     {{ f.id }} · {{ (f.properties as Record<string, unknown>)?.name }}
                   </option>
                 </select>
