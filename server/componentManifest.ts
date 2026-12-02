@@ -65,6 +65,13 @@ export const barChartManifest: ComponentManifest = {
       bindable: true,
       description: "高亮分类",
     },
+    orientation: {
+      type: "string",
+      required: false,
+      bindable: false,
+      description: "柱状图方向，默认 vertical",
+      enum: ["vertical", "horizontal"],
+    },
   },
   events: {
     "category-click": {

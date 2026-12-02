@@ -26,10 +26,20 @@ function validateProps(
   errors: string[],
 ): void {
   for (const key of Object.keys(comp.props)) {
-    if (!manifest.props[key]) {
+    const propDef = manifest.props[key];
+    if (!propDef) {
       errors.push(
         `组件 ${comp.id} (${comp.type}): props."${key}" 不是合法 Prop，参见组件 Manifest`,
       );
+      continue;
+    }
+    if (propDef.enum && propDef.enum.length > 0) {
+      const value = comp.props[key];
+      if (typeof value !== "string" || !propDef.enum.includes(value)) {
+        errors.push(
+          `组件 ${comp.id} (${comp.type}): props."${key}" 只能是 ${propDef.enum.join(" 或 ")}`,
+        );
+      }
     }
   }
 

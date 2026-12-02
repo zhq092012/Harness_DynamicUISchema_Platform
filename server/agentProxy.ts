@@ -1,6 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { isHarnessConversationId } from "../src/agent/conversationId.js";
 import { extractUiSchemaText, readHarnessDiagnostics } from "../src/agent/extractUiSchemaText.js";
+import { composeHarnessGoal } from "./composeAgentGoal.js";
 import {
   asRecord,
   chatTimeoutMs,
@@ -16,7 +17,7 @@ import {
 } from "./harnessUpstream.js";
 
 /**
- * 前端 chat 请求体。currentSchema 不转发给 Harness。
+ * 前端 chat 请求体。currentSchema 只嵌入 goal 数据块，不作为新的 Harness 字段。
  */
 interface AgentChatBody {
   message?: unknown;
@@ -209,16 +210,17 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  void body.currentSchema;
+  const goal = composeHarnessGoal(body.message, body.currentSchema);
+  const schemaEmbedded = goal !== body.message.trim();
 
   const chatUrl = `${baseUrl.base}/api/conversations/${encodeURIComponent(conversationId)}/chat`;
   console.log(
-    `[agent-proxy] chat conversation=${conversationId} currentSchemaForwarded=false goalLength=${body.message.trim().length}`,
+    `[agent-proxy] chat conversation=${conversationId} currentSchemaEmbeddedInGoal=${schemaEmbedded} goalLength=${goal.length}`,
   );
 
   const fetched = await fetchHarness(chatUrl, {
     method: "POST",
-    body: JSON.stringify({ goal: body.message.trim() }),
+    body: JSON.stringify({ goal }),
     timeoutMs: chatTimeoutMs(),
   });
   if (!fetched.ok) {

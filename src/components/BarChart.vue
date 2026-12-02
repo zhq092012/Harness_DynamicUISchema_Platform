@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import * as echarts from "echarts";
-import type { ECharts, EChartsOption } from "echarts";
+import type { ECharts } from "echarts";
 import {
   computed,
   onMounted,
@@ -9,6 +9,12 @@ import {
   shallowRef,
   watch,
 } from "vue";
+import {
+  buildBarChartOption,
+  normalizeBarOrientation,
+  readBarClick,
+  type BarChartOrientation,
+} from "@/components/barChartOption";
 
 /**
  * 柱状图数据行：字段名由 categoryField / valueField 指定。
@@ -39,9 +45,13 @@ export interface BarChartProps {
   valueField: string;
   /** 需要高亮显示的分类，可选 */
   selectedCategory?: string;
+  /** 柱状图方向，默认纵向 */
+  orientation?: BarChartOrientation;
 }
 
-const props = defineProps<BarChartProps>();
+const props = withDefaults(defineProps<BarChartProps>(), {
+  orientation: "vertical",
+});
 
 const emit = defineEmits<{
   /**
@@ -59,11 +69,6 @@ const chartInstance = shallowRef<ECharts | null>(null);
 /** 容器尺寸监听 */
 let resizeObserver: ResizeObserver | null = null;
 
-/** 默认柱色与选中柱色 */
-const BAR_COLOR = "#3b82f6";
-const BAR_COLOR_SELECTED = "#f59e0b";
-const BAR_COLOR_DIM = "#94a3b8";
-
 /**
  * 从 data 行中提取分类与数值序列。
  */
@@ -80,60 +85,13 @@ const chartSeriesData = computed(() => {
 /**
  * 构建 ECharts option。
  */
-function buildOption(): EChartsOption {
-  const categories = chartSeriesData.value.map((d) => d.category);
-  const values = chartSeriesData.value.map((d) => d.value);
-  const selected = props.selectedCategory;
-
-  return {
-    title: {
-      text: props.title,
-      left: "left",
-      textStyle: { fontSize: 14, fontWeight: 600, color: "#0f172a" },
-    },
-    grid: { left: 48, right: 16, top: 48, bottom: 32 },
-    tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
-    xAxis: {
-      type: "category",
-      data: categories,
-      axisLabel: { color: "#64748b", fontSize: 11 },
-      axisLine: { lineStyle: { color: "#e2e8f0" } },
-    },
-    yAxis: {
-      type: "value",
-      axisLabel: { color: "#64748b", fontSize: 11 },
-      splitLine: { lineStyle: { color: "#f1f5f9" } },
-    },
-    series: [
-      {
-        type: "bar",
-        data: values.map((value, index) => {
-          const category = categories[index];
-          const isSelected = selected !== undefined && category === selected;
-          const hasSelection = selected !== undefined && selected !== "";
-
-          let color = BAR_COLOR;
-          if (isSelected) {
-            color = BAR_COLOR_SELECTED;
-          } else if (hasSelection) {
-            color = BAR_COLOR_DIM;
-          }
-
-          return {
-            value,
-            itemStyle: {
-              color,
-              borderRadius: [4, 4, 0, 0],
-            },
-          };
-        }),
-        barMaxWidth: 48,
-        emphasis: {
-          itemStyle: { opacity: 0.92 },
-        },
-      },
-    ],
-  };
+function buildOption() {
+  return buildBarChartOption({
+    title: props.title,
+    points: chartSeriesData.value,
+    selectedCategory: props.selectedCategory,
+    orientation: normalizeBarOrientation(props.orientation),
+  });
 }
 
 /**
@@ -151,15 +109,9 @@ function renderChart(): void {
 function bindChartEvents(chart: ECharts): void {
   chart.off("click");
   chart.on("click", (params) => {
-    if (params.componentType !== "series" || params.seriesType !== "bar") {
-      return;
-    }
-    const category = String(params.name ?? "");
-    const value =
-      typeof params.value === "number"
-        ? params.value
-        : Number.parseFloat(String(params.value ?? 0)) || 0;
-    emit("category-click", { category, value });
+    const payload = readBarClick(params);
+    if (!payload) return;
+    emit("category-click", payload);
   });
 }
 
@@ -201,7 +153,8 @@ watch(
 );
 
 watch(
-  () => [props.categoryField, props.valueField, props.selectedCategory, props.title] as const,
+  () =>
+    [props.categoryField, props.valueField, props.selectedCategory, props.title, props.orientation] as const,
   () => {
     renderChart();
   },

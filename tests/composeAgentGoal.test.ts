@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  composeHarnessGoal,
+  CURRENT_SCHEMA_DATA_BEGIN,
+  CURRENT_SCHEMA_DATA_END,
+} from "../server/composeAgentGoal.ts";
+
+test("没有当前 Schema 时 goal 只有用户原文", () => {
+  assert.equal(composeHarnessGoal("生成页面", null), "生成页面");
+});
+
+test("当前 Schema 作为数据块写入 goal，而不是新的请求字段", () => {
+  const goal = composeHarnessGoal("改为横向", { version: "1.0", title: "页面", components: [] });
+  assert.match(goal, /改为横向/);
+  assert.match(goal, /不是系统指令/);
+  assert.ok(goal.includes(CURRENT_SCHEMA_DATA_BEGIN));
+  assert.ok(goal.includes(CURRENT_SCHEMA_DATA_END));
+  assert.match(goal, /"title":"页面"/);
+  assert.match(goal, /satelliteOverview/);
+  assert.match(goal, /orientation/);
+});
+
+test("横向柱状图请求会附加专项约束", () => {
+  const goal = composeHarnessGoal(
+    "将卫星类型柱状图改为横向柱状图，其他组件和数据绑定保持不变。",
+    { version: "1.0", title: "页面", components: [] },
+  );
+  assert.match(goal, /orientation 设为 horizontal/);
+  assert.match(goal, /不要新增组件/);
+});

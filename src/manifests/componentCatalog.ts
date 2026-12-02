@@ -82,6 +82,13 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
         bindable: true,
         description: "当前高亮的分类",
       },
+      orientation: {
+        type: "string",
+        required: false,
+        bindable: false,
+        description: "柱状图方向，默认 vertical",
+        enum: ["vertical", "horizontal"],
+      },
     },
     events: {
       "category-click": {

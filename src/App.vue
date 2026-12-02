@@ -31,6 +31,7 @@ import { notifyDataSourcesChanged } from "@/data/dataSources";
 import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { resolveAction } from "@/runtime/ActionRegistry";
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
+import { validateIncrementalEdit } from "@/schema/schemaDiff";
 import {
   DEFAULT_UI_SCHEMA_JSON,
   DEFAULT_WITH_PIE_UI_SCHEMA_JSON,
@@ -128,6 +129,9 @@ const activeSchema = ref<UISchema | null>(null);
 
 /** 最近一次校验结果（底部状态栏） */
 const lastParseResult = ref<ParseUiSchemaResult | null>(null);
+
+/** 被拒绝的 Agent 原文，页面仍保持上一版 */
+const rejectedAgentSchemaText = ref("");
 
 /** 防抖定时器 id */
 let debounceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -759,7 +763,7 @@ function onActivateSchemaVersion(record: SchemaVersionRecord): void {
 
 /**
  * 调用 Harness Qwen3 Agent 生成整页 UI Schema。
- * currentSchema 传给 AgentClient 留存；Harness 请求体只有 goal。
+ * currentSchema 会放进 Harness goal 的数据块，请求字段仍然只有 goal。
  */
 async function onGenerateFromNaturalLanguage(): Promise<void> {
   const message = naturalLanguageInput.value.trim();
@@ -788,6 +792,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   lastMetadata.value = result.metadata;
 
   if (!result.success || !result.uiSchemaText) {
+    rejectedAgentSchemaText.value = "";
     generateStatus.value = "error";
     agentStatusMessage.value =
       result.error ??
@@ -800,6 +805,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   const parseResult = parseUiSchema(result.uiSchemaText);
   lastParseResult.value = parseResult;
   if (!parseResult.success) {
+    rejectedAgentSchemaText.value = result.uiSchemaText;
     schemaText.value = lastGoodSchemaText.value;
     applySchemaFromText(true);
     generateStatus.value = "error";
@@ -807,6 +813,19 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     return;
   }
 
+  if (activeSchema.value) {
+    const diff = validateIncrementalEdit(activeSchema.value, parseResult.data, message);
+    if (!diff.ok) {
+      rejectedAgentSchemaText.value = result.uiSchemaText;
+      schemaText.value = lastGoodSchemaText.value;
+      applySchemaFromText(true);
+      generateStatus.value = "error";
+      agentStatusMessage.value = `增量修改未通过，已保留上一版页面：${diff.errors.join("；")}`;
+      return;
+    }
+  }
+
+  rejectedAgentSchemaText.value = "";
   schemaText.value = result.uiSchemaText;
   schemaAdvancedEdit.value = false;
   lastGoodSchemaText.value = result.uiSchemaText;
@@ -1078,6 +1097,10 @@ function onPresetMockUpdate(): void {
         </span>
         <span v-if="agentStatusMessage"> — {{ agentStatusMessage }}</span>
       </p>
+      <details v-if="rejectedAgentSchemaText" class="app__meta">
+        <summary>本轮被拒绝的 Agent Schema</summary>
+        <pre>{{ rejectedAgentSchemaText }}</pre>
+      </details>
       <ul v-if="schemaHistory.length" class="app__rounds">
         <li v-for="(round, index) in schemaHistory" :key="round.versionId">
           <button type="button" class="app__btn" @click="onActivateSchemaVersion(round)">

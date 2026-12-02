@@ -1,0 +1,228 @@
+import type { UISchema, UISchemaComponent } from "@/schema/uiSchema";
+
+/** 增量修改对比结果。 */
+export interface SchemaDiffResult {
+  /** 是否允许提交 */
+  ok: boolean;
+  /** 拒绝原因；通过时为空 */
+  errors: string[];
+}
+
+/**
+ * 稳定序列化，避免键顺序造成误判。
+ *
+ * @param value - 任意 JSON 值
+ */
+function stable(value: unknown): string {
+  return JSON.stringify(sortValue(value));
+}
+
+/**
+ * 递归按键名排序。
+ *
+ * @param value - 任意 JSON 值
+ */
+function sortValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortValue);
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      sorted[key] = sortValue(record[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+/**
+ * 判断用户是否要求把柱状图改成横向，并保持其余内容不变。
+ *
+ * @param message - 用户原文
+ */
+function isHorizontalBarRequest(message: string): boolean {
+  return /横向/.test(message) && /柱状图/.test(message) && /保持不变|其他组件/.test(message);
+}
+
+/**
+ * 判断用户是否要求删除饼图并保留其余组件。
+ *
+ * @param message - 用户原文
+ */
+function isDeletePieRequest(message: string): boolean {
+  return /删除|去掉|移除/.test(message) && /饼图/.test(message) && /保留|其他/.test(message);
+}
+
+/**
+ * 比较除 orientation 以外的柱状图字段是否原样保留。
+ *
+ * @param previous - 修改前组件
+ * @param next - 修改后组件
+ * @param errors - 错误列表
+ */
+function assertBarChartOnlyOrientationChanged(
+  previous: UISchemaComponent,
+  next: UISchemaComponent,
+  errors: string[],
+): void {
+  if (next.type !== previous.type) {
+    errors.push(`组件 ${previous.id} 的 type 被改成 ${next.type}`);
+  }
+  const previousProps = { ...previous.props };
+  const nextProps = { ...next.props };
+  delete previousProps.orientation;
+  delete nextProps.orientation;
+  if (stable(previousProps) !== stable(nextProps)) {
+    errors.push(`组件 ${previous.id} 除 orientation 外的 props 发生了变化`);
+  }
+  if (next.props.orientation !== "horizontal") {
+    errors.push(`组件 ${previous.id} 的 orientation 不是 horizontal`);
+  }
+  if (stable(previous.bindings ?? {}) !== stable(next.bindings ?? {})) {
+    errors.push(`组件 ${previous.id} 的 bindings 发生了变化`);
+  }
+  if (stable(previous.events ?? {}) !== stable(next.events ?? {})) {
+    errors.push(`组件 ${previous.id} 的 events 发生了变化`);
+  }
+}
+
+/**
+ * 要求两个组件的类型、属性和交互完全一致。
+ *
+ * @param previous - 修改前组件
+ * @param next - 修改后组件
+ * @param errors - 错误列表
+ */
+function assertComponentUnchanged(
+  previous: UISchemaComponent,
+  next: UISchemaComponent,
+  errors: string[],
+): void {
+  if (next.type !== previous.type) {
+    errors.push(`组件 ${previous.id} 的 type 从 ${previous.type} 变成 ${next.type}`);
+  }
+  if (stable(previous.props) !== stable(next.props)) {
+    errors.push(`组件 ${previous.id} 的 props 发生了变化`);
+  }
+  if (stable(previous.bindings ?? {}) !== stable(next.bindings ?? {})) {
+    errors.push(`组件 ${previous.id} 的 bindings 发生了变化`);
+  }
+  if (stable(previous.events ?? {}) !== stable(next.events ?? {})) {
+    errors.push(`组件 ${previous.id} 的 events 发生了变化`);
+  }
+}
+
+/**
+ * 按 id 查找组件。
+ *
+ * @param schema - UI Schema
+ * @param id - 组件 id
+ */
+function findComponent(schema: UISchema, id: string): UISchemaComponent | undefined {
+  return schema.components.find((component) => component.id === id);
+}
+
+/**
+ * 校验“柱状图改横向，其余不变”。
+ *
+ * @param previous - 当前页面
+ * @param next - Agent 返回
+ */
+function assertHorizontalBar(previous: UISchema, next: UISchema): SchemaDiffResult {
+  const errors: string[] = [];
+  const bars = previous.components.filter((component) => component.type === "bar-chart");
+  if (bars.length === 0) {
+    return { ok: false, errors: ["当前页面没有柱状图，不能改成横向柱状图"] };
+  }
+  const targets = bars.filter((component) => String(component.props.title ?? "").includes("类型"));
+  const changing = targets.length > 0 ? targets : bars;
+  const changingIds = new Set(changing.map((component) => component.id));
+
+  if (next.components.length !== previous.components.length) {
+    errors.push(
+      `组件数量从 ${previous.components.length} 变成 ${next.components.length}`,
+    );
+  }
+
+  for (const component of previous.components) {
+    const updated = findComponent(next, component.id);
+    if (!updated) {
+      errors.push(`组件 ${component.id} 被意外删除`);
+      continue;
+    }
+    if (changingIds.has(component.id)) {
+      assertBarChartOnlyOrientationChanged(component, updated, errors);
+    } else {
+      assertComponentUnchanged(component, updated, errors);
+    }
+  }
+
+  for (const component of next.components) {
+    if (!findComponent(previous, component.id)) {
+      errors.push(`出现了原来没有的组件 ${component.id}`);
+    }
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+/**
+ * 校验“删除饼图，其余组件保持原样”。
+ *
+ * @param previous - 当前页面
+ * @param next - Agent 返回
+ */
+function assertDeletePie(previous: UISchema, next: UISchema): SchemaDiffResult {
+  const errors: string[] = [];
+  const pies = previous.components.filter((component) => component.type === "pie-chart");
+  if (pies.length === 0) {
+    return { ok: false, errors: ["当前页面没有饼图"] };
+  }
+  const removedIds = new Set(pies.map((component) => component.id));
+  for (const id of removedIds) {
+    if (findComponent(next, id)) {
+      errors.push(`饼图 ${id} 没有被删除`);
+    }
+  }
+
+  const kept = previous.components.filter((component) => !removedIds.has(component.id));
+  if (next.components.length !== kept.length) {
+    errors.push(`删除饼图后组件数量应为 ${kept.length}，实际是 ${next.components.length}`);
+  }
+  for (const component of kept) {
+    const updated = findComponent(next, component.id);
+    if (!updated) {
+      errors.push(`组件 ${component.id} 被意外删除`);
+      continue;
+    }
+    assertComponentUnchanged(component, updated, errors);
+  }
+  for (const component of next.components) {
+    if (removedIds.has(component.id)) continue;
+    if (!findComponent(previous, component.id)) {
+      errors.push(`出现了原来没有的组件 ${component.id}`);
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+/**
+ * 按用户原话对比修改前后的 Schema。无法识别的修改不额外拦截。
+ *
+ * @param previous - 当前已生效 Schema
+ * @param next - Agent 返回并通过结构校验的 Schema
+ * @param userMessage - 本轮用户输入
+ */
+export function validateIncrementalEdit(
+  previous: UISchema,
+  next: UISchema,
+  userMessage: string,
+): SchemaDiffResult {
+  if (isHorizontalBarRequest(userMessage)) {
+    return assertHorizontalBar(previous, next);
+  }
+  if (isDeletePieRequest(userMessage)) {
+    return assertDeletePie(previous, next);
+  }
+  return { ok: true, errors: [] };
+}
