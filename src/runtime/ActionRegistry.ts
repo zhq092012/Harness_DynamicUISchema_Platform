@@ -2,9 +2,6 @@ import { z } from "zod";
 import { uiState } from "@/data/mockData";
 
 /**
- * Action 定义：Zod 参数校验 + 执行函数。
- */
-/**
  * Action 定义：Zod 参数校验 + 执行函数（execute 入参由 EventEngine safeParse 后传入）。
  */
 export interface ActionDefinition {

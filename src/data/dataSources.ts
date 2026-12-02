@@ -1,3 +1,4 @@
+import { ref } from "vue";
 import {
   satelliteInventory,
   satelliteOverview,
@@ -8,6 +9,18 @@ import {
   satelliteMapData,
   uiState,
 } from "@/data/mockData";
+
+/**
+ * Mock DataSource 就地变更时递增，驱动 SchemaRenderer 重新执行 BindingEngine。
+ */
+export const dataSourceBindRevision = ref(0);
+
+/**
+ * 在修改 dataSourceRegistry 内对象后调用，触发绑定了 DataSource 的组件刷新。
+ */
+export function notifyDataSourcesChanged(): void {
+  dataSourceBindRevision.value += 1;
+}
 
 /**
  * 已注册的 DataSource 标识与对象映射（可扩展）。

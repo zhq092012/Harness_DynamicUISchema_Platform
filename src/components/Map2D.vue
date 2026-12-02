@@ -17,6 +17,7 @@ import {
   shallowRef,
   watch,
 } from "vue";
+import { dataSourceBindRevision } from "@/data/dataSources";
 import { getLastWorldGeoJsonMetrics } from "@/services/geoJsonService";
 import {
   clearBusinessPointLayerState,
@@ -343,13 +344,26 @@ watch(
   { deep: true },
 );
 
+/**
+ * 须在父级 SchemaRenderer 完成 props 下发后再 setData，否则仍用上一份 geojson。
+ */
 watch(
-  businessGeoJson,
+  () => dataSourceBindRevision.value,
+  () => {
+    void nextTick(() => {
+      const map = mapInstance.value;
+      if (map) syncBusinessPointLayers(map);
+    });
+  },
+);
+
+watch(
+  () => props.geojson,
   () => {
     const map = mapInstance.value;
     if (map) syncBusinessPointLayers(map);
   },
-  { deep: true },
+  { deep: true, flush: "post" },
 );
 
 watch(businessPointStyle, (style) => {

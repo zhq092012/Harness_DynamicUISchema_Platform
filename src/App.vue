@@ -27,6 +27,7 @@ import {
   satelliteTrend,
   satelliteTypeStats,
 } from "@/data/mockData";
+import { notifyDataSourcesChanged } from "@/data/dataSources";
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
 import {
   DEFAULT_UI_SCHEMA_JSON,
@@ -362,15 +363,55 @@ function syncMapGeoFormFromMock(): void {
 }
 
 /**
+ * 写回后拷贝 features 数组，确保 BindingEngine / Map2D 捕获列表级变更。
+ */
+function publishMapFeatureCollection(): void {
+  const next = JSON.parse(
+    JSON.stringify(satelliteMapData.featureCollection),
+  ) as typeof satelliteMapData.featureCollection;
+  satelliteMapData.featureCollection = next;
+  notifyDataSourcesChanged();
+}
+
+/**
  * 将地图点表单写回 satelliteMapData（Schema 不变，地图 setData 刷新）。
  */
 function applyMapGeoMockFromForm(): void {
-  const f = findMapGeoFeature(mapGeoMockForm.value.featureId);
-  if (!f || f.geometry.type !== "Point") return;
-  f.geometry.coordinates[0] = Number(mapGeoMockForm.value.lng);
-  f.geometry.coordinates[1] = Number(mapGeoMockForm.value.lat);
-  f.properties.status = mapGeoMockForm.value.status;
-  f.properties.name = mapGeoMockForm.value.name;
+  const id = mapGeoMockForm.value.featureId;
+  const features = satelliteMapData.featureCollection
+    .features as MapGeoFeature[];
+  const idx = features.findIndex(
+    (f) => String(f.id) === id || String(f.properties?.id) === id,
+  );
+  if (idx < 0) return;
+  const prev = features[idx];
+  if (!prev || prev.geometry.type !== "Point") return;
+  const lng = Number(mapGeoMockForm.value.lng);
+  const lat = Number(mapGeoMockForm.value.lat);
+  features[idx] = {
+    ...prev,
+    geometry: { type: "Point", coordinates: [lng, lat] },
+    properties: {
+      ...prev.properties,
+      status: mapGeoMockForm.value.status,
+      name: mapGeoMockForm.value.name,
+    },
+  };
+  publishMapFeatureCollection();
+}
+
+/** 仅应用地图业务点 Mock（不改动 Metric/Chart 表单） */
+function onApplyMapGeoMockOnly(): void {
+  if (!hasSatelliteMapBinding.value) {
+    agentStatusMessage.value = "当前 Schema 未绑定 geojson，请先加载「卫星态势地图」";
+    return;
+  }
+  applyMapGeoMockFromForm();
+  const applied = findMapGeoFeature(mapGeoMockForm.value.featureId);
+  const c = applied?.geometry?.coordinates;
+  agentStatusMessage.value = c
+    ? `已应用 ${mapGeoMockForm.value.featureId} → Mock 数据 [${c[0]}, ${c[1]}] status=${String(applied?.properties?.status ?? "")}`
+    : `应用失败：未找到 ${mapGeoMockForm.value.featureId}`;
 }
 
 /** 新增一颗演示卫星（Mock） */
@@ -391,6 +432,9 @@ function onAddMockSatellite(): void {
       status: "normal",
     },
   });
+  publishMapFeatureCollection();
+  mapGeoMockForm.value.featureId = id;
+  syncMapGeoFormFromMock();
 }
 
 /** 删除当前选中 Feature（Mock） */
@@ -403,9 +447,23 @@ function onRemoveMockMapFeature(): void {
   );
   if (idx >= 0) {
     features.splice(idx, 1);
+    publishMapFeatureCollection();
+    const first = features[0];
+    if (first) {
+      mapGeoMockForm.value.featureId = String(
+        first.id ?? first.properties?.id ?? "SAT-001",
+      );
+    }
     syncMapGeoFormFromMock();
   }
 }
+
+watch(
+  () => mapGeoMockForm.value.featureId,
+  () => {
+    syncMapGeoFormFromMock();
+  },
+);
 
 /**
  * 从当前 Schema 文本同步地图表单。
@@ -840,6 +898,8 @@ function applyMockDataFromForm(): void {
 
   if (hasSatelliteMapBinding.value) {
     applyMapGeoMockFromForm();
+  } else {
+    notifyDataSourcesChanged();
   }
 }
 
@@ -1005,7 +1065,7 @@ function onPresetMockUpdate(): void {
             <div class="app__mock-grid">
               <label class="app__field">
                 <span>Feature id</span>
-                <select v-model="mapGeoMockForm.featureId" @change="syncMapGeoFormFromMock">
+                <select v-model="mapGeoMockForm.featureId">
                   <option v-for="f in satelliteMapData.featureCollection.features" :key="String(f.id)">
                     {{ f.id }} · {{ (f.properties as Record<string, unknown>)?.name }}
                   </option>
@@ -1032,9 +1092,16 @@ function onPresetMockUpdate(): void {
               </label>
             </div>
             <div class="app__actions">
+              <button type="button" class="app__btn app__btn--primary" @click="onApplyMapGeoMockOnly">
+                应用地图点 Mock
+              </button>
               <button type="button" class="app__btn" @click="onAddMockSatellite">新增卫星</button>
               <button type="button" class="app__btn" @click="onRemoveMockMapFeature">删除当前点</button>
             </div>
+            <p class="app__patch-note">
+              顺序：下拉选择 Feature → 改经度/纬度/status/名称 → 点「应用地图点 Mock」。GeoJSON 为
+              [经度, 纬度]。新增/删除会立即刷新地图。
+            </p>
           </div>
           <div v-if="hasMap2dInActiveSchema" class="app__mock-map">
             <h4 class="app__mock-subtitle">地图视角（map-2d props）</h4>

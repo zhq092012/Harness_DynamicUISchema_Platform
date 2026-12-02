@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { dataSourceBindRevision } from "@/data/dataSources";
 import { buildSchemaEventListeners } from "@/runtime/EventEngine";
 import { mergeBoundProps } from "@/runtime/BindingEngine";
 import { fullWidthComponentTypes, resolveComponent } from "@/registry";
@@ -14,8 +15,9 @@ const props = defineProps<{
   schema: UISchema;
 }>();
 
-const renderedList = computed(() =>
-  props.schema.components.map((instance) => {
+const renderedList = computed(() => {
+  void dataSourceBindRevision.value;
+  return props.schema.components.map((instance) => {
     const registration = resolveComponent(instance.type);
     const bound = mergeBoundProps(
       instance.type,
@@ -43,8 +45,8 @@ const renderedList = computed(() =>
       bindingErrors: bound.errors,
       eventListeners: buildSchemaEventListeners(props.schema, instance.id),
     };
-  }),
-);
+  });
+});
 </script>
 
 <template>

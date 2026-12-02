@@ -128,19 +128,19 @@ export function ensureBusinessPointLayers(
 ): void {
   if (!map.isStyleLoaded()) return;
 
-  const fingerprint = fingerprintFeatureCollection(collection);
-  const prev = dataFingerprintByMap.get(map);
+  const plain = JSON.parse(JSON.stringify(collection)) as FeatureCollection;
+  const fingerprint = fingerprintFeatureCollection(plain);
 
   if (!map.getSource(BUSINESS_POINTS_SOURCE_ID)) {
     map.addSource(BUSINESS_POINTS_SOURCE_ID, {
       type: "geojson",
-      data: collection,
+      data: plain,
     });
     dataFingerprintByMap.set(map, fingerprint);
-  } else if (fingerprint !== prev) {
+  } else {
     const src = map.getSource(BUSINESS_POINTS_SOURCE_ID);
     if (src && "setData" in src && typeof src.setData === "function") {
-      src.setData(collection);
+      src.setData(plain);
       dataFingerprintByMap.set(map, fingerprint);
     }
   }

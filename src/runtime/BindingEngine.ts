@@ -1,4 +1,5 @@
-import { computed, type ComputedRef } from "vue";
+import type { FeatureCollection } from "geojson";
+import { computed, toRaw, type ComputedRef } from "vue";
 import { getDataSource } from "@/data/dataSources";
 import {
   getBindablePathsForSource,
@@ -21,6 +22,42 @@ export interface BoundPropsResult {
   props: Record<string, unknown>;
   /** 绑定解析错误（数据源缺失、path 无效、非法 prop 名等） */
   errors: string[];
+}
+
+/**
+ * 建立对 GeoJSON Feature 列表的依赖（坐标、属性变更需触发 map-2d 重绑）。
+ *
+ * @param features - FeatureCollection.features
+ */
+function trackGeoJsonFeatures(features: unknown): void {
+  if (!Array.isArray(features)) return;
+  const length = features.length;
+  void length;
+  for (let i = 0; i < length; i++) {
+    const feature = features[i];
+    if (feature === null || typeof feature !== "object") continue;
+    const fr = feature as Record<string, unknown>;
+    void fr.id;
+    void fr.type;
+    const geometry = fr.geometry;
+    if (geometry !== null && typeof geometry === "object") {
+      const g = geometry as Record<string, unknown>;
+      void g.type;
+      const coordinates = g.coordinates;
+      if (Array.isArray(coordinates)) {
+        for (let c = 0; c < coordinates.length; c++) {
+          void coordinates[c];
+        }
+      }
+    }
+    const properties = fr.properties;
+    if (properties !== null && typeof properties === "object") {
+      const pr = properties as Record<string, unknown>;
+      for (const key of Object.keys(pr)) {
+        void pr[key];
+      }
+    }
+  }
 }
 
 /**
@@ -49,9 +86,28 @@ function trackDeepReactive(value: unknown): unknown {
     for (const key of Object.keys(record)) {
       void record[key];
     }
+    if (record.type === "FeatureCollection") {
+      trackGeoJsonFeatures(record.features);
+    }
   }
 
   return value;
+}
+
+/**
+ * map-2d.geojson 每次绑定传递新快照，确保子组件与 MapLibre setData 感知变更。
+ *
+ * @param value - DataSource 读出的值
+ */
+function cloneBoundValueForProps(propKey: string, value: unknown): unknown {
+  if (propKey === "geojson" && value !== null && typeof value === "object") {
+    const fc = value as FeatureCollection;
+    if (fc.type === "FeatureCollection" && Array.isArray(fc.features)) {
+      const raw = toRaw(fc) as FeatureCollection;
+      return JSON.parse(JSON.stringify(raw)) as FeatureCollection;
+    }
+  }
+  return trackDeepReactive(value);
 }
 
 /**
@@ -121,7 +177,8 @@ export function mergeBoundProps(
       continue;
     }
 
-    merged[propKey] = trackDeepReactive(read.value);
+    void trackDeepReactive(read.value);
+    merged[propKey] = cloneBoundValueForProps(propKey, read.value);
   }
 
   return { props: merged, errors };
