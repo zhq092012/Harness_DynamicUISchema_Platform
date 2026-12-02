@@ -31,7 +31,12 @@ import { notifyDataSourcesChanged } from "@/data/dataSources";
 import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { resolveAction } from "@/runtime/ActionRegistry";
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
-import { validateIncrementalEdit } from "@/schema/schemaDiff";
+import {
+  commitAgentSchemaIncrementally,
+  resolveBaselineSchema,
+  type AgentSchemaCommitDiagnostics,
+} from "@/schema/schemaIncrementalCommit";
+import { collectSemanticsErrorsByComponent } from "@/schema/schemaValidator";
 import {
   DEFAULT_UI_SCHEMA_JSON,
   DEFAULT_WITH_PIE_UI_SCHEMA_JSON,
@@ -48,6 +53,7 @@ import {
   PIE_CHART_DONUT_UI_SCHEMA_JSON,
   PIE_CHART_TEST_UI_SCHEMA_JSON,
   parseUiSchema,
+  parseUiSchemaStructure,
   type ParseUiSchemaResult,
   type UISchema,
 } from "@/schema/uiSchema";
@@ -133,6 +139,12 @@ const lastParseResult = ref<ParseUiSchemaResult | null>(null);
 /** 被拒绝的 Agent 原文，页面仍保持上一版 */
 const rejectedAgentSchemaText = ref("");
 
+/** 最近一次 Agent 增量提交诊断 */
+const lastAgentCommitDiagnostics = ref<AgentSchemaCommitDiagnostics | null>(null);
+
+/** 页面存在历史 Manifest 问题时的提示（允许渲染但可能无法完全运行） */
+const schemaLegacyWarnings = ref<string[]>([]);
+
 /** 防抖定时器 id */
 let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -191,9 +203,22 @@ function commitSchema(next: UISchema): void {
 function applySchemaFromText(applyToView = true): void {
   const result = parseUiSchema(schemaText.value);
   lastParseResult.value = result;
+  schemaLegacyWarnings.value = [];
 
   if (result.success && applyToView) {
     commitSchema(result.data);
+    return;
+  }
+
+  if (!result.success && applyToView && schemaText.value.trim()) {
+    const structured = parseUiSchemaStructure(schemaText.value);
+    if (structured.success) {
+      const legacy = Object.values(collectSemanticsErrorsByComponent(structured.data)).flat();
+      if (legacy.length > 0) {
+        schemaLegacyWarnings.value = legacy;
+        commitSchema(structured.data);
+      }
+    }
   }
 }
 
@@ -783,10 +808,11 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   generateStatus.value = "loading";
   agentStatusMessage.value = "正在通过本地代理请求 Harness…";
 
+  const baselineSchema = resolveBaselineSchema(lastGoodSchemaText.value, activeSchema.value);
   const result = await agentClient.generatePage({
     message,
     conversationId: harnessId,
-    currentSchema: activeSchema.value,
+    currentSchema: baselineSchema,
   });
 
   lastMetadata.value = result.metadata;
@@ -802,41 +828,61 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     return;
   }
 
-  const parseResult = parseUiSchema(result.uiSchemaText);
-  lastParseResult.value = parseResult;
-  if (!parseResult.success) {
+  const commitResult = commitAgentSchemaIncrementally(
+    result.uiSchemaText,
+    baselineSchema,
+    message,
+    {
+      toolCalls: result.metadata?.toolCalls,
+    },
+  );
+  lastAgentCommitDiagnostics.value = commitResult.diagnostics;
+
+  if (!commitResult.ok || !commitResult.data) {
     rejectedAgentSchemaText.value = result.uiSchemaText;
     schemaText.value = lastGoodSchemaText.value;
     applySchemaFromText(true);
     generateStatus.value = "error";
-    agentStatusMessage.value = `Schema 校验未通过，已保留上一版页面：${parseResult.errors.join("；")}`;
+    const diag = commitResult.diagnostics;
+    const detailParts = [
+      ...commitResult.errors,
+      diag.newIntroducedErrors.length
+        ? `本轮新增错误：${diag.newIntroducedErrors.join("；")}`
+        : "",
+      diag.changedComponentErrors.length
+        ? `修改组件错误：${diag.changedComponentErrors.join("；")}`
+        : "",
+      diag.baselineComponents.length
+        ? `基准组件：${diag.baselineComponents.map((item) => `${item.id}(${item.type})`).join(", ")}`
+        : "",
+      diag.agentComponents.length
+        ? `Agent 组件：${diag.agentComponents.map((item) => `${item.id}(${item.type})`).join(", ")}`
+        : "",
+      diag.addedComponentIds.length ? `新增 id：${diag.addedComponentIds.join(", ")}` : "",
+      `toolCalls=${result.metadata?.toolCalls ?? "—"} steps=${result.metadata?.steps ?? "—"}`,
+    ].filter(Boolean);
+    agentStatusMessage.value = `Schema 校验未通过，已保留上一版页面：${detailParts.join("；")}`;
     return;
   }
 
-  if (activeSchema.value) {
-    const diff = validateIncrementalEdit(activeSchema.value, parseResult.data, message);
-    if (!diff.ok) {
-      rejectedAgentSchemaText.value = result.uiSchemaText;
-      schemaText.value = lastGoodSchemaText.value;
-      applySchemaFromText(true);
-      generateStatus.value = "error";
-      agentStatusMessage.value = `增量修改未通过，已保留上一版页面：${diff.errors.join("；")}`;
-      return;
-    }
-  }
-
-  rejectedAgentSchemaText.value = "";
-  schemaText.value = result.uiSchemaText;
+  const usedLocalRepair = Boolean(commitResult.diagnostics.localSchemaRepairKind);
+  rejectedAgentSchemaText.value = usedLocalRepair ? result.uiSchemaText : "";
+  const committedSchemaText = usedLocalRepair
+    ? JSON.stringify(commitResult.data, null, 2)
+    : result.uiSchemaText;
+  schemaText.value = committedSchemaText;
   schemaAdvancedEdit.value = false;
-  lastGoodSchemaText.value = result.uiSchemaText;
-  commitSchema(parseResult.data);
+  lastGoodSchemaText.value = committedSchemaText;
+  schemaLegacyWarnings.value = commitResult.diagnostics.preExistingErrors;
+  commitSchema(commitResult.data);
+  lastParseResult.value = parseUiSchema(committedSchemaText);
 
-  const summary = summarizeSchema(result.uiSchemaText);
+  const summary = summarizeSchema(committedSchemaText);
   const version = appendSchemaVersion(sessionStore.value, {
     conversationId: harnessId,
     title: currentConversationTitle.value,
     userMessage: message,
-    uiSchemaText: result.uiSchemaText,
+    uiSchemaText: committedSchemaText,
     componentTypes: summary.types,
     metadata: result.metadata,
   });
@@ -848,7 +894,14 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   }
 
   generateStatus.value = "success";
-  agentStatusMessage.value = result.message ?? result.assistantMessage ?? "页面生成完成";
+  const statusLines = [result.message ?? result.assistantMessage ?? "页面生成完成"];
+  if (commitResult.warnings.length > 0) {
+    statusLines.push(commitResult.warnings[0]);
+  }
+  if (commitResult.diagnostics.toolCallWarning) {
+    statusLines.push(commitResult.diagnostics.toolCallWarning);
+  }
+  agentStatusMessage.value = statusLines.join("；");
 }
 
 onMounted(async () => {

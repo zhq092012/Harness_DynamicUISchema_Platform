@@ -92,6 +92,34 @@ export interface ParseUiSchemaFailure {
 /** parseUiSchema 的联合返回类型 */
 export type ParseUiSchemaResult = ParseUiSchemaSuccess | ParseUiSchemaFailure;
 
+/** 仅 Zod 结构校验的结果。 */
+export type ParseUiSchemaStructureResult = ParseUiSchemaSuccess | ParseUiSchemaFailure;
+
+/**
+ * 仅做 JSON + Zod 结构校验，不执行 Manifest 语义校验。
+ *
+ * @param raw - JSON 文本
+ */
+export function parseUiSchemaStructure(raw: string): ParseUiSchemaStructureResult {
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "JSON 解析失败";
+    return { success: false, errors: [`JSON 格式错误: ${message}`] };
+  }
+
+  const result = uiSchemaSchema.safeParse(json);
+  if (!result.success) {
+    const errors = result.error.issues.map(
+      (issue) => `${issue.path.join(".") || "root"}: ${issue.message}`,
+    );
+    return { success: false, errors };
+  }
+
+  return { success: true, data: result.data };
+}
+
 /**
  * 将原始 JSON 文本解析并校验为 UISchema。
  * 不使用 eval；仅 JSON.parse + Zod。

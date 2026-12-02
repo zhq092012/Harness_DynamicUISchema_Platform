@@ -272,7 +272,7 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     uiSchema: extracted.uiSchema,
     status: "done",
     metadata: extracted.metadata,
-    currentSchemaForwarded: false,
+    currentSchemaForwarded: schemaEmbedded,
   });
 }
 

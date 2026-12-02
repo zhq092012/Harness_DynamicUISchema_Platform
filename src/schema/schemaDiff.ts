@@ -40,8 +40,23 @@ function sortValue(value: unknown): unknown {
  *
  * @param message - 用户原文
  */
-function isHorizontalBarRequest(message: string): boolean {
+export function isHorizontalBarRequest(message: string): boolean {
   return /横向/.test(message) && /柱状图/.test(message) && /保持不变|其他组件/.test(message);
+}
+
+/**
+ * 在增量修改「类型柱状图改横向」时，选出应修改的 bar-chart 组件 id。
+ *
+ * @param schema - 当前页面
+ */
+export function pickBarChartIdsForHorizontalRequest(schema: UISchema): string[] {
+  const bars = schema.components.filter((component) => component.type === "bar-chart");
+  if (bars.length === 0) {
+    return [];
+  }
+  const targets = bars.filter((component) => String(component.props.title ?? "").includes("类型"));
+  const changing = targets.length > 0 ? targets : bars;
+  return changing.map((component) => component.id);
 }
 
 /**
@@ -49,8 +64,21 @@ function isHorizontalBarRequest(message: string): boolean {
  *
  * @param message - 用户原文
  */
-function isDeletePieRequest(message: string): boolean {
+export function isDeletePieRequest(message: string): boolean {
   return /删除|去掉|移除/.test(message) && /饼图/.test(message) && /保留|其他/.test(message);
+}
+
+/**
+ * 用户要求重新增加饼图并恢复与表格的筛选联动。
+ *
+ * @param message - 用户原文
+ */
+export function isRestorePieRequest(message: string): boolean {
+  return (
+    /(增加|添加|恢复|重新加入|重新增加)/.test(message) &&
+    /饼图/.test(message) &&
+    /(表格|联动|筛选)/.test(message)
+  );
 }
 
 /**
@@ -207,6 +235,59 @@ function assertDeletePie(previous: UISchema, next: UISchema): SchemaDiffResult {
 }
 
 /**
+ * 校验「重新增加饼图，其余组件不变，且仅新增一个饼图」。
+ *
+ * @param previous - 当前页面
+ * @param next - Agent 返回
+ */
+function assertRestorePie(previous: UISchema, next: UISchema): SchemaDiffResult {
+  const errors: string[] = [];
+  if (previous.components.some((component) => component.type === "pie-chart")) {
+    return { ok: false, errors: ["当前页面已有饼图，无需重新增加"] };
+  }
+
+  const pies = next.components.filter((component) => component.type === "pie-chart");
+  if (pies.length !== 1) {
+    errors.push(`应恰好新增 1 个饼图组件，实际为 ${pies.length}`);
+  }
+
+  const allowedNewIds = new Set(pies.map((component) => component.id));
+  for (const component of next.components) {
+    if (findComponent(previous, component.id)) {
+      continue;
+    }
+    if (!allowedNewIds.has(component.id)) {
+      errors.push(`出现了不该新增的组件 ${component.id}`);
+    }
+  }
+
+  if (next.components.length !== previous.components.length + 1) {
+    errors.push(
+      `增加饼图后组件数量应为 ${previous.components.length + 1}，实际是 ${next.components.length}`,
+    );
+  }
+
+  for (const component of previous.components) {
+    const updated = findComponent(next, component.id);
+    if (!updated) {
+      errors.push(`组件 ${component.id} 被意外删除`);
+      continue;
+    }
+    assertComponentUnchanged(component, updated, errors);
+  }
+
+  const pie = pies[0];
+  if (pie) {
+    const click = pie.events?.["segment-click"];
+    if (!click || click.action !== "setSatelliteTypeFilter") {
+      errors.push("饼图须配置 segment-click → setSatelliteTypeFilter 以联动表格筛选");
+    }
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+/**
  * 按用户原话对比修改前后的 Schema。无法识别的修改不额外拦截。
  *
  * @param previous - 当前已生效 Schema
@@ -223,6 +304,9 @@ export function validateIncrementalEdit(
   }
   if (isDeletePieRequest(userMessage)) {
     return assertDeletePie(previous, next);
+  }
+  if (isRestorePieRequest(userMessage)) {
+    return assertRestorePie(previous, next);
   }
   return { ok: true, errors: [] };
 }

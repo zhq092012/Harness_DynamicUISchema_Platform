@@ -195,6 +195,47 @@ function validateColumns(comp: UISchemaComponent, errors: string[]): void {
 }
 
 /**
+ * 对单个组件做完整 Manifest 语义校验。
+ *
+ * @param comp - Schema 组件实例
+ * @returns 该组件的错误列表；无错误时为空数组
+ */
+export function validateComponentSemantics(comp: UISchemaComponent): string[] {
+  const errors: string[] = [];
+  const manifest = componentCatalog[comp.type];
+  if (!manifest) {
+    errors.push(`组件 ${comp.id}: type "${comp.type}" 未在 ComponentRegistry / Manifest 注册`);
+    return errors;
+  }
+
+  validateProps(comp, manifest, errors);
+  validateBindings(comp, errors);
+  validateEventRefs(comp, errors);
+  validateColumns(comp, errors);
+  validateLineChartSeries(comp, errors);
+  return errors;
+}
+
+/**
+ * 按组件 id 收集语义错误。
+ *
+ * @param schema - UI Schema
+ * @returns 组件 id → 错误列表
+ */
+export function collectSemanticsErrorsByComponent(
+  schema: UISchema,
+): Record<string, string[]> {
+  const byId: Record<string, string[]> = {};
+  for (const comp of schema.components) {
+    const errors = validateComponentSemantics(comp);
+    if (errors.length > 0) {
+      byId[comp.id] = errors;
+    }
+  }
+  return byId;
+}
+
+/**
  * 在 Zod 结构校验之后，进行契约一致性语义校验。
  */
 export function validateUISchemaSemantics(schema: UISchema): SchemaSemanticValidationResult {
@@ -202,17 +243,7 @@ export function validateUISchemaSemantics(schema: UISchema): SchemaSemanticValid
   const warnings: string[] = [];
 
   for (const comp of schema.components) {
-    const manifest = componentCatalog[comp.type];
-    if (!manifest) {
-      errors.push(`组件 ${comp.id}: type "${comp.type}" 未在 ComponentRegistry / Manifest 注册`);
-      continue;
-    }
-
-    validateProps(comp, manifest, errors);
-    validateBindings(comp, errors);
-    validateEventRefs(comp, errors);
-    validateColumns(comp, errors);
-    validateLineChartSeries(comp, errors);
+    errors.push(...validateComponentSemantics(comp));
   }
 
   return {
