@@ -3,6 +3,7 @@ import {
   Map,
   NavigationControl,
   setWorkerUrl,
+  type MapLayerMouseEvent,
   type StyleSpecification,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -21,11 +22,14 @@ import { dataSourceBindRevision } from "@/data/dataSources";
 import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { getLastWorldGeoJsonMetrics } from "@/services/geoJsonService";
 import {
+  BUSINESS_POINT_LABEL_LAYER_ID,
+  BUSINESS_POINT_LAYER_ID,
   clearBusinessPointLayerState,
   EMPTY_FEATURE_COLLECTION,
   normalizeBusinessGeoJson,
   prepareBusinessPointsForStyleChange,
   requestBusinessPointSync,
+  syncBusinessPointSelection,
   syncBusinessPointVisibility,
   type BusinessPointStyleProps,
 } from "@/services/mapBusinessPointLayers";
@@ -77,6 +81,8 @@ export interface Map2DProps {
   showBusinessPoints?: boolean;
   /** 是否显示点位名称标签 */
   showPointLabels?: boolean;
+  /** 当前选中卫星 id，由 uiState.selectedSatelliteId 绑定注入 */
+  selectedFeatureId?: string | null;
 }
 
 const props = withDefaults(defineProps<Map2DProps>(), {
@@ -96,7 +102,16 @@ const props = withDefaults(defineProps<Map2DProps>(), {
   geojson: () => EMPTY_FEATURE_COLLECTION,
   showBusinessPoints: true,
   showPointLabels: true,
+  selectedFeatureId: null,
 });
+
+const emit = defineEmits<{
+  /**
+   * 点击卫星业务点。地面站与空白区域不触发。
+   * 组件不修改 uiState，由 Schema events 交给 EventEngine。
+   */
+  "feature-click": [payload: { id: string; kind: "satellite" }];
+}>();
 
 /** 地图 DOM 容器 */
 const mapRoot = ref<HTMLDivElement | null>(null);
@@ -148,7 +163,66 @@ function queueBusinessPointCommit(map: Map): void {
   if (sat001 && Array.isArray(sat001.coordinates)) {
     mapStatus.value = `业务点同步 SAT-001 [${sat001.coordinates[0]}, ${sat001.coordinates[1]}] ${String(sat001.status ?? "")}`;
   }
+  syncBusinessPointSelection(map, props.selectedFeatureId ?? null);
   requestBusinessPointSync(map, payload.collection, payload.style);
+  bindBusinessPointPointer(map);
+}
+
+/**
+ * 业务点点击：只把卫星 id 抛给 Schema，不写选中状态。
+ *
+ * @param event - MapLibre 图层点击事件
+ */
+function onBusinessPointClick(event: MapLayerMouseEvent): void {
+  const feature = event.features?.[0];
+  const properties = feature?.properties;
+  const id = properties?.id;
+  const kind = properties?.kind;
+  if (typeof id !== "string" || id.length === 0) return;
+  if (kind !== "satellite") return;
+  emit("feature-click", { id, kind: "satellite" });
+}
+
+/** 悬停业务点时使用指针，离开后恢复，避免影响拖拽光标 */
+function onBusinessPointMouseEnter(): void {
+  const map = mapInstance.value;
+  if (map) map.getCanvas().style.cursor = "pointer";
+}
+
+/** 离开业务点后恢复默认光标 */
+function onBusinessPointMouseLeave(): void {
+  const map = mapInstance.value;
+  if (map) map.getCanvas().style.cursor = "";
+}
+
+/**
+ * 幂等注册业务点点击。先 off 再 on，Style 重建后也不会重复触发。
+ *
+ * @param map - MapLibre 实例
+ */
+function bindBusinessPointPointer(map: Map): void {
+  for (const layerId of [BUSINESS_POINT_LAYER_ID, BUSINESS_POINT_LABEL_LAYER_ID]) {
+    map.off("click", layerId, onBusinessPointClick);
+    map.off("mouseenter", layerId, onBusinessPointMouseEnter);
+    map.off("mouseleave", layerId, onBusinessPointMouseLeave);
+    map.on("click", layerId, onBusinessPointClick);
+    map.on("mouseenter", layerId, onBusinessPointMouseEnter);
+    map.on("mouseleave", layerId, onBusinessPointMouseLeave);
+  }
+}
+
+/**
+ * 卸载时移除业务点交互监听。
+ *
+ * @param map - MapLibre 实例
+ */
+function unbindBusinessPointPointer(map: Map): void {
+  for (const layerId of [BUSINESS_POINT_LAYER_ID, BUSINESS_POINT_LABEL_LAYER_ID]) {
+    map.off("click", layerId, onBusinessPointClick);
+    map.off("mouseenter", layerId, onBusinessPointMouseEnter);
+    map.off("mouseleave", layerId, onBusinessPointMouseLeave);
+  }
+  map.getCanvas().style.cursor = "";
 }
 
 /**
@@ -306,6 +380,7 @@ onUnmounted(() => {
   resizeObserver = null;
   const map = mapInstance.value;
   if (map) {
+    unbindBusinessPointPointer(map);
     clearBusinessPointLayerState(map);
     clearWorldAdminLayerState(map);
     map.remove();
@@ -374,6 +449,15 @@ watch(businessPointStyle, (style) => {
   if (!map) return;
   syncBusinessPointVisibility(map, style);
 });
+
+watch(
+  () => props.selectedFeatureId,
+  (selectedFeatureId) => {
+    const map = mapInstance.value;
+    if (!map) return;
+    syncBusinessPointSelection(map, selectedFeatureId ?? null);
+  },
+);
 </script>
 
 <template>

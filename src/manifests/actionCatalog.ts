@@ -20,7 +20,12 @@ export const actionCatalog: ActionManifestEntry[] = [
   },
   {
     name: "clearSatelliteFilter",
-    description: "清除类型筛选与行选中",
+    description: "清除类型筛选，并同时清空行选中",
+    params: {},
+  },
+  {
+    name: "clearSatelliteSelection",
+    description: "仅清除 uiState.selectedSatelliteId，不影响类型筛选",
     params: {},
   },
 ];

@@ -50,6 +50,12 @@ export const actionRegistry: Record<string, ActionDefinition> = {
       uiState.selectedSatelliteId = null;
     },
   },
+  clearSatelliteSelection: {
+    schema: clearSatelliteFilterParams,
+    execute(_params: unknown) {
+      uiState.selectedSatelliteId = null;
+    },
+  },
 };
 
 /**

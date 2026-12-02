@@ -578,4 +578,84 @@ export const MAP_2D_SATELLITE_UI_SCHEMA_JSON = JSON.stringify(
   2,
 );
 
+/** 地图点击与表格行共用 uiState.selectedSatelliteId */
+export const MAP_2D_LINKAGE_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "卫星地图与表格联动",
+  components: [
+    {
+      id: "satellite-total",
+      type: "metric-card",
+      props: {
+        title: "卫星总数",
+        unit: "颗",
+        status: "normal",
+      },
+      bindings: {
+        value: { source: "satelliteOverview", path: "total" },
+      },
+    },
+    {
+      id: "satellite-map",
+      type: "map-2d",
+      props: {
+        title: "卫星与地面站分布",
+        center: [116.4, 39.9],
+        zoom: 5,
+        height: 520,
+        minZoom: 4,
+        maxZoom: 8,
+        tileScheme: "xyz",
+        showWorldBoundary: true,
+        showWorldFill: true,
+        showBusinessPoints: true,
+        showPointLabels: true,
+      },
+      bindings: {
+        geojson: { source: "satelliteMapData", path: "featureCollection" },
+        selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
+      },
+      events: {
+        "feature-click": {
+          action: "selectSatellite",
+          args: { id: "$event.id" },
+        },
+      },
+    },
+    {
+      id: "satellite-inventory-table",
+      type: "data-table",
+      props: {
+        title: "卫星列表",
+        rowKey: "id",
+        columns: [
+          { field: "id", label: "编号" },
+          { field: "name", label: "名称" },
+          { field: "type", label: "类型" },
+          { field: "status", label: "状态" },
+        ],
+      },
+      bindings: {
+        data: { source: "satelliteView", path: "filteredSatellites" },
+        selectedRowId: { source: "uiState", path: "selectedSatelliteId" },
+      },
+      events: {
+        "row-click": {
+          action: "selectSatellite",
+          args: { id: "$event.id" },
+        },
+        "clear-filter": {
+          action: "clearSatelliteSelection",
+        },
+      },
+    },
+  ],
+};
+
+export const MAP_2D_LINKAGE_UI_SCHEMA_JSON = JSON.stringify(
+  MAP_2D_LINKAGE_UI_SCHEMA,
+  null,
+  2,
+);
+
 export { metricCardStatusSchema };

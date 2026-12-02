@@ -384,8 +384,19 @@ export const map2dManifest: ComponentManifest = {
       bindable: false,
       description: "点位标签",
     },
+    selectedFeatureId: {
+      type: "string|null",
+      required: false,
+      bindable: true,
+      description: "选中卫星 id，绑定 uiState.selectedSatelliteId",
+    },
   },
-  events: {},
+  events: {
+    "feature-click": {
+      description: "点击卫星点；地面站不触发",
+      payload: { id: "string", kind: "satellite" },
+    },
+  },
   examples: [
     {
       props: {
@@ -398,6 +409,13 @@ export const map2dManifest: ComponentManifest = {
       },
       bindings: {
         geojson: { source: "satelliteMapData", path: "featureCollection" },
+        selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
+      },
+      events: {
+        "feature-click": {
+          action: "selectSatellite",
+          args: { id: "$event.id" },
+        },
       },
     },
     {

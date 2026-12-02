@@ -513,8 +513,22 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
         bindable: false,
         description: "点位名称标签，默认 true",
       },
+      selectedFeatureId: {
+        type: "string|null",
+        required: false,
+        bindable: true,
+        description: "当前选中卫星 id，绑定 uiState.selectedSatelliteId",
+      },
     },
-    events: {},
+    events: {
+      "feature-click": {
+        description: "点击卫星点；地面站不触发。参数使用 $event.id",
+        payload: {
+          id: "string",
+          kind: "satellite",
+        },
+      },
+    },
     examples: [
       {
         props: {
@@ -527,6 +541,13 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
         },
         bindings: {
           geojson: { source: "satelliteMapData", path: "featureCollection" },
+          selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
+        },
+        events: {
+          "feature-click": {
+            action: "selectSatellite",
+            args: { id: "$event.id" },
+          },
         },
       },
       {

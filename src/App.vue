@@ -29,6 +29,7 @@ import {
 } from "@/data/mockData";
 import { notifyDataSourcesChanged } from "@/data/dataSources";
 import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
+import { resolveAction } from "@/runtime/ActionRegistry";
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
 import {
   DEFAULT_UI_SCHEMA_JSON,
@@ -42,6 +43,7 @@ import {
   MAP_2D_WORLD_FULL_UI_SCHEMA_JSON,
   MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA_JSON,
   MAP_2D_SATELLITE_UI_SCHEMA_JSON,
+  MAP_2D_LINKAGE_UI_SCHEMA_JSON,
   PIE_CHART_DONUT_UI_SCHEMA_JSON,
   PIE_CHART_TEST_UI_SCHEMA_JSON,
   parseUiSchema,
@@ -303,6 +305,34 @@ function onLoadMapSatelliteSchema(): void {
   syncMapFormFromSchema();
   syncMapGeoFormFromMock();
   agentStatusMessage.value = "已加载卫星态势地图（bindings.geojson）";
+}
+
+/** 地图与表格共用 selectedSatelliteId 的联动页 */
+function onLoadMapLinkageSchema(): void {
+  schemaText.value = MAP_2D_LINKAGE_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = MAP_2D_LINKAGE_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  syncMapFormFromSchema();
+  syncMapGeoFormFromMock();
+  agentStatusMessage.value = "已加载地图与表格联动 Schema";
+}
+
+/**
+ * 通过 clearSatelliteSelection Action 清空选中，不直接写 uiState。
+ */
+function onClearSatelliteSelection(): void {
+  const action = resolveAction("clearSatelliteSelection");
+  if (!action) {
+    agentStatusMessage.value = "未注册 clearSatelliteSelection";
+    return;
+  }
+  const parsed = action.schema.safeParse({});
+  if (!parsed.success) {
+    agentStatusMessage.value = "clearSatelliteSelection 参数无效";
+    return;
+  }
+  action.execute(parsed.data);
+  agentStatusMessage.value = "已清除卫星选中（uiState.selectedSatelliteId = null）";
 }
 
 /** 地图视角表单（修改 center/zoom 后点「应用」触发 Map2D watch，不强制 remount） */
@@ -1037,6 +1067,8 @@ function onPresetMockUpdate(): void {
         <button type="button" class="app__btn" @click="onLoadMapWorldBoundarySchema">国界场景B（仅线）</button>
         <button type="button" class="app__btn" @click="onLoadMapWorldRasterOnlySchema">国界场景C（纯底图）</button>
         <button type="button" class="app__btn" @click="onLoadMapSatelliteSchema">卫星态势地图</button>
+        <button type="button" class="app__btn" @click="onLoadMapLinkageSchema">地图表格联动</button>
+        <button type="button" class="app__btn" @click="onClearSatelliteSelection">清除卫星选中</button>
       </div>
       <p class="app__agent-status" :class="generateStatus === 'error' ? 'app__err' : ''">
         状态：{{ generateStatusLabel }} · Harness {{ harnessConversationId || "未填写" }}

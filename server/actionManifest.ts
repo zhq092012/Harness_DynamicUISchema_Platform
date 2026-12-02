@@ -19,5 +19,10 @@ export const actionManifest = {
       description: "清除 selectedType 与 selectedSatelliteId",
       params: {},
     },
+    {
+      name: "clearSatelliteSelection",
+      description: "仅清除 selectedSatelliteId，不影响 selectedType",
+      params: {},
+    },
   ],
 };

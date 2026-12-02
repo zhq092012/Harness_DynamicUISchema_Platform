@@ -84,25 +84,75 @@ export function fingerprintFeatureCollection(
   return `${collection.features.length}:${parts.join(";")}`;
 }
 
+/** 每个地图当前高亮的卫星 id（null 表示无选中） */
+const selectedFeatureIdByMap = new WeakMap<Map, string | null>();
+
 /**
- * 圆点样式：kind 区分卫星/地面站，status=abnormal 优先红色。
+ * 选中判断表达式。无选中时恒为 false，避免误高亮。
+ *
+ * @param selectedFeatureId - uiState.selectedSatelliteId
  */
-const CIRCLE_PAINT: NonNullable<CircleLayerSpecification["paint"]> = {
-  "circle-radius": 7,
-  "circle-stroke-width": 1.5,
-  "circle-stroke-color": "#ffffff",
-  "circle-color": [
-    "case",
-    ["==", ["get", "status"], "abnormal"],
-    "#ef4444",
-    [
+function selectedFeatureMatch(selectedFeatureId: string | null): unknown[] {
+  if (!selectedFeatureId) return ["literal", false];
+  return ["==", ["get", "id"], selectedFeatureId];
+}
+
+/**
+ * 圆点样式：kind/status 区分颜色；selectedFeatureId 只加大半径和描边。
+ *
+ * @param selectedFeatureId - 当前选中卫星 id
+ */
+function buildCirclePaint(
+  selectedFeatureId: string | null,
+): NonNullable<CircleLayerSpecification["paint"]> {
+  const selected = selectedFeatureMatch(selectedFeatureId);
+  return {
+    "circle-radius": ["case", selected, 12, 7],
+    "circle-stroke-width": ["case", selected, 3, 1.5],
+    "circle-stroke-color": ["case", selected, "#f59e0b", "#ffffff"],
+    "circle-color": [
       "case",
-      ["==", ["get", "kind"], "ground-station"],
-      "#22c55e",
-      "#3b82f6",
+      ["==", ["get", "status"], "abnormal"],
+      "#ef4444",
+      ["case", ["==", ["get", "kind"], "ground-station"], "#22c55e", "#3b82f6"],
     ],
-  ],
-};
+  } as unknown as NonNullable<CircleLayerSpecification["paint"]>;
+}
+
+/**
+ * 用 Paint 表达式更新选中高亮，不调用 setData、不重建 Source。
+ *
+ * @param map - MapLibre 地图
+ * @param selectedFeatureId - 选中卫星 id；null 恢复普通样式
+ */
+export function syncBusinessPointSelection(
+  map: Map,
+  selectedFeatureId: string | null,
+): void {
+  selectedFeatureIdByMap.set(map, selectedFeatureId);
+  if (!map.getLayer(BUSINESS_POINT_LAYER_ID)) return;
+  const paint = buildCirclePaint(selectedFeatureId);
+  map.setPaintProperty(
+    BUSINESS_POINT_LAYER_ID,
+    "circle-radius",
+    paint["circle-radius"],
+  );
+  map.setPaintProperty(
+    BUSINESS_POINT_LAYER_ID,
+    "circle-stroke-width",
+    paint["circle-stroke-width"],
+  );
+  map.setPaintProperty(
+    BUSINESS_POINT_LAYER_ID,
+    "circle-stroke-color",
+    paint["circle-stroke-color"],
+  );
+  map.setPaintProperty(
+    BUSINESS_POINT_LAYER_ID,
+    "circle-color",
+    paint["circle-color"],
+  );
+}
 
 /**
  * 同步业务点与标签图层显隐。
@@ -264,7 +314,7 @@ export function ensureBusinessPointLayers(
       type: "circle",
       source: BUSINESS_POINTS_SOURCE_ID,
       filter: ["==", ["geometry-type"], "Point"],
-      paint: CIRCLE_PAINT,
+      paint: buildCirclePaint(selectedFeatureIdByMap.get(map) ?? null),
       layout: {
         visibility: style.showBusinessPoints ? "visible" : "none",
       },
@@ -297,6 +347,7 @@ export function ensureBusinessPointLayers(
 
   installedByMap.set(map, true);
   syncBusinessPointVisibility(map, style);
+  syncBusinessPointSelection(map, selectedFeatureIdByMap.get(map) ?? null);
 }
 
 /**
@@ -308,4 +359,5 @@ export function clearBusinessPointLayerState(map: Map): void {
   installedByMap.delete(map);
   pendingByMap.delete(map);
   flushScheduledByMap.delete(map);
+  selectedFeatureIdByMap.delete(map);
 }

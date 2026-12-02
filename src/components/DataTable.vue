@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ElButton, ElTable, ElTableColumn } from "element-plus";
+import { ElButton, ElTable, ElTableColumn, type TableInstance } from "element-plus";
 import "element-plus/es/components/button/style/css";
 import "element-plus/es/components/empty/style/css";
 import "element-plus/es/components/table/style/css";
 import "element-plus/es/components/table-column/style/css";
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 
 /**
  * 表格列定义。
@@ -54,6 +54,9 @@ const resolvedRowKey = computed(() => props.rowKey ?? "id");
 /** 表格重绘 key：DataSource 就地更新时强制 el-table 刷新 */
 const tableRenderKey = ref(0);
 
+/** Element Plus 表格实例，用于同步 current-row */
+const tableRef = ref<TableInstance | null>(null);
+
 /**
  * 派生表格数据，读取每行字段以建立对 Mock 就地更新的响应。
  */
@@ -97,6 +100,33 @@ function onRowClick(row: DataTableRow): void {
   emit("row-click", row);
 }
 
+/**
+ * 把 selectedRowId 同步到 el-table 的 current-row。
+ * highlight-current-row 不会随 Prop 变空自动消失。
+ */
+async function syncTableCurrentRow(): Promise<void> {
+  await nextTick();
+  const table = tableRef.value;
+  if (!table) return;
+  const selectedId = props.selectedRowId;
+  if (selectedId === undefined || selectedId === null || selectedId === "") {
+    table.setCurrentRow(undefined);
+    return;
+  }
+  const row = tableData.value.find(
+    (item) => String(item[resolvedRowKey.value]) === String(selectedId),
+  );
+  table.setCurrentRow(row);
+}
+
+watch(() => props.selectedRowId, () => {
+  void syncTableCurrentRow();
+});
+
+watch(tableRenderKey, () => {
+  void syncTableCurrentRow();
+});
+
 /** 清除筛选按钮：仅 emit */
 function onClearFilterClick(): void {
   emit("clear-filter");
@@ -113,6 +143,7 @@ function onClearFilterClick(): void {
     </header>
 
     <ElTable
+      ref="tableRef"
       :key="tableRenderKey"
       :data="tableData"
       :row-key="resolvedRowKey"
