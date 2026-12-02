@@ -592,9 +592,11 @@ export const MAP_2D_SATELLITE_UI_SCHEMA: UISchema = {
         showWorldFill: true,
         showBusinessPoints: true,
         showPointLabels: true,
+        showSatelliteTracks: true,
       },
       bindings: {
         geojson: { source: "satelliteMapData", path: "featureCollection" },
+        tracks: { source: "satelliteMapData", path: "trackCollection" },
       },
     },
   ],
@@ -638,9 +640,11 @@ export const MAP_2D_LINKAGE_UI_SCHEMA: UISchema = {
         showWorldFill: true,
         showBusinessPoints: true,
         showPointLabels: true,
+        showSatelliteTracks: true,
       },
       bindings: {
         geojson: { source: "satelliteMapData", path: "featureCollection" },
+        tracks: { source: "satelliteMapData", path: "trackCollection" },
         selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
       },
       events: {

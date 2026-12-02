@@ -8,7 +8,7 @@
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
     "server": "tsx server/index.ts",
-    "test": "tsx --test tests/schemaText.test.ts tests/barChartOption.test.ts tests/schemaDiff.test.ts tests/composeAgentGoal.test.ts tests/schemaIncrementalCommit.test.ts tests/schemaHorizontalBarRepair.test.ts tests/schemaDeletePieRepair.test.ts tests/schemaRestorePieRepair.test.ts tests/schemaVerticalBarRepair.test.ts tests/schemaRepairEngine.test.ts"
+    "test": "tsx --test tests/schemaText.test.ts tests/barChartOption.test.ts tests/schemaDiff.test.ts tests/composeAgentGoal.test.ts tests/schemaIncrementalCommit.test.ts tests/schemaHorizontalBarRepair.test.ts tests/schemaDeletePieRepair.test.ts tests/schemaRestorePieRepair.test.ts tests/schemaVerticalBarRepair.test.ts tests/schemaRepairEngine.test.ts tests/mapBusinessTrackLayers.test.ts"
   },
   "dependencies": {
     "@turf/turf": "^7.4.0",

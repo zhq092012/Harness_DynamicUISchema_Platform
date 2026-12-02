@@ -370,6 +370,7 @@ const mapViewForm = ref({
   centerLon: 116.4,
   centerLat: 39.9,
   zoom: 5,
+  showSatelliteTracks: true,
 });
 
 /** 当前 Schema 是否包含 map-2d */
@@ -388,6 +389,32 @@ const hasSatelliteMapBinding = computed(() =>
     ),
   ),
 );
+
+/** 当前 Schema 是否绑定卫星轨迹 tracks */
+const hasSatelliteTrackBinding = computed(() =>
+  Boolean(
+    activeSchema.value?.components.some(
+      (c) =>
+        c.type === "map-2d" &&
+        c.bindings &&
+        "tracks" in c.bindings,
+    ),
+  ),
+);
+
+type MapTrackFeature = {
+  id?: string;
+  type: string;
+  geometry: { type: string; coordinates: number[][] };
+  properties: Record<string, unknown>;
+};
+
+/** 轨迹 Mock：平移轨迹首点以观察线条变化 */
+const mapTrackMockForm = ref({
+  satelliteId: "SAT-001",
+  lng: 115.6,
+  lat: 39.5,
+});
 
 type MapGeoFeature = {
   id?: string;
@@ -440,6 +467,58 @@ function syncMapGeoFormFromMock(): void {
 /**
  * 写回后拷贝 features 数组，确保 BindingEngine / Map2D 捕获列表级变更。
  */
+function findMapTrackFeature(satelliteId: string): MapTrackFeature | undefined {
+  const features = satelliteMapData.trackCollection.features as MapTrackFeature[];
+  return features.find((f) => String(f.properties?.id) === satelliteId);
+}
+
+function syncMapTrackFormFromMock(): void {
+  const f = findMapTrackFeature(mapTrackMockForm.value.satelliteId);
+  if (!f || f.geometry.type !== "LineString") return;
+  const first = f.geometry.coordinates[0];
+  if (!first) return;
+  mapTrackMockForm.value.lng = Number(first[0]);
+  mapTrackMockForm.value.lat = Number(first[1]);
+}
+
+function publishTrackCollection(): void {
+  const next = JSON.parse(
+    JSON.stringify(satelliteMapData.trackCollection),
+  ) as typeof satelliteMapData.trackCollection;
+  satelliteMapData.trackCollection = next;
+  notifyDataSourcesChanged();
+}
+
+function applyMapTrackMockFromForm(): void {
+  const satId = mapTrackMockForm.value.satelliteId;
+  const features = satelliteMapData.trackCollection.features as MapTrackFeature[];
+  const idx = features.findIndex((f) => String(f.properties?.id) === satId);
+  if (idx < 0) return;
+  const prev = features[idx];
+  if (!prev || prev.geometry.type !== "LineString") return;
+  const coords = prev.geometry.coordinates.map((c) => [...c]);
+  if (coords[0]) {
+    coords[0] = [
+      Number(mapTrackMockForm.value.lng),
+      Number(mapTrackMockForm.value.lat),
+    ];
+  }
+  features[idx] = {
+    ...prev,
+    geometry: { type: "LineString", coordinates: coords },
+  };
+  publishTrackCollection();
+}
+
+function onApplyMapTrackMockOnly(): void {
+  if (!hasSatelliteTrackBinding.value) {
+    agentStatusMessage.value = "当前 Schema 未绑定 tracks，请先加载「卫星态势地图」";
+    return;
+  }
+  applyMapTrackMockFromForm();
+  agentStatusMessage.value = `已应用轨迹 ${mapTrackMockForm.value.satelliteId} 首点 [${mapTrackMockForm.value.lng}, ${mapTrackMockForm.value.lat}]`;
+}
+
 function publishMapFeatureCollection(): void {
   const next = JSON.parse(
     JSON.stringify(satelliteMapData.featureCollection),
@@ -546,6 +625,13 @@ watch(
   },
 );
 
+watch(
+  () => mapTrackMockForm.value.satelliteId,
+  () => {
+    syncMapTrackFormFromMock();
+  },
+);
+
 /**
  * 从当前 Schema 文本同步地图表单。
  */
@@ -561,6 +647,9 @@ function syncMapFormFromSchema(): void {
   }
   if (typeof mapComp.props.zoom === "number") {
     mapViewForm.value.zoom = mapComp.props.zoom;
+  }
+  if (typeof mapComp.props.showSatelliteTracks === "boolean") {
+    mapViewForm.value.showSatelliteTracks = mapComp.props.showSatelliteTracks;
   }
 }
 
@@ -583,6 +672,7 @@ function onApplyMapViewFromForm(): void {
   }
   mapComp.props.center = [mapViewForm.value.centerLon, mapViewForm.value.centerLat];
   mapComp.props.zoom = mapViewForm.value.zoom;
+  mapComp.props.showSatelliteTracks = mapViewForm.value.showSatelliteTracks;
   schemaText.value = JSON.stringify(parsed, null, 2);
   lastGoodSchemaText.value = schemaText.value;
   applySchemaFromText(true);
@@ -1262,6 +1352,34 @@ function onPresetMockUpdate(): void {
               [经度, 纬度]。新增/删除会立即刷新地图。
             </p>
           </div>
+          <div v-if="hasSatelliteTrackBinding" class="app__mock-map">
+            <h4 class="app__mock-subtitle">卫星轨迹 Mock（trackCollection）</h4>
+            <div class="app__mock-grid">
+              <label class="app__field">
+                <span>卫星 id</span>
+                <select v-model="mapTrackMockForm.satelliteId">
+                  <option
+                    v-for="f in satelliteMapData.trackCollection.features"
+                    :key="String(f.id)"
+                    :value="String((f.properties as Record<string, unknown>)?.id ?? '')"
+                  >
+                    {{ (f.properties as Record<string, unknown>)?.name }}
+                  </option>
+                </select>
+              </label>
+              <label class="app__field">
+                <span>轨迹首点经度</span>
+                <input v-model.number="mapTrackMockForm.lng" type="number" step="0.01" />
+              </label>
+              <label class="app__field">
+                <span>轨迹首点纬度</span>
+                <input v-model.number="mapTrackMockForm.lat" type="number" step="0.01" />
+              </label>
+            </div>
+            <button type="button" class="app__btn app__btn--primary" @click="onApplyMapTrackMockOnly">
+              应用轨迹首点 Mock
+            </button>
+          </div>
           <div v-if="hasMap2dInActiveSchema" class="app__mock-map">
             <h4 class="app__mock-subtitle">地图视角（map-2d props）</h4>
             <div class="app__mock-grid">
@@ -1276,6 +1394,10 @@ function onPresetMockUpdate(): void {
               <label class="app__field">
                 <span>zoom</span>
                 <input v-model.number="mapViewForm.zoom" type="number" min="4" max="8" step="0.5" />
+              </label>
+              <label class="app__field">
+                <span>显示卫星轨迹</span>
+                <input v-model="mapViewForm.showSatelliteTracks" type="checkbox" />
               </label>
             </div>
             <button type="button" class="app__btn" @click="onApplyMapViewFromForm">应用地图视角</button>

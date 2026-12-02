@@ -230,6 +230,78 @@ export const satelliteMapData = reactive({
       },
     ],
   },
+  /**
+   * 卫星轨迹 LineString（演示用折线，非真实轨道）。
+   * properties.id 与卫星 Point 的 properties.id 一致。
+   */
+  trackCollection: {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        id: "TRACK-SAT-001",
+        geometry: {
+          type: "LineString",
+          coordinates: [
+            [115.6, 39.5],
+            [115.85, 39.65],
+            [116.1, 39.82],
+            [116.4, 39.9],
+            [116.65, 39.78],
+            [116.9, 39.55],
+            [117.1, 39.35],
+          ],
+        },
+        properties: {
+          id: "SAT-001",
+          kind: "satellite-track",
+          name: "曙光一号轨迹",
+        },
+      },
+      {
+        type: "Feature",
+        id: "TRACK-SAT-002",
+        geometry: {
+          type: "LineString",
+          coordinates: [
+            [116.8, 38.9],
+            [117.0, 39.05],
+            [117.15, 39.18],
+            [117.2, 39.1],
+            [117.35, 39.0],
+            [117.5, 38.85],
+            [117.65, 38.7],
+          ],
+        },
+        properties: {
+          id: "SAT-002",
+          kind: "satellite-track",
+          name: "慧眼二号轨迹",
+        },
+      },
+      {
+        type: "Feature",
+        id: "TRACK-SAT-003",
+        geometry: {
+          type: "LineString",
+          coordinates: [
+            [115.2, 40.5],
+            [115.45, 40.38],
+            [115.7, 40.22],
+            [115.9, 40.2],
+            [116.05, 40.05],
+            [116.2, 39.88],
+            [116.35, 39.7],
+          ],
+        },
+        properties: {
+          id: "SAT-003",
+          kind: "satellite-track",
+          name: "北斗替补轨迹",
+        },
+      },
+    ],
+  },
 });
 
 /**

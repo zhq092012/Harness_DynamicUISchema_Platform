@@ -508,6 +508,19 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
         bindable: true,
         description: "业务 FeatureCollection（Point），绑定 satelliteMapData.featureCollection",
       },
+      tracks: {
+        type: "object",
+        required: false,
+        bindable: true,
+        description:
+          "卫星轨迹 FeatureCollection（LineString），绑定 satelliteMapData.trackCollection；properties.id 与卫星 Point 一致",
+      },
+      showSatelliteTracks: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "卫星轨迹显隐，默认 true",
+      },
       showBusinessPoints: {
         type: "boolean",
         required: false,
@@ -545,9 +558,11 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
           zoom: 5,
           showBusinessPoints: true,
           showPointLabels: true,
+          showSatelliteTracks: true,
         },
         bindings: {
           geojson: { source: "satelliteMapData", path: "featureCollection" },
+          tracks: { source: "satelliteMapData", path: "trackCollection" },
           selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
         },
         events: {

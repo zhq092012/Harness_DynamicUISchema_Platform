@@ -123,7 +123,7 @@
 7. 不允许使用未注册字段。
 8. 不支持的表达式不得自行生成。
 
-地图业务数据必须遵循 Map2D Manifest 所定义的 GeoJSON 数据格式和绑定属性。
+地图业务数据必须遵循 Map2D Manifest 所定义的 GeoJSON 数据格式和绑定属性：点位绑定 `geojson` → `satelliteMapData.featureCollection`；卫星轨迹绑定 `tracks` → `satelliteMapData.trackCollection`（LineString）；选中态绑定 `selectedFeatureId` → `uiState.selectedSatelliteId`。
 
 ## 五、事件和 Action 规则
 

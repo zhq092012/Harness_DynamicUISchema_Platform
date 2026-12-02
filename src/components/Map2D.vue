@@ -34,6 +34,16 @@ import {
   type BusinessPointStyleProps,
 } from "@/services/mapBusinessPointLayers";
 import {
+  clearBusinessTrackLayerState,
+  EMPTY_TRACK_COLLECTION,
+  normalizeBusinessTrackGeoJson,
+  prepareBusinessTracksForStyleChange,
+  requestBusinessTrackSync,
+  syncBusinessTrackSelection,
+  syncBusinessTrackVisibility,
+  type BusinessTrackStyleProps,
+} from "@/services/mapBusinessTrackLayers";
+import {
   clearWorldAdminLayerState,
   ensureWorldAdminLayers,
   syncWorldAdminLayerStyle,
@@ -77,6 +87,10 @@ export interface Map2DProps {
   worldFillOpacity?: number;
   /** 业务空间数据（BindingEngine 注入，非 DataSource 直读） */
   geojson?: FeatureCollection;
+  /** 卫星轨迹 LineString FeatureCollection（BindingEngine 注入） */
+  tracks?: FeatureCollection;
+  /** 是否显示卫星轨迹线 */
+  showSatelliteTracks?: boolean;
   /** 是否显示业务点圆点 */
   showBusinessPoints?: boolean;
   /** 是否显示点位名称标签 */
@@ -100,6 +114,8 @@ const props = withDefaults(defineProps<Map2DProps>(), {
   worldFillColor: "#4F83CC",
   worldFillOpacity: 0.08,
   geojson: () => EMPTY_FEATURE_COLLECTION,
+  tracks: () => EMPTY_TRACK_COLLECTION,
+  showSatelliteTracks: true,
   showBusinessPoints: true,
   showPointLabels: true,
   selectedFeatureId: null,
@@ -139,6 +155,17 @@ const businessPointStyle = computed<BusinessPointStyleProps>(() => ({
   showPointLabels: props.showPointLabels,
 }));
 
+const businessTrackStyle = computed<BusinessTrackStyleProps>(() => ({
+  showSatelliteTracks: props.showSatelliteTracks,
+}));
+
+/** 轨迹数据 + 绑定修订号（独立于业务点 payload） */
+const businessTrackPayload = computed(() => ({
+  collection: normalizeBusinessTrackGeoJson(props.tracks),
+  style: businessTrackStyle.value,
+  revision: dataSourceBindRevision.value,
+}));
+
 /** 业务点数据 + 绑定修订号（单一路径驱动 MapLibre 提交） */
 const businessPointPayload = computed(() => ({
   collection: normalizeBusinessGeoJson(props.geojson),
@@ -151,6 +178,17 @@ const businessPointPayload = computed(() => ({
  *
  * @param map - MapLibre 实例
  */
+/**
+ * 将当前 Props 中的轨迹数据排队提交到 MapLibre（先于或独立于业务点）。
+ *
+ * @param map - MapLibre 实例
+ */
+function queueBusinessTrackCommit(map: Map): void {
+  const payload = businessTrackPayload.value;
+  syncBusinessTrackSelection(map, props.selectedFeatureId ?? null);
+  requestBusinessTrackSync(map, payload.collection, payload.style);
+}
+
 function queueBusinessPointCommit(map: Map): void {
   const payload = businessPointPayload.value;
   const sat001 = summarizeSat001(payload.collection);
@@ -230,10 +268,12 @@ function unbindBusinessPointPointer(map: Map): void {
  */
 async function mountMapOverlays(map: Map): Promise<void> {
   await mountWorldAdminLayers(map);
+  queueBusinessTrackCommit(map);
   queueBusinessPointCommit(map);
   const n = businessPointPayload.value.collection.features.length;
-  if (n > 0) {
-    mapStatus.value = `${mapStatus.value} · 业务点 ${n}`;
+  const t = businessTrackPayload.value.collection.features.length;
+  if (n > 0 || t > 0) {
+    mapStatus.value = `${mapStatus.value} · 业务点 ${n} · 轨迹 ${t}`;
   }
 }
 
@@ -355,6 +395,7 @@ function syncSchemeFromProps(): void {
   const map = mapInstance.value;
   if (!map) return;
   mapStatus.value = `切换 scheme: ${props.tileScheme}…`;
+  prepareBusinessTracksForStyleChange(map);
   prepareBusinessPointsForStyleChange(map);
   clearWorldAdminLayerState(map);
   map.setStyle(buildOfflineRasterStyle(props.tileScheme));
@@ -381,6 +422,7 @@ onUnmounted(() => {
   const map = mapInstance.value;
   if (map) {
     unbindBusinessPointPointer(map);
+    clearBusinessTrackLayerState(map);
     clearBusinessPointLayerState(map);
     clearWorldAdminLayerState(map);
     map.remove();
@@ -427,6 +469,7 @@ watch(
 
     void ensureWorldAdminLayers(map, style).then(() => {
       syncWorldAdminLayerStyle(map, style);
+      queueBusinessTrackCommit(map);
       queueBusinessPointCommit(map);
     });
   },
@@ -444,6 +487,22 @@ watch(
   { deep: true, flush: "post" },
 );
 
+watch(
+  businessTrackPayload,
+  () => {
+    const map = mapInstance.value;
+    if (!map) return;
+    queueBusinessTrackCommit(map);
+  },
+  { deep: true, flush: "post" },
+);
+
+watch(businessTrackStyle, (style) => {
+  const map = mapInstance.value;
+  if (!map) return;
+  syncBusinessTrackVisibility(map, style);
+});
+
 watch(businessPointStyle, (style) => {
   const map = mapInstance.value;
   if (!map) return;
@@ -456,6 +515,7 @@ watch(
     const map = mapInstance.value;
     if (!map) return;
     syncBusinessPointSelection(map, selectedFeatureId ?? null);
+    syncBusinessTrackSelection(map, selectedFeatureId ?? null);
   },
 );
 </script>

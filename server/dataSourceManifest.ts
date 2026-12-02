@@ -51,8 +51,11 @@ export const dataSourceManifest = {
     {
       id: "satelliteMapData",
       name: "卫星与地面站地图",
-      description: "Map2D bindings.geojson",
-      fields: [{ path: "featureCollection", type: "object", bindable: true }],
+      description: "Map2D bindings.geojson / bindings.tracks",
+      fields: [
+        { path: "featureCollection", type: "object", bindable: true },
+        { path: "trackCollection", type: "object", bindable: true },
+      ],
     },
     {
       id: "mapLayerState",

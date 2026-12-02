@@ -100,18 +100,41 @@ function trackDeepReactive(value: unknown): unknown {
  *
  * @param value - DataSource 读出的值
  */
+function cloneFeatureCollectionSnapshot(
+  propKey: string,
+  value: unknown,
+): FeatureCollection | undefined {
+  if (value === null || typeof value !== "object") return undefined;
+  const fc = value as FeatureCollection;
+  if (fc.type !== "FeatureCollection" || !Array.isArray(fc.features)) {
+    return undefined;
+  }
+  const raw = toRaw(fc) as FeatureCollection;
+  const cloned = JSON.parse(JSON.stringify(raw)) as FeatureCollection;
+  if (propKey === "geojson") {
+    traceMapMockPipeline(4, "BindingEngine geojson 快照", {
+      sat001: summarizeSat001(cloned),
+      featureCount: cloned.features.length,
+    });
+  }
+  if (propKey === "tracks") {
+    traceMapMockPipeline(4, "BindingEngine tracks 快照", {
+      featureCount: cloned.features.length,
+    });
+  }
+  return cloned;
+}
+
+/**
+ * map-2d.geojson / map-2d.tracks 每次绑定传递新快照，确保 MapLibre setData 感知变更。
+ *
+ * @param propKey - 组件 Prop 名
+ * @param value - DataSource 读出的值
+ */
 function cloneBoundValueForProps(propKey: string, value: unknown): unknown {
-  if (propKey === "geojson" && value !== null && typeof value === "object") {
-    const fc = value as FeatureCollection;
-    if (fc.type === "FeatureCollection" && Array.isArray(fc.features)) {
-      const raw = toRaw(fc) as FeatureCollection;
-      const cloned = JSON.parse(JSON.stringify(raw)) as FeatureCollection;
-      traceMapMockPipeline(4, "BindingEngine geojson 快照", {
-        sat001: summarizeSat001(cloned),
-        featureCount: cloned.features.length,
-      });
-      return cloned;
-    }
+  if (propKey === "geojson" || propKey === "tracks") {
+    const cloned = cloneFeatureCollectionSnapshot(propKey, value);
+    if (cloned) return cloned;
   }
   return trackDeepReactive(value);
 }

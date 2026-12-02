@@ -377,7 +377,20 @@ export const map2dManifest: ComponentManifest = {
       type: "object",
       required: false,
       bindable: true,
-      description: "业务 GeoJSON FeatureCollection",
+      description: "业务 GeoJSON FeatureCollection（Point）",
+    },
+    tracks: {
+      type: "object",
+      required: false,
+      bindable: true,
+      description:
+        "卫星轨迹 FeatureCollection（LineString）；绑定 satelliteMapData.trackCollection",
+    },
+    showSatelliteTracks: {
+      type: "boolean",
+      required: false,
+      bindable: false,
+      description: "是否显示卫星轨迹，默认 true",
     },
     showBusinessPoints: {
       type: "boolean",
@@ -413,9 +426,11 @@ export const map2dManifest: ComponentManifest = {
         height: 520,
         showBusinessPoints: true,
         showPointLabels: true,
+        showSatelliteTracks: true,
       },
       bindings: {
         geojson: { source: "satelliteMapData", path: "featureCollection" },
+        tracks: { source: "satelliteMapData", path: "trackCollection" },
         selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
       },
       events: {

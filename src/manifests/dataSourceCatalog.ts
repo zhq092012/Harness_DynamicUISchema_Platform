@@ -91,13 +91,21 @@ export const dataSourceCatalog: DataSourceManifestEntry[] = [
   {
     id: "satelliteMapData",
     name: "卫星与地面站地图",
-    description: "Map2D.geojson 业务点 FeatureCollection（Mock 演示坐标）",
+    description:
+      "Map2D 业务 GeoJSON：featureCollection 点位、trackCollection 卫星轨迹",
     fields: [
       {
         path: "featureCollection",
         type: "object",
         bindable: true,
         description: "GeoJSON FeatureCollection，含 satellite / ground-station Point",
+      },
+      {
+        path: "trackCollection",
+        type: "object",
+        bindable: true,
+        description:
+          "GeoJSON FeatureCollection，LineString；properties.id 对应卫星业务 id，kind=satellite-track",
       },
     ],
   },
