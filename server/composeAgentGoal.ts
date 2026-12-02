@@ -40,7 +40,18 @@ export function composeHarnessGoal(message: string, currentSchema: unknown): str
 
   if (/横向/.test(goal) && /柱状图/.test(goal)) {
     hints.push(
-      "本次仅允许把目标柱状图 props.orientation 设为 horizontal，其余组件与绑定必须原样保留。",
+      "本次仅允许把目标柱状图 props.orientation 设为 horizontal，其余组件、bindings、events 必须原样保留；禁止新增或删除任何组件；禁止自造 DataSource。",
+      "必须调用 get_bar_chart_definition 确认 orientation: vertical | horizontal。",
+    );
+  }
+  if (
+    /(竖向|纵向|垂直|改回|默认方向)/.test(goal) &&
+    /柱状图|柱图/.test(goal) &&
+    !/横向/.test(goal)
+  ) {
+    hints.push(
+      "本次仅允许把目标柱状图 props.orientation 设为 vertical（或恢复默认纵向），其余组件、bindings、events 必须原样保留；禁止新增或删除任何组件；禁止自造 DataSource。",
+      "必须调用 get_bar_chart_definition 确认 orientation: vertical | horizontal。",
     );
   }
 

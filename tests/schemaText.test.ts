@@ -86,6 +86,15 @@ test("JSON 合法但 Schema 非法", () => {
   assert.equal(parsed.success, false);
 });
 
+test("说明文字夹杂裸 JSON 对象时可提取", () => {
+  const result = isolateSchemaJson(
+    "修改完成，完整 Schema 如下：\n" + json + "\n请查收。",
+    "final_answer",
+  );
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(JSON.parse(result.jsonText).version, "1.0");
+});
+
 test("JSON 和 Schema 均合法", () => {
   const isolated = isolateSchemaJson("请看\n```json\n" + json + "\n```\n完毕", "final_answer");
   assert.equal(isolated.ok, true);

@@ -1,3 +1,4 @@
+import { pickBarChartTargetIds } from "@/schema/schemaBarChartTargets";
 import type { UISchema, UISchemaComponent } from "@/schema/uiSchema";
 
 /** 增量修改对比结果。 */
@@ -50,13 +51,31 @@ export function isHorizontalBarRequest(message: string): boolean {
  * @param schema - 当前页面
  */
 export function pickBarChartIdsForHorizontalRequest(schema: UISchema): string[] {
-  const bars = schema.components.filter((component) => component.type === "bar-chart");
-  if (bars.length === 0) {
-    return [];
+  const pick = pickBarChartTargetIds(schema);
+  return pick.ok ? pick.ids : [];
+}
+
+/**
+ * 判断用户是否要求把柱状图改回竖向/纵向。
+ *
+ * @param message - 用户原文
+ */
+export function isVerticalBarRequest(message: string): boolean {
+  if (!/柱状图|柱图/.test(message)) {
+    return false;
   }
-  const targets = bars.filter((component) => String(component.props.title ?? "").includes("类型"));
-  const changing = targets.length > 0 ? targets : bars;
-  return changing.map((component) => component.id);
+  if (isHorizontalBarRequest(message)) {
+    return false;
+  }
+  const vertical =
+    /(竖向|纵向|垂直)/.test(message) ||
+    (/改回|恢复|默认/.test(message) && /(排列|方向|柱状图|柱图)/.test(message));
+  return vertical;
+}
+
+/** 任意柱状图方向修改（横/竖），用于工具调用诊断。 */
+export function isBarOrientationRequest(message: string): boolean {
+  return isHorizontalBarRequest(message) || isVerticalBarRequest(message);
 }
 
 /**
@@ -82,15 +101,17 @@ export function isRestorePieRequest(message: string): boolean {
 }
 
 /**
- * 比较除 orientation 以外的柱状图字段是否原样保留。
+ * 比较除 orientation 以外的柱状图字段，并校验目标 orientation。
  *
  * @param previous - 修改前组件
  * @param next - 修改后组件
+ * @param expectedOrientation - 期望方向
  * @param errors - 错误列表
  */
-function assertBarChartOnlyOrientationChanged(
+function assertBarOrientationChanged(
   previous: UISchemaComponent,
   next: UISchemaComponent,
+  expectedOrientation: "vertical" | "horizontal",
   errors: string[],
 ): void {
   if (next.type !== previous.type) {
@@ -103,8 +124,9 @@ function assertBarChartOnlyOrientationChanged(
   if (stable(previousProps) !== stable(nextProps)) {
     errors.push(`组件 ${previous.id} 除 orientation 外的 props 发生了变化`);
   }
-  if (next.props.orientation !== "horizontal") {
-    errors.push(`组件 ${previous.id} 的 orientation 不是 horizontal`);
+  const actual = next.props.orientation ?? "vertical";
+  if (actual !== expectedOrientation) {
+    errors.push(`组件 ${previous.id} 的 orientation 不是 ${expectedOrientation}`);
   }
   if (stable(previous.bindings ?? {}) !== stable(next.bindings ?? {})) {
     errors.push(`组件 ${previous.id} 的 bindings 发生了变化`);
@@ -151,20 +173,23 @@ function findComponent(schema: UISchema, id: string): UISchemaComponent | undefi
 }
 
 /**
- * 校验“柱状图改横向，其余不变”。
+ * 柱状图仅改 orientation、其余组件不变的通用 diff。
  *
- * @param previous - 当前页面
- * @param next - Agent 返回
+ * @param previous - 基准页
+ * @param next - 修改后
+ * @param expectedOrientation - 目标方向
  */
-function assertHorizontalBar(previous: UISchema, next: UISchema): SchemaDiffResult {
+function assertBarOrientationEdit(
+  previous: UISchema,
+  next: UISchema,
+  expectedOrientation: "vertical" | "horizontal",
+): SchemaDiffResult {
   const errors: string[] = [];
-  const bars = previous.components.filter((component) => component.type === "bar-chart");
-  if (bars.length === 0) {
-    return { ok: false, errors: ["当前页面没有柱状图，不能改成横向柱状图"] };
+  const pick = pickBarChartTargetIds(previous);
+  if (!pick.ok) {
+    return { ok: false, errors: pick.errors };
   }
-  const targets = bars.filter((component) => String(component.props.title ?? "").includes("类型"));
-  const changing = targets.length > 0 ? targets : bars;
-  const changingIds = new Set(changing.map((component) => component.id));
+  const changingIds = new Set(pick.ids);
 
   if (next.components.length !== previous.components.length) {
     errors.push(
@@ -179,7 +204,7 @@ function assertHorizontalBar(previous: UISchema, next: UISchema): SchemaDiffResu
       continue;
     }
     if (changingIds.has(component.id)) {
-      assertBarChartOnlyOrientationChanged(component, updated, errors);
+      assertBarOrientationChanged(component, updated, expectedOrientation, errors);
     } else {
       assertComponentUnchanged(component, updated, errors);
     }
@@ -192,6 +217,16 @@ function assertHorizontalBar(previous: UISchema, next: UISchema): SchemaDiffResu
   }
 
   return { ok: errors.length === 0, errors };
+}
+
+/** 校验柱状图改横向，其余不变。 */
+function assertHorizontalBar(previous: UISchema, next: UISchema): SchemaDiffResult {
+  return assertBarOrientationEdit(previous, next, "horizontal");
+}
+
+/** 校验柱状图改竖向，其余不变。 */
+function assertVerticalBar(previous: UISchema, next: UISchema): SchemaDiffResult {
+  return assertBarOrientationEdit(previous, next, "vertical");
 }
 
 /**
@@ -301,6 +336,9 @@ export function validateIncrementalEdit(
 ): SchemaDiffResult {
   if (isHorizontalBarRequest(userMessage)) {
     return assertHorizontalBar(previous, next);
+  }
+  if (isVerticalBarRequest(userMessage)) {
+    return assertVerticalBar(previous, next);
   }
   if (isDeletePieRequest(userMessage)) {
     return assertDeletePie(previous, next);

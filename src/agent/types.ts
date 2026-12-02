@@ -81,6 +81,11 @@ export interface HarnessAgentResponse {
   uiSchemaText?: string;
   status?: string;
   metadata?: AgentTurnMetadata;
+  /**
+   * 本地代理是否已将 currentSchema 嵌入 Harness goal（来自 server agentProxy）。
+   * undefined 表示未获得代理确认。
+   */
+  currentSchemaEmbeddedInGoal?: boolean;
   error?: string;
 }
 

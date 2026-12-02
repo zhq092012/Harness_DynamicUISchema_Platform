@@ -21,6 +21,16 @@ test("当前 Schema 作为数据块写入 goal，而不是新的请求字段", (
   assert.match(goal, /orientation/);
 });
 
+test("竖向柱状图请求会附加专项约束", () => {
+  const goal = composeHarnessGoal("将柱状图改回竖向排列", {
+    version: "1.0",
+    title: "页面",
+    components: [],
+  });
+  assert.match(goal, /orientation 设为 vertical/);
+  assert.match(goal, /get_bar_chart_definition/);
+});
+
 test("横向柱状图请求会附加专项约束", () => {
   const goal = composeHarnessGoal(
     "将卫星类型柱状图改为横向柱状图，其他组件和数据绑定保持不变。",

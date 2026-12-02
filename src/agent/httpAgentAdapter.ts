@@ -135,6 +135,8 @@ export class HttpAgentAdapter implements AgentClient {
         : request.conversationId;
     const proxyMetadata = readProxyMetadata(record);
 
+    const currentSchemaEmbeddedInGoal = readCurrentSchemaEmbedded(record);
+
     if (!response.ok) {
       return {
         success: false,
@@ -142,6 +144,7 @@ export class HttpAgentAdapter implements AgentClient {
         conversationId,
         status: record && typeof record.status === "string" ? record.status : undefined,
         metadata: proxyMetadata,
+        currentSchemaEmbeddedInGoal,
         error: readProxyError(body) ?? `本地代理 HTTP ${response.status}`,
       };
     }
@@ -157,6 +160,7 @@ export class HttpAgentAdapter implements AgentClient {
         uiSchemaText: JSON.stringify(record.uiSchema, null, 2),
         status: "done",
         metadata: proxyMetadata,
+        currentSchemaEmbeddedInGoal,
       };
     }
 
@@ -168,6 +172,7 @@ export class HttpAgentAdapter implements AgentClient {
         conversationId,
         status: extracted.status,
         metadata: extracted.metadata ?? proxyMetadata,
+        currentSchemaEmbeddedInGoal,
         error: extracted.error,
       };
     }
@@ -176,6 +181,7 @@ export class HttpAgentAdapter implements AgentClient {
       success: true,
       adapterMode: "http",
       conversationId,
+      currentSchemaEmbeddedInGoal,
       message: "页面生成完成",
       assistantMessage: "页面生成完成",
       uiSchemaText: extracted.uiSchemaText,
@@ -239,4 +245,21 @@ function readProxyMetadata(record: Record<string, unknown> | null): AgentTurnMet
     return undefined;
   }
   return record.metadata as AgentTurnMetadata;
+}
+
+/**
+ * 读取代理是否已将 currentSchema 嵌入 goal。
+ *
+ * @param record - 代理 JSON
+ */
+function readCurrentSchemaEmbedded(
+  record: Record<string, unknown> | null,
+): boolean | undefined {
+  if (!record) {
+    return undefined;
+  }
+  if (typeof record.currentSchemaForwarded === "boolean") {
+    return record.currentSchemaForwarded;
+  }
+  return undefined;
 }

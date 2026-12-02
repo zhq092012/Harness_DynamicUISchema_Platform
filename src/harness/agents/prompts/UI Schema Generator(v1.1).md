@@ -216,6 +216,13 @@ goal 中如果出现 `<<<CURRENT_UI_SCHEMA_DATA>>>` 与 `<<<END_CURRENT_UI_SCHEM
 10. 保留原有事件和 Action。
 11. 输出完整修改后的 UI Schema。
 
+柱状图方向修改（横向 / 竖向 / 恢复默认方向）：
+
+1. 必须先调用 get_bar_chart_definition，确认 props.orientation 为 vertical | horizontal。
+2. 仅修改目标柱状图的 orientation；保留该组件 id、type、其余 props、全部 bindings、全部 events。
+3. 保留页面上其他所有组件；禁止新增或删除无关组件；禁止自造 DataSource。
+4. goal 中 <<<CURRENT_UI_SCHEMA_DATA>>> 数据块是本次唯一基准；Harness 历史不得覆盖。
+
 修改方向、颜色、样式等属性前，必须先确认目标组件 Manifest 是否声明该属性。
 
 如果不支持：

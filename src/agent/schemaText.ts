@@ -41,6 +41,51 @@ function isJsonFence(lang: string): boolean {
 }
 
 /**
+ * 在无围栏或混杂说明文字时，提取第一个平衡的 JSON 对象子串。
+ *
+ * @param text - 原始文本
+ */
+function extractBalancedJsonObject(text: string): string | null {
+  const start = text.indexOf("{");
+  if (start < 0) {
+    return null;
+  }
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (char === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === "{") {
+      depth += 1;
+    } else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return text.slice(start, index + 1);
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * 从 Agent 文本中提取唯一的 UI Schema JSON 字符串。
  * 不使用“第一个 { 到最后一个 }”截取。
  *
@@ -75,13 +120,33 @@ export function isolateSchemaJson(
     return { ok: false, error: `${emptyLabel}没有找到 JSON` };
   }
 
-  const jsonText = (jsonFences[0]?.body ?? trimmed).trim();
-  if (!jsonText.startsWith("{") || !jsonText.endsWith("}")) {
-    return { ok: false, error: `${emptyLabel}没有找到完整的 JSON 对象` };
-  }
-  if (jsonFences.length === 0 && jsonText !== trimmed) {
-    return { ok: false, error: `${emptyLabel}没有找到 JSON` };
+  if (jsonFences.length === 1) {
+    const fenced = jsonFences[0]!.body.trim();
+    if (fenced.startsWith("{") && fenced.endsWith("}")) {
+      return { ok: true, jsonText: fenced };
+    }
   }
 
-  return { ok: true, jsonText };
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    return { ok: true, jsonText: trimmed };
+  }
+
+  const embedded = extractBalancedJsonObject(trimmed);
+  if (embedded) {
+    try {
+      JSON.parse(embedded);
+      return { ok: true, jsonText: embedded };
+    } catch {
+      /* 继续走失败分支 */
+    }
+  }
+
+  if (jsonFences.length === 0) {
+    return {
+      ok: false,
+      error: `${emptyLabel}含有 Markdown 围栏以外的内容或无法定位唯一 JSON 对象，不能当作 UI Schema`,
+    };
+  }
+
+  return { ok: false, error: `${emptyLabel}没有找到完整的 JSON 对象` };
 }

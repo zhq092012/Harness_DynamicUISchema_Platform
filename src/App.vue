@@ -36,6 +36,7 @@ import {
   resolveBaselineSchema,
   type AgentSchemaCommitDiagnostics,
 } from "@/schema/schemaIncrementalCommit";
+import { repairFromBaselineIntentOnly } from "@/schema/schemaRepairEngine";
 import { collectSemanticsErrorsByComponent } from "@/schema/schemaValidator";
 import {
   DEFAULT_UI_SCHEMA_JSON,
@@ -818,13 +819,31 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   lastMetadata.value = result.metadata;
 
   if (!result.success || !result.uiSchemaText) {
-    rejectedAgentSchemaText.value = "";
-    generateStatus.value = "error";
-    agentStatusMessage.value =
+    const extractError =
       result.error ??
       result.message ??
       result.assistantMessage ??
       `Agent 未返回有效 Schema（模式: ${result.adapterMode}）`;
+
+    if (baselineSchema) {
+      const fallback = repairFromBaselineIntentOnly(baselineSchema, message, {
+        toolCalls: result.metadata?.toolCalls,
+        currentSchemaEmbeddedInGoal: result.currentSchemaEmbeddedInGoal,
+      });
+      if (fallback.success && fallback.schema) {
+        const committedSchemaText = JSON.stringify(fallback.schema, null, 2);
+        schemaText.value = committedSchemaText;
+        lastGoodSchemaText.value = committedSchemaText;
+        commitSchema(fallback.schema);
+        generateStatus.value = "success";
+        agentStatusMessage.value = [extractError, ...fallback.warnings].join("；");
+        return;
+      }
+    }
+
+    rejectedAgentSchemaText.value = "";
+    generateStatus.value = "error";
+    agentStatusMessage.value = extractError;
     return;
   }
 
@@ -834,6 +853,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     message,
     {
       toolCalls: result.metadata?.toolCalls,
+      currentSchemaEmbeddedInGoal: result.currentSchemaEmbeddedInGoal,
     },
   );
   lastAgentCommitDiagnostics.value = commitResult.diagnostics;
@@ -859,6 +879,12 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
         ? `Agent 组件：${diag.agentComponents.map((item) => `${item.id}(${item.type})`).join(", ")}`
         : "",
       diag.addedComponentIds.length ? `新增 id：${diag.addedComponentIds.join(", ")}` : "",
+      diag.agentUnauthorizedComponentIds?.length
+        ? `Agent 未授权新增：${diag.agentUnauthorizedComponentIds.join(", ")}`
+        : "",
+      diag.currentSchemaEmbeddedInGoal === undefined
+        ? "currentSchemaEmbeddedInGoal=—"
+        : `currentSchemaEmbeddedInGoal=${diag.currentSchemaEmbeddedInGoal}`,
       `toolCalls=${result.metadata?.toolCalls ?? "—"} steps=${result.metadata?.steps ?? "—"}`,
     ].filter(Boolean);
     agentStatusMessage.value = `Schema 校验未通过，已保留上一版页面：${detailParts.join("；")}`;
