@@ -1,3 +1,4 @@
+import { listCurrentTurnAssistantContents } from "@/agent/harnessMessageTurn";
 import { isolateSchemaJson } from "@/agent/schemaText";
 import type { HarnessConversationMessage } from "@/agent/tryExtractSchemaFromMessage";
 import { classifyArtifactRoot } from "@/agent/artifacts";
@@ -34,11 +35,9 @@ export function tryExtractReportTextFromContent(content: string): string | undef
 export function findLatestReportInMessages(
   messages: HarnessConversationMessage[],
 ): string | undefined {
-  const assistants = messages.filter(
-    (m) => m.role === "assistant" && typeof m.content === "string",
-  );
-  for (let index = assistants.length - 1; index >= 0; index -= 1) {
-    const text = tryExtractReportTextFromContent(assistants[index].content ?? "");
+  const turnContents = listCurrentTurnAssistantContents(messages);
+  for (let index = turnContents.length - 1; index >= 0; index -= 1) {
+    const text = tryExtractReportTextFromContent(turnContents[index] ?? "");
     if (text) {
       return text;
     }

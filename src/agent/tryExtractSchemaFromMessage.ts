@@ -1,3 +1,4 @@
+import { listCurrentTurnAssistantContents } from "@/agent/harnessMessageTurn";
 import { isolateSchemaJson } from "@/agent/schemaText";
 import { parseUiSchema } from "@/schema/uiSchema";
 
@@ -38,9 +39,9 @@ export function tryExtractSchemaTextFromContent(content: string): string | undef
  * @returns 最近可用 Schema 文本
  */
 export function findLatestSchemaInMessages(messages: HarnessConversationMessage[]): string | undefined {
-  const assistants = messages.filter((m) => m.role === "assistant" && typeof m.content === "string");
-  for (let index = assistants.length - 1; index >= 0; index -= 1) {
-    const text = tryExtractSchemaTextFromContent(assistants[index].content ?? "");
+  const turnContents = listCurrentTurnAssistantContents(messages);
+  for (let index = turnContents.length - 1; index >= 0; index -= 1) {
+    const text = tryExtractSchemaTextFromContent(turnContents[index] ?? "");
     if (text) {
       return text;
     }

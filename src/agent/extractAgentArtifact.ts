@@ -4,12 +4,17 @@ import {
   readHarnessDiagnostics,
   type AgentTurnMetadata,
 } from "@/agent/extractUiSchemaText";
-import { isolateSchemaJson } from "@/agent/schemaText";
-import { findLatestReportInMessages } from "@/agent/tryExtractReportFromMessage";
+import { listCurrentTurnAssistantContents } from "@/agent/harnessMessageTurn";
 import {
-  findLatestSchemaInMessages,
-  type HarnessConversationMessage,
-} from "@/agent/tryExtractSchemaFromMessage";
+  formatToolCallDiagnostic,
+  readToolNamesFromHarnessTrace,
+  summarizeHarnessResponseBody,
+} from "@/agent/harnessResponseDiagnostics";
+import {
+  isHarnessChatTurnComplete,
+  resolveHarnessArtifactJsonText,
+} from "@/agent/resolveHarnessArtifactText";
+import type { HarnessConversationMessage } from "@/agent/tryExtractSchemaFromMessage";
 
 /**
  * 从 Harness 响应中成功取出产物时的结果。
@@ -23,6 +28,8 @@ export interface ExtractAgentArtifactSuccess {
   artifact: Record<string, unknown>;
   status: "done";
   metadata: AgentTurnMetadata;
+  /** JSON 文本来源 */
+  source: "final_answer" | "final_answer_object" | "messages";
 }
 
 /**
@@ -33,11 +40,18 @@ export interface ExtractAgentArtifactFailure {
   error: string;
   status?: string;
   metadata?: AgentTurnMetadata;
+  responseSummary?: string;
 }
 
 export type ExtractAgentArtifactResult =
   | ExtractAgentArtifactSuccess
   | ExtractAgentArtifactFailure;
+
+/** extractAgentArtifact 选项 */
+export interface ExtractAgentArtifactOptions {
+  /** 报告意图时优先从本轮 messages 恢复 ReportDocument */
+  preferBusinessReport?: boolean;
+}
 
 /**
  * 读取 Harness error 字段（与 extractUiSchemaText 一致）。
@@ -58,11 +72,15 @@ function readHarnessError(value: unknown): string | undefined {
 }
 
 /**
- * 从 Harness chat 响应读取 final_answer，并按根协议分类为 UI Schema 或 ReportDocument。
+ * 从 Harness chat 响应读取产物，并按根协议分类为 UI Schema 或 ReportDocument。
  *
  * @param body - Harness 原始 JSON
+ * @param options - 提取偏好
  */
-export function extractAgentArtifact(body: unknown): ExtractAgentArtifactResult {
+export function extractAgentArtifact(
+  body: unknown,
+  options?: ExtractAgentArtifactOptions,
+): ExtractAgentArtifactResult {
   const metadata = readHarnessDiagnostics(body);
   if (body === null || typeof body !== "object" || Array.isArray(body)) {
     return { ok: false, error: "Harness 响应不是 JSON 对象", metadata };
@@ -81,50 +99,57 @@ export function extractAgentArtifact(body: unknown): ExtractAgentArtifactResult 
     };
   }
 
-  if (status !== "done") {
+  if (!isHarnessChatTurnComplete(status)) {
     return {
       ok: false,
-      error: status ? `Harness status 为 ${status}，需要 done` : "Harness 响应缺少 status",
+      error: status
+        ? `Harness status 为 ${status}；当前仅支持 status=done`
+        : "Harness 响应缺少 status=done",
       status,
       metadata,
     };
   }
 
-  if (typeof record.final_answer !== "string") {
+  const messages = Array.isArray(record.messages)
+    ? (record.messages as HarnessConversationMessage[])
+    : [];
+  const turnAssistantCount = listCurrentTurnAssistantContents(messages).length;
+  const responseSummary = summarizeHarnessResponseBody(record, turnAssistantCount);
+
+  const artifactResolution = resolveHarnessArtifactJsonText(
+    record,
+    options?.preferBusinessReport ? "business-report" : undefined,
+  );
+
+  if (!artifactResolution.ok) {
+    const traceTools = readToolNamesFromHarnessTrace(metadata?.trace);
+    const toolDiag = formatToolCallDiagnostic(metadata);
+    const summaryText = [
+      `status=${responseSummary.status ?? "—"}`,
+      `final_answer=${responseSummary.finalAnswerKind}`,
+      `messages=${responseSummary.messageCount}`,
+      `turnAssistants=${responseSummary.currentTurnAssistantCount}`,
+      `keys=${responseSummary.topLevelKeys.join(",")}`,
+      toolDiag,
+      traceTools.length ? `traceTools=${traceTools.join(",")}` : "traceTools=—",
+    ].join("；");
     return {
       ok: false,
-      error: "Harness 响应缺少字符串形式的 final_answer",
+      error: `${artifactResolution.error}（${summaryText}）`,
       status,
       metadata,
-    };
-  }
-
-  const isolated = isolateSchemaJson(record.final_answer, "final_answer");
-  let jsonText: string | undefined = isolated.ok ? isolated.jsonText : undefined;
-
-  if (!jsonText && Array.isArray(record.messages)) {
-    const messages = record.messages as HarnessConversationMessage[];
-    jsonText =
-      findLatestReportInMessages(messages) ?? findLatestSchemaInMessages(messages);
-  }
-
-  if (!jsonText) {
-    return {
-      ok: false,
-      error: isolated.ok ? "final_answer 未解析出可识别产物" : isolated.error,
-      status,
-      metadata,
+      responseSummary: summaryText,
     };
   }
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(jsonText);
+    parsed = JSON.parse(artifactResolution.jsonText);
   } catch (error) {
     const message = error instanceof Error ? error.message : "JSON 解析失败";
     return {
       ok: false,
-      error: `final_answer JSON 解析失败: ${message}`,
+      error: `产物 JSON 解析失败: ${message}`,
       status,
       metadata,
     };
@@ -133,7 +158,7 @@ export function extractAgentArtifact(body: unknown): ExtractAgentArtifactResult 
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     return {
       ok: false,
-      error: "final_answer 解析后不是 JSON 对象",
+      error: "产物解析后不是 JSON 对象",
       status,
       metadata,
     };
@@ -144,13 +169,10 @@ export function extractAgentArtifact(body: unknown): ExtractAgentArtifactResult 
   const artifactRoot = normalized?.root ?? (parsed as Record<string, unknown>);
 
   if (!artifactType) {
-    const keys =
-      parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? Object.keys(parsed as Record<string, unknown>).slice(0, 12).join(", ")
-        : "—";
+    const keys = Object.keys(artifactRoot).slice(0, 12).join(", ");
     return {
       ok: false,
-      error: `无法识别产物类型：需要 ReportDocument（metadata+sections，或 type=business-report）或 UI Schema（components[]）。根字段：${keys}`,
+      error: `无法识别产物类型（根字段：${keys}）`,
       status,
       metadata,
     };
@@ -163,5 +185,6 @@ export function extractAgentArtifact(body: unknown): ExtractAgentArtifactResult 
     artifact: artifactRoot,
     status: "done",
     metadata: metadata ?? { usage: {}, trace: [], governance: {} },
+    source: artifactResolution.source,
   };
 }

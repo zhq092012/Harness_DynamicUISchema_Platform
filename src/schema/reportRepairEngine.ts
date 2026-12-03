@@ -1,4 +1,3 @@
-import { componentCatalog } from "@/manifests/componentCatalog";
 import type { ReportDocument } from "@/schema/reportSchema";
 import { parseReportDocumentStructure } from "@/schema/reportSchema";
 import { validateReportDocumentSemantics } from "@/schema/reportValidator";
@@ -53,63 +52,8 @@ export function normalizeReportDocumentShallow(
 }
 
 /**
- * 移除未注册组件类型的 component block（保留其余章节内容）。
- *
- * @param document - 已通过 Zod 的报告
- */
-export function stripUnknownComponentBlocks(document: ReportDocument): {
-  changed: boolean;
-  document: ReportDocument;
-  removedPaths: string[];
-} {
-  const removedPaths: string[] = [];
-  let changed = false;
-
-  const sections = document.sections.map((section, sectionIndex) => {
-    const blocks = section.blocks.filter((block, blockIndex) => {
-      if (block.type !== "component") {
-        return true;
-      }
-      const known = Boolean(componentCatalog[block.component.type]);
-      if (!known) {
-        removedPaths.push(
-          `sections.${sectionIndex}.blocks.${blockIndex} (id=${block.id}).component.type=${block.component.type}`,
-        );
-        changed = true;
-        return false;
-      }
-      return true;
-    });
-    if (blocks.length === 0 && section.blocks.length > 0) {
-      removedPaths.push(`sections.${sectionIndex}: 全部嵌入组件无效，保留空章节占位`);
-      changed = true;
-      return {
-        ...section,
-        blocks: [
-          {
-            id: `${section.id}-placeholder`,
-            type: "paragraph" as const,
-            content: "（嵌入组件因类型未注册已移除，请根据 Manifest 重新生成图表块。）",
-          },
-        ],
-      };
-    }
-    return { ...section, blocks };
-  });
-
-  if (!changed) {
-    return { changed: false, document, removedPaths };
-  }
-
-  return {
-    changed: true,
-    document: { ...document, sections },
-    removedPaths,
-  };
-}
-
-/**
  * 对 ReportDocument JSON 文本执行有限轮次本地修复并重新校验。
+ * 不删除未注册 component block；语义错误原样返回路径。
  *
  * @param rawText - Agent 输出的报告 JSON 文本
  */
@@ -145,6 +89,7 @@ export function repairReportDocumentText(rawText: string): {
         if (normalized.changed) {
           diagnostics.repairApplied = true;
           diagnostics.repairKinds.push("normalize-root");
+          diagnostics.warnings.push("已自动补齐 version/type/metadata 根字段");
           currentText = JSON.stringify(normalized.value, null, 2);
           continue;
         }
@@ -154,6 +99,9 @@ export function repairReportDocumentText(rawText: string): {
 
     const semantic = validateReportDocumentSemantics(structured.data);
     if (semantic.success) {
+      if (diagnostics.repairApplied) {
+        diagnostics.warnings.push("结构层修复后通过语义校验");
+      }
       return {
         ok: true,
         text: JSON.stringify(structured.data, null, 2),
@@ -161,17 +109,6 @@ export function repairReportDocumentText(rawText: string): {
         errors: [],
         diagnostics,
       };
-    }
-
-    const stripped = stripUnknownComponentBlocks(structured.data);
-    if (stripped.changed) {
-      diagnostics.repairApplied = true;
-      diagnostics.repairKinds.push("strip-unknown-components");
-      diagnostics.warnings.push(
-        `已移除未注册组件块：${stripped.removedPaths.join("；")}`,
-      );
-      currentText = JSON.stringify(stripped.document, null, 2);
-      continue;
     }
 
     return {

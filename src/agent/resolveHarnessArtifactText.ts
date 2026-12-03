@@ -1,0 +1,137 @@
+import type { HarnessArtifactType } from "@/agent/artifacts";
+import { listCurrentTurnAssistantContents, isLikelyToolManifestPayload } from "@/agent/harnessMessageTurn";
+import { isolateSchemaJson } from "@/agent/schemaText";
+import { tryExtractReportTextFromContent } from "@/agent/tryExtractReportFromMessage";
+import { tryExtractSchemaTextFromContent } from "@/agent/tryExtractSchemaFromMessage";
+import type { HarnessConversationMessage } from "@/agent/tryExtractSchemaFromMessage";
+
+/**
+ * JSON 文本来源（用于诊断）。
+ */
+export type HarnessArtifactTextSource = "final_answer" | "final_answer_object" | "messages";
+
+/**
+ * 从 final_answer 或本轮 messages 解析可识别产物 JSON 文本。
+ *
+ * @param record - Harness chat 响应体
+ * @param prefer - 优先报告或 UI；未指定时先 UI 后报告（与历史 UI 路径兼容）
+ */
+export function resolveHarnessArtifactJsonText(
+  record: Record<string, unknown>,
+  prefer?: HarnessArtifactType,
+): {
+  ok: true;
+  jsonText: string;
+  source: HarnessArtifactTextSource;
+} | {
+  ok: false;
+  error: string;
+  isolateError?: string;
+} {
+  const tryFinalAnswer = (): string | undefined => {
+    const fa = record.final_answer;
+    if (typeof fa === "string" && fa.trim()) {
+      const isolated = isolateSchemaJson(fa, "final_answer");
+      if (isolated.ok) {
+        try {
+          const parsed = JSON.parse(isolated.jsonText) as Record<string, unknown>;
+          if (isLikelyToolManifestPayload(parsed)) {
+            return undefined;
+          }
+        } catch {
+          return undefined;
+        }
+        return isolated.jsonText;
+      }
+      return undefined;
+    }
+    if (fa && typeof fa === "object" && !Array.isArray(fa)) {
+      const obj = fa as Record<string, unknown>;
+      if (isLikelyToolManifestPayload(obj)) {
+        return undefined;
+      }
+      try {
+        return JSON.stringify(obj);
+      } catch {
+        return undefined;
+      }
+    }
+    return undefined;
+  };
+
+  const fromFinal = tryFinalAnswer();
+  if (fromFinal) {
+    return {
+      ok: true,
+      jsonText: fromFinal,
+      source:
+        typeof record.final_answer === "string" ? "final_answer" : "final_answer_object",
+    };
+  }
+
+  let isolateError: string | undefined;
+  if (typeof record.final_answer === "string") {
+    const isolated = isolateSchemaJson(record.final_answer, "final_answer");
+    if (!isolated.ok) {
+      isolateError = isolated.error;
+    }
+  }
+
+  if (!Array.isArray(record.messages)) {
+    return {
+      ok: false,
+      error: isolateError ?? "Harness 响应缺少可解析的 final_answer 与 messages",
+      isolateError,
+    };
+  }
+
+  const messages = record.messages as HarnessConversationMessage[];
+  const turnContents = listCurrentTurnAssistantContents(messages);
+  if (turnContents.length === 0) {
+    return {
+      ok: false,
+      error: isolateError ?? "本轮无 assistant 消息可恢复产物",
+      isolateError,
+    };
+  }
+
+  const tryContent = (content: string, artifact: HarnessArtifactType): string | undefined => {
+    if (artifact === "business-report") {
+      return tryExtractReportTextFromContent(content);
+    }
+    return tryExtractSchemaTextFromContent(content);
+  };
+
+  const order: HarnessArtifactType[] =
+    prefer === "business-report"
+      ? ["business-report", "ui-schema"]
+      : prefer === "ui-schema"
+        ? ["ui-schema", "business-report"]
+        : ["ui-schema", "business-report"];
+
+  for (let index = turnContents.length - 1; index >= 0; index -= 1) {
+    const content = turnContents[index]!;
+    for (const artifactType of order) {
+      const text = tryContent(content, artifactType);
+      if (text) {
+        return { ok: true, jsonText: text, source: "messages" };
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    error: isolateError ?? "final_answer 与本轮 assistant 消息均未解析出可识别产物",
+    isolateError,
+  };
+}
+
+/**
+ * 上游 status 是否表示本轮已完成。
+ * 当前代码库与联调记录仅确认 `done`；其它取值不视为成功。
+ *
+ * @param status - 上游 status 字段
+ */
+export function isHarnessChatTurnComplete(status: string | undefined): boolean {
+  return status === "done";
+}

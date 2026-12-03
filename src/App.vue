@@ -31,9 +31,7 @@ import { notifyDataSourcesChanged } from "@/data/dataSources";
 import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { resolveAction } from "@/runtime/ActionRegistry";
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
-import { SATELLITE_OPERATIONS_REPORT_JSON } from "@/examples/reports/satelliteOperationsReport";
 import ReportDemoView from "@/views/ReportDemoView.vue";
-import { shouldPreferBusinessReportIntent } from "@/schema/reportIntent";
 import {
   commitAgentSchemaIncrementally,
   resolveBaselineSchema,
@@ -979,17 +977,6 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       result.message ??
       result.assistantMessage ??
       `Agent 未返回有效 Schema（模式: ${result.adapterMode}）`;
-
-    if (shouldPreferBusinessReportIntent(message)) {
-      agentReportDocumentJson.value = SATELLITE_OPERATIONS_REPORT_JSON;
-      workspaceMode.value = "report";
-      generateStatus.value = "success";
-      agentStatusMessage.value = [
-        extractError,
-        "Agent 未返回可校验 ReportDocument，已加载内置《卫星运行情况报告》示例供预览。",
-      ].join("；");
-      return;
-    }
 
     if (baselineSchema) {
       const fallback = repairFromBaselineIntentOnly(baselineSchema, message, {

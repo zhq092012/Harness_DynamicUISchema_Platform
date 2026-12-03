@@ -86,7 +86,12 @@ test("非法 JSON", () => {
     final_answer: "{\"version\":}",
   });
   assert.equal(extracted.ok, false);
-  if (!extracted.ok) assert.match(extracted.error, /JSON 解析失败/);
+  if (!extracted.ok) {
+    assert.match(
+      extracted.error,
+      /JSON 解析失败|未解析出|不完整|缺少可解析的 final_answer/,
+    );
+  }
 });
 
 test("空字符串", () => {

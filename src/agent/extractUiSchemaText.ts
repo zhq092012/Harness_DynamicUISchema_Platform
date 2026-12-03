@@ -1,9 +1,8 @@
 import { classifyArtifactRoot } from "@/agent/artifacts";
-import { isolateSchemaJson } from "@/agent/schemaText";
 import {
-  findLatestSchemaInMessages,
-  type HarnessConversationMessage,
-} from "@/agent/tryExtractSchemaFromMessage";
+  isHarnessChatTurnComplete,
+  resolveHarnessArtifactJsonText,
+} from "@/agent/resolveHarnessArtifactText";
 
 /**
  * Harness 诊断字段。保留上游 trace、usage、governance，供页面和排障使用。
@@ -136,7 +135,7 @@ export function extractUiSchemaText(body: unknown): ExtractUiSchemaResult {
     };
   }
 
-  if (status !== "done") {
+  if (!isHarnessChatTurnComplete(status)) {
     return {
       ok: false,
       error: status ? `Harness status 为 ${status}，需要 done` : "Harness 响应缺少 status",
@@ -145,35 +144,16 @@ export function extractUiSchemaText(body: unknown): ExtractUiSchemaResult {
     };
   }
 
-  if (typeof record.final_answer !== "string") {
+  const resolved = resolveHarnessArtifactJsonText(record, "ui-schema");
+  if (!resolved.ok) {
     return {
       ok: false,
-      error: "Harness 响应缺少字符串形式的 final_answer",
+      error: resolved.error,
       status,
       metadata,
     };
   }
-
-  const isolated = isolateSchemaJson(record.final_answer, "final_answer");
-  let jsonText: string | undefined = isolated.ok ? isolated.jsonText : undefined;
-
-  if (!jsonText && Array.isArray(record.messages)) {
-    const fromMessages = findLatestSchemaInMessages(
-      record.messages as HarnessConversationMessage[],
-    );
-    if (fromMessages) {
-      jsonText = fromMessages;
-    }
-  }
-
-  if (!jsonText) {
-    return {
-      ok: false,
-      error: isolated.ok ? "final_answer 未解析出 Schema" : isolated.error,
-      status,
-      metadata,
-    };
-  }
+  const jsonText = resolved.jsonText;
 
   let parsed: unknown;
   try {

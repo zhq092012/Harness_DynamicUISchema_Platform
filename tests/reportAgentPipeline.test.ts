@@ -76,7 +76,7 @@ test("无效 version 触发 normalize 修复", () => {
   assert.ok(repaired.diagnostics.repairApplied);
 });
 
-test("未注册 component 类型触发剥离修复", () => {
+test("未注册 component 类型不得静默删除", () => {
   const bad = JSON.parse(SATELLITE_OPERATIONS_REPORT_JSON) as Record<string, unknown>;
   const sections = bad.sections as Array<Record<string, unknown>>;
   const blocks = sections[0]!.blocks as Array<Record<string, unknown>>;
@@ -85,8 +85,8 @@ test("未注册 component 类型触发剥离修复", () => {
     (compBlock.component as Record<string, unknown>).type = "fake-chart-xyz";
   }
   const repaired = repairReportDocumentText(JSON.stringify(bad));
-  assert.equal(repaired.ok, true);
-  assert.match(repaired.diagnostics.repairKinds.join(","), /strip-unknown-components/);
+  assert.equal(repaired.ok, false);
+  assert.ok(repaired.errors.some((e) => e.includes("未在 Manifest 注册")));
 });
 
 test("Repair 超限后返回错误", () => {

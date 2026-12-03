@@ -1,6 +1,11 @@
 import type { Express, Request, Response } from "express";
 import { isHarnessConversationId } from "../src/agent/conversationId.js";
 import { extractAgentArtifact } from "../src/agent/extractAgentArtifact.js";
+import { listCurrentTurnAssistantContents } from "../src/agent/harnessMessageTurn.js";
+import {
+  formatToolCallDiagnostic,
+  readToolNamesFromHarnessTrace,
+} from "../src/agent/harnessResponseDiagnostics.js";
 import { readHarnessDiagnostics } from "../src/agent/extractUiSchemaText.js";
 import { commitAgentReportDocument } from "../src/schema/reportDocumentCommit.js";
 import { shouldPreferBusinessReportIntent } from "../src/schema/reportIntent.js";
@@ -213,12 +218,14 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  const preferBusinessReport = shouldPreferBusinessReportIntent(body.message.trim());
   const goal = composeHarnessGoal(body.message, body.currentSchema);
   const schemaEmbedded = goal !== body.message.trim();
+  const reportGoalHints = goal.includes("get_business_report_definition");
 
   const chatUrl = `${baseUrl.base}/api/conversations/${encodeURIComponent(conversationId)}/chat`;
   console.log(
-    `[agent-proxy] chat conversation=${conversationId} currentSchemaEmbeddedInGoal=${schemaEmbedded} goalLength=${goal.length}`,
+    `[agent-proxy] chat conversation=${conversationId} preferReport=${preferBusinessReport} reportGoalHints=${reportGoalHints} currentSchemaEmbeddedInGoal=${schemaEmbedded} goalLength=${goal.length}`,
   );
 
   const fetched = await fetchHarness(chatUrl, {
@@ -252,18 +259,43 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const extracted = extractAgentArtifact(parsed.body);
+  const upstreamRecord =
+    parsed.body && typeof parsed.body === "object" && !Array.isArray(parsed.body)
+      ? (parsed.body as Record<string, unknown>)
+      : undefined;
+  const upstreamMessages = Array.isArray(upstreamRecord?.messages)
+    ? upstreamRecord!.messages
+    : [];
+  const turnAssistants = listCurrentTurnAssistantContents(
+    upstreamMessages as Parameters<typeof listCurrentTurnAssistantContents>[0],
+  );
+  const upstreamMeta = readHarnessDiagnostics(parsed.body);
+  const traceTools = readToolNamesFromHarnessTrace(upstreamMeta?.trace);
+  const calledBusinessReportTool = traceTools.includes("get_business_report_definition");
+
+  const extracted = extractAgentArtifact(parsed.body, { preferBusinessReport });
   if (!extracted.ok) {
+    console.log(
+      `[agent-proxy] extract-fail conversation=${conversationId} preferReport=${preferBusinessReport} reportGoalHints=${reportGoalHints} ${formatToolCallDiagnostic(upstreamMeta)} traceTools=${traceTools.join(",") || "-"} businessReportToolInTrace=${calledBusinessReportTool} turnAssistants=${turnAssistants.length} error=${extracted.error}`,
+    );
     res.status(422).json({
       conversationId,
       status: extracted.status,
       error: extracted.error,
       metadata: extracted.metadata,
-      currentSchemaForwarded: false,
-      preferBusinessReport: shouldPreferBusinessReportIntent(body.message.trim()),
+      responseSummary: extracted.responseSummary,
+      currentSchemaForwarded: schemaEmbedded,
+      preferBusinessReport,
+      reportGoalHints,
+      businessReportToolInTrace: calledBusinessReportTool,
+      traceTools,
     });
     return;
   }
+
+  console.log(
+    `[agent-proxy] extracted conversation=${conversationId} artifactType=${extracted.artifactType} source=${extracted.source} preferReport=${preferBusinessReport} ${formatToolCallDiagnostic(upstreamMeta)} traceTools=${traceTools.join(",") || "-"} businessReportToolInTrace=${calledBusinessReportTool}`,
+  );
 
   if (extracted.artifactType === "business-report") {
     const committed = commitAgentReportDocument(extracted.artifactText);
