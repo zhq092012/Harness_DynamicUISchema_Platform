@@ -2,6 +2,7 @@ import cors from "cors";
 import express, { type Request, type Response } from "express";
 import { loadLocalEnv } from "./loadEnv.js";
 import { registerAgentProxy } from "./agentProxy.js";
+import { registerHarnessSessionsProxy } from "./harnessSessionsProxy.js";
 import os from "node:os";
 import { actionManifest } from "./actionManifest.js";
 import { componentManifestByType } from "./componentManifest.js";
@@ -92,6 +93,7 @@ app.get("/api/harness/components/time-slider", (_req, res) =>
 );
 
 registerAgentProxy(app);
+registerHarnessSessionsProxy(app);
 
 /** 未匹配路由时返回可用 API 列表（便于排查旧进程/错误路径） */
 app.use((req: Request, res: Response) => {
@@ -118,6 +120,8 @@ app.use((req: Request, res: Response) => {
       "POST /api/harness/conversations",
       "GET /api/harness/conversations",
       "GET /api/harness/conversations/:conversationId",
+      "GET /api/harness/sessions",
+      "GET /api/harness/sessions/:sessionId",
       "POST /api/harness/agent/chat",
     ],
   });
@@ -145,6 +149,7 @@ app.listen(PORT, HOST, () => {
   );
   console.log(`[server] Local: http://127.0.0.1:${PORT}/api/harness/data-sources`);
   console.log(`[server] Agent proxy: POST /api/harness/agent/chat`);
+  console.log(`[server] Sessions: GET /api/harness/sessions`);
   console.log(`[server] Harness upstream: ${describeHarnessUpstream()}`);
   printLanAddresses();
 });

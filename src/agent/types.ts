@@ -71,6 +71,40 @@ export interface GetConversationResult {
 }
 
 /**
+ * Harness Agent 运行会话（GET /api/sessions）摘要或详情。
+ */
+export interface HarnessRuntimeSession {
+  /** 运行会话 id，形如 ses_… */
+  id: string;
+  agent_id?: string;
+  goal?: string;
+  status?: string;
+  /** 逐步运行 trace（model_call、tool 等） */
+  trace?: unknown[];
+  result?: unknown;
+  created_at?: string;
+  conversation_id?: string;
+}
+
+/**
+ * 运行会话列表结果。
+ */
+export interface ListHarnessSessionsResult {
+  success: boolean;
+  sessions: HarnessRuntimeSession[];
+  error?: string;
+}
+
+/**
+ * 单条运行会话详情结果。
+ */
+export interface GetHarnessSessionResult {
+  success: boolean;
+  session?: HarnessRuntimeSession;
+  error?: string;
+}
+
+/**
  * generatePage 统一响应。
  */
 export interface HarnessAgentResponse {
@@ -117,6 +151,20 @@ export interface AgentClient {
    * @param conversationId - 真实会话 id
    */
   getConversation(conversationId: string): Promise<GetConversationResult>;
+
+  /** GET /api/sessions：平台 Agent 运行日志列表 */
+  listHarnessSessions(options?: {
+    conversationId?: string;
+    agentId?: string;
+    limit?: number;
+  }): Promise<ListHarnessSessionsResult>;
+
+  /**
+   * GET /api/sessions/{sessionId}：含完整 trace 的单次运行
+   *
+   * @param sessionId - 运行会话 id
+   */
+  getHarnessSession(sessionId: string): Promise<GetHarnessSessionResult>;
 
   /**
    * POST chat，经本地代理转发 goal。

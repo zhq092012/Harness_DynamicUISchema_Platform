@@ -1,15 +1,19 @@
 import { isHarnessConversationId } from "@/agent/conversationId";
 import { extractUiSchemaText, type AgentTurnMetadata } from "@/agent/extractUiSchemaText";
 import { asRecord, isPlainObject, proxyJson, readProxyError } from "@/agent/httpTransport";
+import { isHarnessSessionId } from "@/agent/harnessSessionId";
 import type {
   AgentClient,
   CreateConversationResult,
   GetConversationResult,
+  GetHarnessSessionResult,
   HarnessAgentRequest,
   HarnessAgentResponse,
   HarnessConversationDetail,
   HarnessConversationSummary,
+  HarnessRuntimeSession,
   ListConversationsResult,
+  ListHarnessSessionsResult,
 } from "@/agent/types";
 
 /** chat 请求超时 */
@@ -17,6 +21,9 @@ const CLIENT_CHAT_TIMEOUT_MS = 200_000;
 
 /** 会话 CRUD 超时 */
 const CLIENT_CONVERSATION_TIMEOUT_MS = 30_000;
+
+/** Sessions 列表/详情（trace 较大）超时 */
+const CLIENT_SESSIONS_TIMEOUT_MS = 90_000;
 
 /**
  * HTTP 适配器：只访问本地 /api/harness 代理。
@@ -104,6 +111,67 @@ export class HttpAgentAdapter implements AgentClient {
       return { success: false, error: "代理返回的会话详情无效" };
     }
     return { success: true, conversation };
+  }
+
+  /** @inheritdoc */
+  async listHarnessSessions(options?: {
+    conversationId?: string;
+    agentId?: string;
+    limit?: number;
+  }): Promise<ListHarnessSessionsResult> {
+    const qs = new URLSearchParams();
+    if (options?.conversationId?.trim()) {
+      qs.set("conversation_id", options.conversationId.trim());
+    }
+    if (options?.agentId?.trim()) {
+      qs.set("agent_id", options.agentId.trim());
+    }
+    if (typeof options?.limit === "number" && Number.isFinite(options.limit) && options.limit > 0) {
+      qs.set("limit", String(Math.floor(options.limit)));
+    }
+    const suffix = qs.size > 0 ? `?${qs.toString()}` : "";
+    const { response, body } = await proxyJson(`${this.proxyBase}/sessions${suffix}`, {
+      method: "GET",
+      timeoutMs: CLIENT_SESSIONS_TIMEOUT_MS,
+    });
+    const record = asRecord(body);
+    if (!response.ok || record?.success === false) {
+      return {
+        success: false,
+        sessions: [],
+        error: readProxyError(body) ?? `HTTP ${response.status}`,
+      };
+    }
+    const raw = record?.sessions;
+    const sessions = Array.isArray(raw)
+      ? raw
+          .map(normalizeHarnessRuntimeSession)
+          .filter((item): item is HarnessRuntimeSession => item !== null)
+      : [];
+    return { success: true, sessions };
+  }
+
+  /** @inheritdoc */
+  async getHarnessSession(sessionId: string): Promise<GetHarnessSessionResult> {
+    if (!isHarnessSessionId(sessionId)) {
+      return { success: false, error: "sessionId 格式无效" };
+    }
+    const { response, body } = await proxyJson(
+      `${this.proxyBase}/sessions/${encodeURIComponent(sessionId)}`,
+      { method: "GET", timeoutMs: CLIENT_SESSIONS_TIMEOUT_MS },
+    );
+    const record = asRecord(body);
+    if (!response.ok || record?.success === false) {
+      return {
+        success: false,
+        error: readProxyError(body) ?? `HTTP ${response.status}`,
+      };
+    }
+    const session = normalizeHarnessRuntimeSession(record?.session);
+    if (!session) {
+      return { success: false, error: "代理返回的运行会话无效" };
+    }
+    return { success: true, session };
   }
 
   /** @inheritdoc */
@@ -226,6 +294,30 @@ export class HttpAgentAdapter implements AgentClient {
  * @param value - 原始对象
  * @returns 摘要或 null
  */
+/**
+ * 规范化 Harness 运行会话。
+ *
+ * @param value - 上游 JSON
+ * @returns 会话对象或 null
+ */
+function normalizeHarnessRuntimeSession(value: unknown): HarnessRuntimeSession | null {
+  const record = asRecord(value);
+  if (!record || typeof record.id !== "string" || !isHarnessSessionId(record.id)) {
+    return null;
+  }
+  return {
+    id: record.id,
+    agent_id: typeof record.agent_id === "string" ? record.agent_id : undefined,
+    goal: typeof record.goal === "string" ? record.goal : undefined,
+    status: typeof record.status === "string" ? record.status : undefined,
+    trace: Array.isArray(record.trace) ? record.trace : undefined,
+    result: record.result,
+    created_at: typeof record.created_at === "string" ? record.created_at : undefined,
+    conversation_id:
+      typeof record.conversation_id === "string" ? record.conversation_id : undefined,
+  };
+}
+
 function normalizeConversationSummary(value: unknown): HarnessConversationSummary | null {
   const record = asRecord(value);
   if (!record || typeof record.id !== "string") {

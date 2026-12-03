@@ -30,6 +30,7 @@ import {
 import { notifyDataSourcesChanged } from "@/data/dataSources";
 import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { resolveAction } from "@/runtime/ActionRegistry";
+import HarnessSessionsPanel from "@/components/HarnessSessionsPanel.vue";
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
 import ReportDemoView from "@/views/ReportDemoView.vue";
 import {
@@ -1376,6 +1377,11 @@ function onPresetMockUpdate(): void {
         <summary>Harness 诊断</summary>
         <pre>{{ metadataPreview }}</pre>
       </details>
+      <HarnessSessionsPanel
+        :agent-client="agentClient"
+        :conversation-id="harnessConversationId || undefined"
+        :conversation-title="currentConversationTitle || undefined"
+      />
     </section>
 
     <div class="app__main">

@@ -2,9 +2,11 @@ import type {
   AgentClient,
   CreateConversationResult,
   GetConversationResult,
+  GetHarnessSessionResult,
   HarnessAgentRequest,
   HarnessAgentResponse,
   ListConversationsResult,
+  ListHarnessSessionsResult,
 } from "@/agent/types";
 
 const MOCK_OFFLINE =
@@ -26,6 +28,16 @@ export class MockAgentAdapter implements AgentClient {
 
   /** @inheritdoc */
   async getConversation(): Promise<GetConversationResult> {
+    return { success: false, error: MOCK_OFFLINE };
+  }
+
+  /** @inheritdoc */
+  async listHarnessSessions(): Promise<ListHarnessSessionsResult> {
+    return { success: false, sessions: [], error: MOCK_OFFLINE };
+  }
+
+  /** @inheritdoc */
+  async getHarnessSession(): Promise<GetHarnessSessionResult> {
     return { success: false, error: MOCK_OFFLINE };
   }
 
