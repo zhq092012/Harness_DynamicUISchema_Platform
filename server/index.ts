@@ -5,6 +5,7 @@ import { registerAgentProxy } from "./agentProxy.js";
 import os from "node:os";
 import { actionManifest } from "./actionManifest.js";
 import { componentManifestByType } from "./componentManifest.js";
+import { businessReportManifest } from "./businessReportManifest.js";
 import { dataSourceManifest } from "./dataSourceManifest.js";
 import { registerOfflineTileRoutes } from "./offlineTiles.js";
 import { registerWorldGeoJsonRoute } from "./worldGeo.js";
@@ -70,6 +71,10 @@ app.get("/api/harness/actions", (_req: Request, res: Response) => {
   res.type("application/json").status(200).json(actionManifest);
 });
 
+app.get("/api/harness/business-report-definition", (_req: Request, res: Response) => {
+  res.type("application/json").status(200).json(businessReportManifest);
+});
+
 registerOfflineTileRoutes(app);
 registerWorldGeoJsonRoute(app);
 
@@ -109,6 +114,7 @@ app.use((req: Request, res: Response) => {
       "GET /geo/world.geojson",
       "GET /api/harness/data-sources",
       "GET /api/harness/actions",
+      "GET /api/harness/business-report-definition",
       "POST /api/harness/conversations",
       "GET /api/harness/conversations",
       "GET /api/harness/conversations/:conversationId",

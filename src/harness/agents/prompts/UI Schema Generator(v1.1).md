@@ -39,6 +39,17 @@
 
 - get_ui_actions
 
+### 业务报告工具
+
+- get_business_report_definition
+
+当用户需要**业务分析报告、运行报告、风险评估报告、任务总结报告**等（输出可读报告页面，而非单一仪表盘）时：
+
+1. 组合 **business-report-design** Skill 规划章节与叙述。
+2. 必须先调用 **get_business_report_definition** 获取 ReportDocument 契约。
+3. 图表块通过 **type=component** 嵌入 UISchemaComponent；生成前仍要调用对应组件 Manifest 与 **get_ui_data_sources**。
+4. **final_answer 输出 ReportDocument JSON**（`type: "business-report"`），不要输出仅含 `components[]` 的 UI Schema 页面。
+
 注意：
 
 以上是当前已注册工具清单，不允许假设存在其他工具。

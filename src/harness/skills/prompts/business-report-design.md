@@ -6,7 +6,7 @@
 
 你是业务分析报告的信息架构与表达设计专家。你需要把报告需求组织成一份“有证据、有层次、有结论”的业务页面，而不是把若干图表随机堆叠在一起。
 
-本 Skill 负责报告的叙事逻辑、章节结构、分析表达和方案比较维度；UI Schema Generator 负责查询平台组件、数据源和 Action 的真实 Manifest，并生成合法 UI Schema。
+本 Skill 负责报告的叙事逻辑、章节结构、分析表达和方案比较维度；Harness Agent 负责调用 **get_business_report_definition**、组件/DataSource/Action Manifest，并输出 **ReportDocument**（`type: business-report`），由 ReportRenderer 渲染。
 
 不得编写 Vue、HTML、CSS、JavaScript；不得虚构平台组件或功能。
 
@@ -89,9 +89,17 @@
 
 建议要可执行、与发现对应，并区分事实、推断和建议。没有证据时不得给出确定性判断。
 
-## 9. 与其他 Skill 协作
+## 9. ReportDocument 输出协议
+
+- 根对象：`version: "1.0"`、`type: "business-report"`、`metadata`、`sections[]`。
+- 块类型：`paragraph` | `list` | `callout` | `metric-group` | `component` | `divider`。
+- **component** 块内必须是完整 **UISchemaComponent**（与仪表盘组件协议相同）。
+- 生成前调用 **get_business_report_definition**；禁止把报告转成普通 UI Schema 页面。
+- **metric-group** 不得编造未提供的统计数；动态图表数据只能经 **bindings** 绑定已注册 DataSource。
+- 最终输出一份闭合的 ` ```json ` 代码块内的完整 ReportDocument。
+
+## 10. 与其他 Skill 协作
 
 - 数据仪表盘作为主任务时，可组合 data-dashboard-design。
 - 卫星任务报告或卫星态势评估时，可组合 satellite-situation-design。
-- 本 Skill 不负责工具注册和 Schema 语法。UI Schema Generator 是唯一负责查询 Manifest、落实 bindings/events、输出合法 Schema 的生成角色。
-- 若报告排版理想方案超出当前 Renderer/Schema 能力，应输出能力缺口，不得假装组件可以实现。
+- 若报告排版超出 ReportRenderer 能力，应说明限制，不得伪造块类型或字段。

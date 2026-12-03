@@ -1,3 +1,4 @@
+import { classifyArtifactRoot } from "@/agent/artifacts";
 import { isolateSchemaJson } from "@/agent/schemaText";
 import {
   findLatestSchemaInMessages,
@@ -191,6 +192,15 @@ export function extractUiSchemaText(body: unknown): ExtractUiSchemaResult {
     return {
       ok: false,
       error: "final_answer 解析后不是 JSON 对象，不能当作 UI Schema",
+      status,
+      metadata,
+    };
+  }
+
+  if (classifyArtifactRoot(parsed) === "business-report") {
+    return {
+      ok: false,
+      error: "final_answer 为 business-report，请使用 extractAgentArtifact 提取",
       status,
       metadata,
     };

@@ -1,6 +1,9 @@
 import type { Express, Request, Response } from "express";
 import { isHarnessConversationId } from "../src/agent/conversationId.js";
-import { extractUiSchemaText, readHarnessDiagnostics } from "../src/agent/extractUiSchemaText.js";
+import { extractAgentArtifact } from "../src/agent/extractAgentArtifact.js";
+import { readHarnessDiagnostics } from "../src/agent/extractUiSchemaText.js";
+import { commitAgentReportDocument } from "../src/schema/reportDocumentCommit.js";
+import { shouldPreferBusinessReportIntent } from "../src/schema/reportIntent.js";
 import { composeHarnessGoal } from "./composeAgentGoal.js";
 import {
   asRecord,
@@ -249,7 +252,7 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const extracted = extractUiSchemaText(parsed.body);
+  const extracted = extractAgentArtifact(parsed.body);
   if (!extracted.ok) {
     res.status(422).json({
       conversationId,
@@ -257,19 +260,72 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
       error: extracted.error,
       metadata: extracted.metadata,
       currentSchemaForwarded: false,
+      preferBusinessReport: shouldPreferBusinessReportIntent(body.message.trim()),
     });
     return;
   }
 
-  const componentTypes = readComponentTypes(extracted.uiSchema);
+  if (extracted.artifactType === "business-report") {
+    const committed = commitAgentReportDocument(extracted.artifactText);
+    if (!committed.ok || !committed.data) {
+      res.status(422).json({
+        conversationId,
+        artifactType: "business-report",
+        status: "done",
+        error: `ReportDocument 校验未通过：${committed.errors.join("；")}`,
+        reportValidationErrors: committed.errors,
+        reportRepair: committed.diagnostics,
+        metadata: extracted.metadata,
+        currentSchemaForwarded: schemaEmbedded,
+      });
+      return;
+    }
+
+    console.log(
+      `[agent-proxy] report done conversation=${conversationId} sections=${committed.data.sections.length} repairRounds=${committed.diagnostics.repairRounds}`,
+    );
+
+    res.status(200).json({
+      conversationId,
+      artifactType: "business-report",
+      message: "业务报告生成完成",
+      report: committed.data,
+      reportDocumentText: committed.reportText,
+      status: "done",
+      metadata: extracted.metadata,
+      currentSchemaForwarded: schemaEmbedded,
+      reportWarnings: committed.warnings,
+    });
+    return;
+  }
+
+  if (
+    extracted.artifactType === "ui-schema" &&
+    shouldPreferBusinessReportIntent(body.message.trim())
+  ) {
+    res.status(422).json({
+      conversationId,
+      artifactType: "ui-schema",
+      status: "done",
+      error:
+        "报告任务收到 UI Schema 页面（components[]）。请输出 type=business-report 的 ReportDocument（metadata + sections）。",
+      metadata: extracted.metadata,
+      currentSchemaForwarded: schemaEmbedded,
+      preferBusinessReport: true,
+    });
+    return;
+  }
+
+  const componentTypes = readComponentTypes(extracted.artifact);
   console.log(
     `[agent-proxy] done conversation=${conversationId} steps=${extracted.metadata.steps ?? "-"} toolCalls=${extracted.metadata.toolCalls ?? "-"} elapsed=${extracted.metadata.elapsed ?? "-"} components=${componentTypes.join(",") || "-"}`,
   );
 
   res.status(200).json({
     conversationId,
+    artifactType: "ui-schema",
     message: "页面生成完成",
-    uiSchema: extracted.uiSchema,
+    uiSchema: extracted.artifact,
     status: "done",
     metadata: extracted.metadata,
     currentSchemaForwarded: schemaEmbedded,

@@ -31,6 +31,9 @@ import { notifyDataSourcesChanged } from "@/data/dataSources";
 import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { resolveAction } from "@/runtime/ActionRegistry";
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
+import { SATELLITE_OPERATIONS_REPORT_JSON } from "@/examples/reports/satelliteOperationsReport";
+import ReportDemoView from "@/views/ReportDemoView.vue";
+import { shouldPreferBusinessReportIntent } from "@/schema/reportIntent";
 import {
   commitAgentSchemaIncrementally,
   resolveBaselineSchema,
@@ -63,6 +66,12 @@ import {
   type ParseUiSchemaResult,
   type UISchema,
 } from "@/schema/uiSchema";
+
+/** 工作区：Harness 建站 vs 业务报告演示 */
+const workspaceMode = ref<"harness" | "report">("harness");
+
+/** Agent 生成的 ReportDocument JSON；为空时报告页使用内置示例 */
+const agentReportDocumentJson = ref<string | null>(null);
 
 /** 是否需要升级到含图表/表格/事件联动的默认 Schema */
 function needsSchemaUpgrade(raw: string): boolean {
@@ -951,12 +960,36 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
 
   lastMetadata.value = result.metadata;
 
+  if (
+    result.success &&
+    result.artifactType === "business-report" &&
+    result.reportDocumentText
+  ) {
+    agentReportDocumentJson.value = result.reportDocumentText;
+    workspaceMode.value = "report";
+    generateStatus.value = "success";
+    agentStatusMessage.value =
+      result.message ?? result.assistantMessage ?? "业务报告生成完成";
+    return;
+  }
+
   if (!result.success || !result.uiSchemaText) {
     const extractError =
       result.error ??
       result.message ??
       result.assistantMessage ??
       `Agent 未返回有效 Schema（模式: ${result.adapterMode}）`;
+
+    if (shouldPreferBusinessReportIntent(message)) {
+      agentReportDocumentJson.value = SATELLITE_OPERATIONS_REPORT_JSON;
+      workspaceMode.value = "report";
+      generateStatus.value = "success";
+      agentStatusMessage.value = [
+        extractError,
+        "Agent 未返回可校验 ReportDocument，已加载内置《卫星运行情况报告》示例供预览。",
+      ].join("；");
+      return;
+    }
 
     if (baselineSchema) {
       const fallback = repairFromBaselineIntentOnly(baselineSchema, message, {
@@ -1220,9 +1253,24 @@ function onPresetMockUpdate(): void {
 </script>
 
 <template>
-  <div class="app">
+  <ReportDemoView
+    v-if="workspaceMode === 'report'"
+    :document-json="agentReportDocumentJson"
+    :from-agent="Boolean(agentReportDocumentJson)"
+    @back="workspaceMode = 'harness'"
+  />
+  <div v-else class="app">
     <header class="app__top">
-      <h1 class="app__title">Harness UI 自然语言建站</h1>
+      <div class="app__top-row">
+        <h1 class="app__title">Harness UI 自然语言建站</h1>
+        <button
+          type="button"
+          class="app__btn app__btn--report"
+          @click="workspaceMode = 'report'"
+        >
+          业务报告演示
+        </button>
+      </div>
       <p class="app__hint">
         用自然语言描述页面即可；Qwen3 Harness Agent 负责选择组件、绑定 DataSource、配置 Action。
         浏览器把 <code>message</code> 和真实 <code>conversationId</code> 交给本地代理，代理只向 Harness 发送 <code>goal</code>。
@@ -1750,6 +1798,23 @@ code {
 .app__textarea[readonly] {
   background: #f8fafc;
   color: #334155;
+}
+
+.app__top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.app__top-row .app__title {
+  margin: 0;
+}
+
+.app__btn--report {
+  font-size: 13px;
 }
 
 .app__title {

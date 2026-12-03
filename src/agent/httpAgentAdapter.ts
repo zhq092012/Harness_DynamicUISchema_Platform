@@ -149,11 +149,39 @@ export class HttpAgentAdapter implements AgentClient {
       };
     }
 
+    if (
+      record &&
+      record.artifactType === "business-report" &&
+      isPlainObject(record.report) &&
+      record.status === "done"
+    ) {
+      const message =
+        typeof record.message === "string" ? record.message : "业务报告生成完成";
+      const reportText =
+        typeof record.reportDocumentText === "string"
+          ? record.reportDocumentText
+          : JSON.stringify(record.report, null, 2);
+      return {
+        success: true,
+        adapterMode: "http",
+        artifactType: "business-report",
+        conversationId,
+        message,
+        assistantMessage: message,
+        reportDocumentText: reportText,
+        reportDocument: record.report as HarnessAgentResponse["reportDocument"],
+        status: "done",
+        metadata: proxyMetadata,
+        currentSchemaEmbeddedInGoal,
+      };
+    }
+
     if (record && isPlainObject(record.uiSchema) && record.status === "done") {
       const message = typeof record.message === "string" ? record.message : "页面生成完成";
       return {
         success: true,
         adapterMode: "http",
+        artifactType: "ui-schema",
         conversationId,
         message,
         assistantMessage: message,
@@ -180,6 +208,7 @@ export class HttpAgentAdapter implements AgentClient {
     return {
       success: true,
       adapterMode: "http",
+      artifactType: "ui-schema",
       conversationId,
       currentSchemaEmbeddedInGoal,
       message: "页面生成完成",

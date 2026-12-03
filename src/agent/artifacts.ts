@@ -1,0 +1,49 @@
+import {
+  looksLikeReportDocumentRoot,
+  looksLikeUiSchemaRoot,
+} from "@/agent/artifactNormalize";
+import type { ReportDocument } from "@/schema/reportSchema";
+import type { UISchema } from "@/schema/uiSchema";
+
+/**
+ * Harness 生成产物类型（与 UI Schema 页面生成并列）。
+ */
+export type HarnessArtifactType = "ui-schema" | "business-report";
+
+/**
+ * Agent 成功输出的统一产物形态。
+ */
+export type GeneratedArtifact =
+  | {
+      type: "ui-schema";
+      schema: UISchema;
+      text: string;
+    }
+  | {
+      type: "business-report";
+      report: ReportDocument;
+      text: string;
+    };
+
+/**
+ * 根据解析后的 JSON 根对象判断产物类型。
+ *
+ * @param value - final_answer 解析结果
+ */
+export function classifyArtifactRoot(value: unknown): HarnessArtifactType | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  if (record.type === "business-report" || looksLikeReportDocumentRoot(record)) {
+    return "business-report";
+  }
+  const legacyType = typeof record.type === "string" ? record.type.toLowerCase() : "";
+  if (legacyType === "report" || legacyType === "business_report") {
+    return "business-report";
+  }
+  if (looksLikeUiSchemaRoot(record)) {
+    return "ui-schema";
+  }
+  return undefined;
+}

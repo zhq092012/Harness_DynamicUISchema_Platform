@@ -1,5 +1,7 @@
+import type { HarnessArtifactType } from "@/agent/artifacts";
 import type { AgentTurnMetadata } from "@/agent/extractUiSchemaText";
 import type { HarnessConversationMessage } from "@/agent/tryExtractSchemaFromMessage";
+import type { ReportDocument } from "@/schema/reportSchema";
 import type { UISchema } from "@/schema/uiSchema";
 
 export type { AgentTurnMetadata, HarnessConversationMessage };
@@ -75,10 +77,16 @@ export interface HarnessAgentResponse {
   /** final_answer 已解析为 Schema 对象时为 true；Zod 由页面继续校验 */
   success: boolean;
   adapterMode: "mock" | "http";
+  /** 本轮产物类型；默认 ui-schema */
+  artifactType?: HarnessArtifactType;
   conversationId?: string;
   message?: string;
   assistantMessage?: string;
   uiSchemaText?: string;
+  /** business-report 时的 JSON 文本 */
+  reportDocumentText?: string;
+  /** business-report 解析对象（可选，便于预览） */
+  reportDocument?: ReportDocument;
   status?: string;
   metadata?: AgentTurnMetadata;
   /**

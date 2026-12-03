@@ -1,5 +1,5 @@
 import { resolveAction } from "@/runtime/ActionRegistry";
-import type { UISchema } from "@/schema/uiSchema";
+import type { UISchema, UISchemaComponent } from "@/schema/uiSchema";
 
 /**
  * Schema 中单条事件绑定配置。
@@ -92,29 +92,20 @@ function buildActionParams(
 }
 
 /**
- * 统一事件入口：按 UI Schema 查找 events 配置并执行 Action。
+ * 对单个 UISchemaComponent 实例分发事件（Report 嵌入组件复用此入口）。
  *
- * @param schema - 当前 UI Schema
- * @param componentId - 触发事件的组件 id
+ * @param component - 组件实例（含 events 配置）
  * @param eventName - 事件名（如 category-click）
  * @param payload - 组件 emit 载荷
  */
-export function handleEvent(
-  schema: UISchema,
-  componentId: string,
+export function handleComponentInstanceEvent(
+  component: UISchemaComponent,
   eventName: string,
   payload: unknown,
 ): EventHandleResult {
-  const component = schema.components.find((c) => c.id === componentId);
-  if (!component) {
-    const msg = `[EventEngine] 未找到组件: ${componentId}`;
-    console.error(msg);
-    return { success: false, errors: [msg] };
-  }
-
   const events = component.events as Record<string, SchemaEventBinding> | undefined;
   if (!events || !events[eventName]) {
-    const msg = `[EventEngine] 未配置事件: ${componentId}.${eventName}`;
+    const msg = `[EventEngine] 未配置事件: ${component.id}.${eventName}`;
     console.warn(msg);
     return { success: false, errors: [msg] };
   }
@@ -155,24 +146,59 @@ export function handleEvent(
 }
 
 /**
+ * 统一事件入口：按 UI Schema 查找 events 配置并执行 Action。
+ *
+ * @param schema - 当前 UI Schema
+ * @param componentId - 触发事件的组件 id
+ * @param eventName - 事件名（如 category-click）
+ * @param payload - 组件 emit 载荷
+ */
+export function handleEvent(
+  schema: UISchema,
+  componentId: string,
+  eventName: string,
+  payload: unknown,
+): EventHandleResult {
+  const component = schema.components.find((c) => c.id === componentId);
+  if (!component) {
+    const msg = `[EventEngine] 未找到组件: ${componentId}`;
+    console.error(msg);
+    return { success: false, errors: [msg] };
+  }
+  return handleComponentInstanceEvent(component, eventName, payload);
+}
+
+/**
  * 根据组件 Schema events 生成 v-on 监听器对象。
  *
  * @param schema - 当前 UI Schema
  * @param componentId - 组件 id
  */
-export function buildSchemaEventListeners(
-  schema: UISchema,
-  componentId: string,
+/**
+ * 为单个 UISchemaComponent 生成 v-on 监听器（Report / 单组件宿主使用）。
+ *
+ * @param component - 含 events 的组件实例
+ */
+export function buildComponentInstanceEventListeners(
+  component: UISchemaComponent,
 ): Record<string, (payload: unknown) => void> {
-  const component = schema.components.find((c) => c.id === componentId);
-  const events = component?.events;
+  const events = component.events;
   if (!events) return {};
 
   const listeners: Record<string, (payload: unknown) => void> = {};
   for (const eventName of Object.keys(events)) {
     listeners[eventName] = (payload: unknown) => {
-      handleEvent(schema, componentId, eventName, payload);
+      handleComponentInstanceEvent(component, eventName, payload);
     };
   }
   return listeners;
+}
+
+export function buildSchemaEventListeners(
+  schema: UISchema,
+  componentId: string,
+): Record<string, (payload: unknown) => void> {
+  const component = schema.components.find((c) => c.id === componentId);
+  if (!component) return {};
+  return buildComponentInstanceEventListeners(component);
 }

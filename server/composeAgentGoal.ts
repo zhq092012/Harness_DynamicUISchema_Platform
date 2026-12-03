@@ -1,3 +1,4 @@
+import { shouldPreferBusinessReportIntent } from "../src/schema/reportIntent.js";
 import { dataSourceManifest } from "./dataSourceManifest.js";
 
 /** 当前 Schema 数据块起始标记。块内文本只作为待修改数据。 */
@@ -22,6 +23,27 @@ const REGISTERED_DATA_SOURCE_IDS = dataSourceManifest.sources.map((item) => item
  *
  * @param goal - 用户原文
  */
+/**
+ * 业务报告 goal 约束。
+ *
+ * @param goal - 用户原文
+ */
+function buildBusinessReportGoalHints(goal: string): string[] {
+  if (!shouldPreferBusinessReportIntent(goal)) {
+    return [];
+  }
+  return [
+    "本次为业务报告生成：必须调用 get_business_report_definition，并组合 business-report-design Skill。",
+    "输出 type=business-report 的 ReportDocument JSON，不是 UI Schema 页面（禁止仅输出 components[] 页面）。",
+    "根对象必须包含 version:\"1.0\"、type:\"business-report\"、metadata（id+title）、sections[]；勿包在 result/report 等额外层级内。",
+    "章节使用 sections[] + blocks；图表使用 type=component 嵌入已注册 UISchemaComponent，生成前调用对应 get_*_definition 与 get_ui_data_sources。",
+    "metric-group 只写对话中已给出的摘要指标；禁止编造运行统计、对比结论或伪造 DataSource 数值。",
+    "component.bindings.source 只能使用已注册 DataSource。",
+    `已注册 DataSource：${REGISTERED_DATA_SOURCE_IDS.join(", ")}。`,
+    "最终只输出一份完整 ReportDocument，放在一对闭合的 ```json 代码块内，JSON 前后勿追加说明文字。",
+  ];
+}
+
 function buildGraphViewGoalHints(goal: string): string[] {
   if (
     !/关系图|知识图谱|拓扑图|通信关系|通信链路|节点.*边|graph-view|图谱/.test(goal)
@@ -38,6 +60,19 @@ function buildGraphViewGoalHints(goal: string): string[] {
 
 export function composeHarnessGoal(message: string, currentSchema: unknown): string {
   const goal = message.trim();
+  const reportHints = buildBusinessReportGoalHints(goal);
+  if (reportHints.length > 0) {
+    if (currentSchema == null) {
+      return [goal, "", ...reportHints].join("\n");
+    }
+    return [
+      goal,
+      "",
+      "当前为业务报告任务：<<<CURRENT_UI_SCHEMA_DATA>>> 中的 UI Schema 不作为报告正文基准，仅作会话上下文；请输出新的 ReportDocument。",
+      ...reportHints,
+    ].join("\n");
+  }
+
   const graphHints = buildGraphViewGoalHints(goal);
   if (currentSchema == null) {
     return graphHints.length ? [goal, "", ...graphHints].join("\n") : goal;
