@@ -17,9 +17,31 @@ const REGISTERED_DATA_SOURCE_IDS = dataSourceManifest.sources.map((item) => item
  * @param currentSchema - 前端当前生效的 Schema；没有时只发送用户原文
  * @returns goal 文本
  */
+/**
+ * graph-view 相关 goal 约束（有无 currentSchema 均附加）。
+ *
+ * @param goal - 用户原文
+ */
+function buildGraphViewGoalHints(goal: string): string[] {
+  if (
+    !/关系图|知识图谱|拓扑图|通信关系|通信链路|节点.*边|graph-view|图谱/.test(goal)
+  ) {
+    return [];
+  }
+  return [
+    "本次为关系图谱：必须调用 get_graph_view_definition。",
+    "生成 type=graph-view；bindings.data→satelliteTopologyGraph.graph；node-click→selectGraphNode（args.id 使用 $event.nodeId）；选中高亮需 bindings.selectedNodeId→uiState.selectedGraphNodeId。",
+    "layout 仅 force|hierarchy|grid|circular；不要内联完整 nodes/edges 大 JSON，优先 bindings。",
+    "最终只输出一份完整 UI Schema，放在一对闭合的 ```json 代码块内，JSON 前后勿追加说明文字。",
+  ];
+}
+
 export function composeHarnessGoal(message: string, currentSchema: unknown): string {
   const goal = message.trim();
-  if (currentSchema == null) return goal;
+  const graphHints = buildGraphViewGoalHints(goal);
+  if (currentSchema == null) {
+    return graphHints.length ? [goal, "", ...graphHints].join("\n") : goal;
+  }
 
   let json = "";
   try {
@@ -54,6 +76,8 @@ export function composeHarnessGoal(message: string, currentSchema: unknown): str
       "必须调用 get_bar_chart_definition 确认 orientation: vertical | horizontal。",
     );
   }
+
+  hints.push(...graphHints);
 
   if (
     /监视区域|管控区域|禁飞|显示区域|区域填充|多边形区域|点击区域|区域高亮|区域名称|选中区域/.test(

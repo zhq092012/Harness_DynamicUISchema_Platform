@@ -168,7 +168,7 @@ const POLYGON_GEOMETRY_FILTER = [
 export function buildBusinessRegionLabelFilter(): SymbolLayerSpecification["filter"] {
   return [
     "all",
-    [...POLYGON_GEOMETRY_FILTER],
+    ["in", ["geometry-type"], ["literal", ["Polygon", "MultiPolygon"]]],
     ["!=", ["get", "showLabel"], false],
   ];
 }

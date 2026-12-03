@@ -33,6 +33,13 @@ const selectRegionParams = z.object({
   id: z.string().min(1, "id 不能为空"),
 });
 
+/** selectGraphNode 参数 */
+const selectGraphNodeParams = z.object({
+  id: z.string().min(1, "id 不能为空"),
+});
+
+const clearGraphNodeSelectionParams = z.object({});
+
 const clearRegionSelectionParams = z.object({});
 
 /** setSimulationTime 参数 */
@@ -97,6 +104,19 @@ export const actionRegistry: Record<string, ActionDefinition> = {
     schema: clearRegionSelectionParams,
     execute(_params: unknown) {
       uiState.selectedRegionId = null;
+    },
+  },
+  selectGraphNode: {
+    schema: selectGraphNodeParams,
+    execute(params: unknown) {
+      const { id } = params as z.infer<typeof selectGraphNodeParams>;
+      uiState.selectedGraphNodeId = id;
+    },
+  },
+  clearGraphNodeSelection: {
+    schema: clearGraphNodeSelectionParams,
+    execute(_params: unknown) {
+      uiState.selectedGraphNodeId = null;
     },
   },
   playSimulation: {

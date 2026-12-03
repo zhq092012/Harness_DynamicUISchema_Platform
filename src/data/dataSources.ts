@@ -8,6 +8,7 @@ import {
   satelliteView,
   mapLayerState,
   satelliteMapData,
+  satelliteTopologyGraph,
   uiState,
 } from "@/data/mockData";
 import { simulationMapView, simulationState } from "@/data/simulationState";
@@ -41,6 +42,7 @@ export const dataSourceRegistry: Record<string, object> = {
   satelliteView,
   simulationState,
   simulationMapView,
+  satelliteTopologyGraph,
 };
 
 /**
@@ -88,6 +90,7 @@ const FALLBACK_SOURCE_EXPORTS: Record<string, object> = {
   satelliteView,
   simulationState,
   simulationMapView,
+  satelliteTopologyGraph,
 };
 
 /**

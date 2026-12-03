@@ -856,6 +856,141 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
       },
     ],
   },
+  "graph-view": {
+    type: "graph-view",
+    name: "关系图谱",
+    description:
+      "基于 AntV G6 的节点/边关系图；data 必须为 { nodes, edges }；仅开放 Manifest 定义的 Props / Events",
+    props: {
+      title: {
+        type: "string",
+        required: false,
+        bindable: false,
+        description: "标题",
+      },
+      height: {
+        type: "number",
+        required: false,
+        bindable: false,
+        description: "画布高度（px），默认 480",
+      },
+      data: {
+        type: "object",
+        required: true,
+        bindable: true,
+        description: "nodes + edges 图谱协议数据",
+      },
+      layout: {
+        type: "string",
+        required: false,
+        bindable: false,
+        enum: ["force", "hierarchy", "grid", "circular"],
+        description: "布局类型，默认 force",
+      },
+      fitView: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "渲染后适应画布",
+      },
+      showNodeLabels: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "显示节点名称",
+      },
+      showEdgeLabels: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "显示边标签",
+      },
+      showToolbar: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "显示缩放工具条",
+      },
+      showLegend: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "显示节点类型图例",
+      },
+      selectable: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "允许节点选择高亮",
+      },
+      draggable: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "允许拖拽画布/节点",
+      },
+      zoomable: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "允许缩放画布",
+      },
+      selectedNodeId: {
+        type: "string|null",
+        required: false,
+        bindable: true,
+        description: "选中节点 id，绑定 uiState.selectedGraphNodeId",
+      },
+    },
+    events: {
+      "node-click": {
+        description: "点击节点",
+        payload: {
+          nodeId: "string",
+          label: "string",
+          type: "string",
+          data: "object",
+        },
+      },
+      "edge-click": {
+        description: "点击边",
+        payload: {
+          edgeId: "string",
+          source: "string",
+          target: "string",
+          type: "string",
+          data: "object",
+        },
+      },
+    },
+    examples: [
+      {
+        props: {
+          title: "卫星通信关系图",
+          height: 520,
+          layout: "force",
+          fitView: true,
+          showNodeLabels: true,
+          showEdgeLabels: true,
+          showToolbar: true,
+          showLegend: true,
+          selectable: true,
+          draggable: true,
+          zoomable: true,
+        },
+        bindings: {
+          data: { source: "satelliteTopologyGraph", path: "graph" },
+          selectedNodeId: { source: "uiState", path: "selectedGraphNodeId" },
+        },
+        events: {
+          "node-click": {
+            action: "selectGraphNode",
+            args: { id: "$event.nodeId" },
+          },
+        },
+      },
+    ],
+  },
 };
 
 /** 已注册的组件 type 列表 */

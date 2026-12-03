@@ -1,4 +1,8 @@
 import type { FeatureCollection } from "geojson";
+import {
+  cloneGraphViewDataSnapshot,
+  normalizeGraphViewData,
+} from "@/services/graphViewData";
 import { computed, toRaw, type ComputedRef } from "vue";
 import { getDataSource } from "@/data/dataSources";
 import {
@@ -127,14 +131,24 @@ function cloneFeatureCollectionSnapshot(
 
 /**
  * map-2d.geojson / map-2d.tracks 每次绑定传递新快照，确保 MapLibre setData 感知变更。
+ * graph-view 的 data 单独规范化为图谱结构；bar-chart / data-table 等仍保留数组/行对象。
  *
+ * @param componentType - Schema 组件 type
  * @param propKey - 组件 Prop 名
  * @param value - DataSource 读出的值
  */
-function cloneBoundValueForProps(propKey: string, value: unknown): unknown {
+function cloneBoundValueForProps(
+  componentType: string,
+  propKey: string,
+  value: unknown,
+): unknown {
   if (propKey === "geojson" || propKey === "tracks" || propKey === "regions") {
     const cloned = cloneFeatureCollectionSnapshot(propKey, value);
     if (cloned) return cloned;
+  }
+  if (propKey === "data" && componentType === "graph-view") {
+    const normalized = normalizeGraphViewData(value);
+    return cloneGraphViewDataSnapshot(normalized);
   }
   return trackDeepReactive(value);
 }
@@ -207,7 +221,7 @@ export function mergeBoundProps(
     }
 
     void trackDeepReactive(read.value);
-    merged[propKey] = cloneBoundValueForProps(propKey, read.value);
+    merged[propKey] = cloneBoundValueForProps(type, propKey, read.value);
   }
 
   return { props: merged, errors };

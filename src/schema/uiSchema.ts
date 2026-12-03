@@ -833,4 +833,45 @@ export const MAP_2D_REGIONS_UI_SCHEMA_JSON = JSON.stringify(
   2,
 );
 
+/** 卫星通信拓扑图谱（graph-view + 节点点击联动） */
+export const GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "卫星通信关系图",
+  components: [
+    {
+      id: "satellite-topology",
+      type: "graph-view",
+      props: {
+        title: "卫星与地面站通信关系",
+        height: 520,
+        layout: "force",
+        fitView: true,
+        showNodeLabels: true,
+        showEdgeLabels: true,
+        showToolbar: true,
+        showLegend: true,
+        selectable: true,
+        draggable: true,
+        zoomable: true,
+      },
+      bindings: {
+        data: { source: "satelliteTopologyGraph", path: "graph" },
+        selectedNodeId: { source: "uiState", path: "selectedGraphNodeId" },
+      },
+      events: {
+        "node-click": {
+          action: "selectGraphNode",
+          args: { id: "$event.nodeId" },
+        },
+      },
+    },
+  ],
+};
+
+export const GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA_JSON = JSON.stringify(
+  GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA,
+  null,
+  2,
+);
+
 export { metricCardStatusSchema };

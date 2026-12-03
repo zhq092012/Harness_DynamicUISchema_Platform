@@ -63,6 +63,7 @@ import {
   syncWorldAdminLayerStyle,
   type WorldLayerStyleProps,
 } from "@/services/mapWorldAdminLayers";
+import { useFullscreenPanel } from "@/composables/useFullscreenPanel";
 
 setWorkerUrl(maplibreWorkerUrl);
 
@@ -166,8 +167,23 @@ const emit = defineEmits<{
   ];
 }>();
 
+/** 组件根节点（全屏目标） */
+const panelRoot = ref<HTMLElement | null>(null);
+
 /** 地图 DOM 容器 */
 const mapRoot = ref<HTMLDivElement | null>(null);
+
+const { isFullscreen, toggleFullscreen } = useFullscreenPanel(panelRoot, () => {
+  mapInstance.value?.resize();
+});
+
+/** 全屏时占满视口，否则使用 Schema height */
+const canvasHeightPx = computed(() => {
+  if (isFullscreen.value) {
+    return Math.max(320, window.innerHeight - 96);
+  }
+  return props.height;
+});
 
 /** MapLibre 实例（避免深层响应式） */
 const mapInstance = shallowRef<Map | null>(null);
@@ -521,7 +537,6 @@ function unbindBusinessRegionPointer(map: Map): void {
 
 function unbindBusinessPointPointer(map: Map): void {
   for (const layerId of [BUSINESS_POINT_LAYER_ID, BUSINESS_POINT_LABEL_LAYER_ID]) {
-    map.off("click", layerId, onBusinessPointClick);
     map.off("mouseenter", layerId, onBusinessPointMouseEnter);
     map.off("mouseleave", layerId, onBusinessPointMouseLeave);
   }
@@ -727,6 +742,11 @@ watch(
   },
 );
 
+watch(canvasHeightPx, async () => {
+  await nextTick();
+  mapInstance.value?.resize();
+});
+
 watch(
   worldLayerStyle,
   (style) => {
@@ -819,17 +839,29 @@ watch(
 </script>
 
 <template>
-  <article class="map-2d">
+  <article
+    ref="panelRoot"
+    class="map-2d"
+    :class="{ 'map-2d--fullscreen': isFullscreen }"
+  >
     <header class="map-2d__header">
       <h3 class="map-2d__title">{{ title }}</h3>
       <p v-if="headerStatusText" class="map-2d__status" role="status">
         {{ headerStatusText }}
       </p>
+      <button
+        type="button"
+        class="map-2d__fullscreen-btn"
+        :aria-pressed="isFullscreen"
+        @click="toggleFullscreen"
+      >
+        {{ isFullscreen ? "退出全屏" : "全屏" }}
+      </button>
     </header>
     <div
       ref="mapRoot"
       class="map-2d__canvas"
-      :style="{ height: `${height}px` }"
+      :style="{ height: `${canvasHeightPx}px` }"
       role="application"
       :aria-label="`${title} 离线栅格地图`"
     />
@@ -849,12 +881,43 @@ watch(
   box-sizing: border-box;
 }
 
+.map-2d--fullscreen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.map-2d--fullscreen .map-2d__canvas {
+  flex: 1;
+  min-height: 0;
+}
+
 .map-2d__header {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 8px 16px;
   margin-bottom: 8px;
+}
+
+.map-2d__fullscreen-btn {
+  margin-left: auto;
+  font-size: 12px;
+  line-height: 20px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid #d9d9d9;
+  background: #fff;
+  color: rgba(0, 0, 0, 0.88);
+  cursor: pointer;
+}
+
+.map-2d__fullscreen-btn:hover {
+  border-color: #1677ff;
+  color: #1677ff;
 }
 
 .map-2d__title {

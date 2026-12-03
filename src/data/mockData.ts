@@ -68,6 +68,8 @@ export const uiState = reactive({
   selectedSatelliteId: null as string | null,
   /** 当前选中监视区域 id（与卫星选中独立） */
   selectedRegionId: null as string | null,
+  /** 当前选中图谱节点 id */
+  selectedGraphNodeId: null as string | null,
 });
 
 /**
@@ -400,6 +402,100 @@ export const satelliteMapData = reactive({
         },
       },
     ],
+  },
+});
+
+/** 图谱节点 Mock（satelliteTopologyGraph.nodes） */
+const SATELLITE_TOPOLOGY_GRAPH_NODES = [
+  {
+    id: "sat-001",
+    label: "侦察卫星",
+    type: "satellite",
+    style: { fill: "#1677ff" },
+    data: { status: "active", role: "recon" },
+  },
+  {
+    id: "sat-002",
+    label: "通信卫星",
+    type: "satellite",
+    style: { fill: "#1677ff" },
+    data: { status: "active", role: "relay" },
+  },
+  {
+    id: "station-001",
+    label: "北京地面站",
+    type: "ground-station",
+    style: { fill: "#52c41a" },
+    data: { status: "online" },
+  },
+  {
+    id: "station-002",
+    label: "天津测控站",
+    type: "ground-station",
+    style: { fill: "#52c41a" },
+    data: { status: "online" },
+  },
+  {
+    id: "dc-001",
+    label: "态势数据中心",
+    type: "data-center",
+    style: { fill: "#722ed1" },
+    data: { status: "healthy", tier: "primary" },
+  },
+];
+
+/** 图谱边 Mock（satelliteTopologyGraph.edges） */
+const SATELLITE_TOPOLOGY_GRAPH_EDGES = [
+  {
+    id: "link-001",
+    source: "sat-001",
+    target: "station-001",
+    label: "测控链路",
+    type: "telemetry",
+    directed: true,
+  },
+  {
+    id: "link-002",
+    source: "sat-002",
+    target: "station-002",
+    label: "通信链路",
+    type: "communication",
+    directed: true,
+  },
+  {
+    id: "link-003",
+    source: "station-001",
+    target: "dc-001",
+    label: "数据回传",
+    type: "data-pipe",
+    directed: true,
+  },
+  {
+    id: "link-004",
+    source: "station-002",
+    target: "dc-001",
+    label: "数据回传",
+    type: "data-pipe",
+    directed: true,
+  },
+  {
+    id: "link-005",
+    source: "sat-001",
+    target: "sat-002",
+    label: "星间链路",
+    type: "inter-satellite",
+    directed: false,
+  },
+];
+
+/**
+ * 卫星—地面站—数据中心关系图谱 Mock（graph-view 默认数据源）。
+ */
+export const satelliteTopologyGraph = reactive({
+  nodes: [...SATELLITE_TOPOLOGY_GRAPH_NODES],
+  edges: [...SATELLITE_TOPOLOGY_GRAPH_EDGES],
+  get graph(): { nodes: typeof SATELLITE_TOPOLOGY_GRAPH_NODES; edges: typeof SATELLITE_TOPOLOGY_GRAPH_EDGES } {
+    return { nodes: satelliteTopologyGraph.nodes, edges: satelliteTopologyGraph.edges };
   },
 });
 

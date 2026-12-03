@@ -27,6 +27,7 @@
 - get_line_chart_definition
 - get_data_table_definition
 - get_map_2d_definition
+- get_graph_view_definition
 - get_simulation_timeline_definition
 - get_time_slider_definition
 
@@ -66,6 +67,9 @@
 用户需要二维地图：
 调用 get_map_2d_definition。
 
+用户需要关系图谱 / 知识图谱 / 节点边网络图：
+调用 get_graph_view_definition。
+
 用户需要动态轨迹时间轴（播放、暂停、倍速、拖动时间）：
 调用 get_simulation_timeline_definition，并调用 get_map_2d_definition 与 get_ui_data_sources。
 
@@ -95,8 +99,17 @@
 - 时间序列变化：LineChart
 - 多条记录：DataTable
 - 地理空间数据：Map2D
+- 节点关系 / 通信链路 / 知识图谱：graph-view
 
 只能使用已注册的组件。
+
+### graph-view 规则（摘要）
+
+1. 必绑 `data`（对象 `{ nodes, edges }`）；推荐 `satelliteTopologyGraph.graph`。
+2. `layout` 仅 `force | hierarchy | grid | circular`。
+3. 节点点击 → `node-click` → Action `selectGraphNode`（`args.id: "$event.nodeId"`）；选中高亮需绑定 `selectedNodeId` → `uiState.selectedGraphNodeId`。
+4. 不要内联整页 nodes/edges 到 Schema，优先 bindings。
+5. 节点/边协议字段见 get_graph_view_definition；禁止虚构 Props。
 
 组件 type、Props、Events 必须以 Manifest 返回内容为准。
 

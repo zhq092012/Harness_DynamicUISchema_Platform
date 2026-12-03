@@ -656,6 +656,102 @@ export const simulationTimelineManifest: ComponentManifest = {
   ],
 };
 
+export const graphViewManifest: ComponentManifest = {
+  type: "graph-view",
+  name: "关系图谱",
+  description:
+    "基于 AntV G6 的节点/边关系图；data 为 { nodes, edges }；不暴露 G6 底层 API",
+  props: {
+    title: { type: "string", required: false, bindable: false, description: "标题" },
+    height: {
+      type: "number",
+      required: false,
+      bindable: false,
+      description: "画布高度（px），默认 480",
+    },
+    data: {
+      type: "object",
+      required: true,
+      bindable: true,
+      description: "nodes + edges 图谱数据",
+    },
+    layout: {
+      type: "string",
+      required: false,
+      bindable: false,
+      description: "布局",
+      enum: ["force", "hierarchy", "grid", "circular"],
+    },
+    fitView: {
+      type: "boolean",
+      required: false,
+      bindable: false,
+      description: "是否适应画布",
+    },
+    showNodeLabels: { type: "boolean", required: false, bindable: false },
+    showEdgeLabels: { type: "boolean", required: false, bindable: false },
+    showToolbar: { type: "boolean", required: false, bindable: false },
+    showLegend: { type: "boolean", required: false, bindable: false },
+    selectable: { type: "boolean", required: false, bindable: false },
+    draggable: { type: "boolean", required: false, bindable: false },
+    zoomable: { type: "boolean", required: false, bindable: false },
+    selectedNodeId: {
+      type: "string|null",
+      required: false,
+      bindable: true,
+      description: "选中节点 id → uiState.selectedGraphNodeId",
+    },
+  },
+  events: {
+    "node-click": {
+      description: "点击节点",
+      payload: {
+        nodeId: "string",
+        label: "string",
+        type: "string",
+        data: "object",
+      },
+    },
+    "edge-click": {
+      description: "点击边",
+      payload: {
+        edgeId: "string",
+        source: "string",
+        target: "string",
+        type: "string",
+        data: "object",
+      },
+    },
+  },
+  examples: [
+    {
+      props: {
+        title: "卫星通信关系图",
+        height: 520,
+        layout: "force",
+        fitView: true,
+        showNodeLabels: true,
+        showEdgeLabels: true,
+        showToolbar: true,
+        showLegend: true,
+        selectable: true,
+        draggable: true,
+        zoomable: true,
+      },
+      bindings: {
+        data: { source: "satelliteTopologyGraph", path: "graph" },
+        selectedNodeId: { source: "uiState", path: "selectedGraphNodeId" },
+      },
+      events: {
+        "node-click": {
+          action: "selectGraphNode",
+          args: { id: "$event.nodeId" },
+        },
+      },
+    },
+  ],
+};
+
 export const componentManifestByType: Record<string, ComponentManifest> = {
   "metric-card": metricCardManifest,
   "bar-chart": barChartManifest,
@@ -663,6 +759,7 @@ export const componentManifestByType: Record<string, ComponentManifest> = {
   "line-chart": lineChartManifest,
   "data-table": dataTableManifest,
   "map-2d": map2dManifest,
+  "graph-view": graphViewManifest,
   "simulation-timeline": simulationTimelineManifest,
   "time-slider": timeSliderManifest,
 };

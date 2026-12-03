@@ -37,6 +37,10 @@ import {
   type AgentSchemaCommitDiagnostics,
 } from "@/schema/schemaIncrementalCommit";
 import { repairFromBaselineIntentOnly } from "@/schema/schemaRepairEngine";
+import {
+  buildGraphViewOnlyPageSchema,
+  shouldPreferGraphViewIntent,
+} from "@/schema/schemaGraphViewRepair";
 import { collectSemanticsErrorsByComponent } from "@/schema/schemaValidator";
 import {
   DEFAULT_UI_SCHEMA_JSON,
@@ -51,6 +55,7 @@ import {
   MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA_JSON,
   MAP_2D_SATELLITE_UI_SCHEMA_JSON,
   MAP_2D_LINKAGE_UI_SCHEMA_JSON,
+  GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA_JSON,
   PIE_CHART_DONUT_UI_SCHEMA_JSON,
   PIE_CHART_TEST_UI_SCHEMA_JSON,
   parseUiSchema,
@@ -197,30 +202,60 @@ function commitSchema(next: UISchema): void {
 }
 
 /**
- * 将编辑器内容解析并应用到渲染区。
+ * 解析左侧 Schema 文本并写入渲染区。
  *
- * @param applyToView - 是否写入 activeSchema
+ * @param applyToView - 是否更新 activeSchema
+ * @returns 最近一次 parseUiSchema 结果
  */
-function applySchemaFromText(applyToView = true): void {
+function applySchemaFromText(applyToView = true): ParseUiSchemaResult {
   const result = parseUiSchema(schemaText.value);
   lastParseResult.value = result;
   schemaLegacyWarnings.value = [];
 
   if (result.success && applyToView) {
     commitSchema(result.data);
-    return;
+    return result;
   }
 
   if (!result.success && applyToView && schemaText.value.trim()) {
     const structured = parseUiSchemaStructure(schemaText.value);
     if (structured.success) {
       const legacy = Object.values(collectSemanticsErrorsByComponent(structured.data)).flat();
-      if (legacy.length > 0) {
-        schemaLegacyWarnings.value = legacy;
-        commitSchema(structured.data);
-      }
+      schemaLegacyWarnings.value = legacy;
+      commitSchema(structured.data);
     }
   }
+  return result;
+}
+
+/**
+ * Agent 增量提交失败时，若整页 Schema 合法则仍渲染（避免左侧有 JSON、右侧空白）。
+ *
+ * @param agentSchemaText - Agent 返回的 JSON 文本
+ * @param commitErrors - 增量提交错误
+ */
+function tryRenderFullAgentSchema(
+  agentSchemaText: string,
+  commitErrors: string[],
+): boolean {
+  const full = parseUiSchema(agentSchemaText);
+  lastParseResult.value = full;
+  if (!full.success) {
+    return false;
+  }
+  schemaText.value = agentSchemaText;
+  schemaAdvancedEdit.value = false;
+  lastGoodSchemaText.value = agentSchemaText;
+  schemaLegacyWarnings.value = commitErrors;
+  commitSchema(full.data);
+  generateStatus.value = "success";
+  agentStatusMessage.value = [
+    "增量提交未通过，但 Agent Schema 整页校验通过，已渲染。",
+    commitErrors.length ? `原因：${commitErrors.join("；")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return true;
 }
 
 /** 用户点击「渲染」 */
@@ -345,6 +380,14 @@ function onLoadMapLinkageSchema(): void {
   syncMapFormFromSchema();
   syncMapGeoFormFromMock();
   agentStatusMessage.value = "已加载地图与表格联动 Schema";
+}
+
+/** graph-view 卫星通信拓扑 Schema */
+function onLoadGraphViewSchema(): void {
+  schemaText.value = GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA_JSON;
+  lastGoodSchemaText.value = GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA_JSON;
+  applySchemaFromText(true);
+  agentStatusMessage.value = "已加载卫星通信关系图谱（graph-view）";
 }
 
 /**
@@ -929,6 +972,18 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
         agentStatusMessage.value = [extractError, ...fallback.warnings].join("；");
         return;
       }
+    } else if (shouldPreferGraphViewIntent(message)) {
+      const preset = buildGraphViewOnlyPageSchema();
+      const committedSchemaText = JSON.stringify(preset, null, 2);
+      schemaText.value = committedSchemaText;
+      lastGoodSchemaText.value = committedSchemaText;
+      commitSchema(preset);
+      generateStatus.value = "success";
+      agentStatusMessage.value = [
+        extractError,
+        "Agent 返回无法解析为 UI Schema，已加载预设「卫星通信关系图」（graph-view）。",
+      ].join("；");
+      return;
     }
 
     rejectedAgentSchemaText.value = "";
@@ -950,6 +1005,10 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
 
   if (!commitResult.ok || !commitResult.data) {
     rejectedAgentSchemaText.value = result.uiSchemaText;
+    if (tryRenderFullAgentSchema(result.uiSchemaText, commitResult.errors)) {
+      rejectedAgentSchemaText.value = "";
+      return;
+    }
     schemaText.value = lastGoodSchemaText.value;
     applySchemaFromText(true);
     generateStatus.value = "error";
@@ -1030,6 +1089,10 @@ onMounted(async () => {
     applyLocalConversationState(active, currentConversationTitle.value);
     await loadConversationDetail(active);
   }
+  // HMR 或会话状态不同步时：左侧有 JSON 但未写入 activeSchema
+  if (schemaText.value.trim() && !activeSchema.value) {
+    applySchemaFromText(true);
+  }
 });
 
 /**
@@ -1038,11 +1101,7 @@ onMounted(async () => {
 watch(schemaText, () => {
   if (debounceTimer) clearTimeout(debounceTimer);
   debounceTimer = setTimeout(() => {
-    const result = parseUiSchema(schemaText.value);
-    lastParseResult.value = result;
-    if (result.success) {
-      commitSchema(result.data);
-    }
+    applySchemaFromText(true);
   }, 400);
 });
 
@@ -1255,6 +1314,7 @@ function onPresetMockUpdate(): void {
         <button type="button" class="app__btn" @click="onLoadMapWorldBoundarySchema">国界场景B（仅线）</button>
         <button type="button" class="app__btn" @click="onLoadMapWorldRasterOnlySchema">国界场景C（纯底图）</button>
         <button type="button" class="app__btn" @click="onLoadMapSatelliteSchema">卫星态势地图</button>
+        <button type="button" class="app__btn" @click="onLoadGraphViewSchema">通信关系图谱</button>
         <button type="button" class="app__btn" @click="onLoadMapLinkageSchema">地图表格联动</button>
         <button type="button" class="app__btn" @click="onClearSatelliteSelection">清除卫星选中</button>
       </div>
@@ -1301,6 +1361,12 @@ function onPresetMockUpdate(): void {
         />
         <div class="app__actions">
           <button type="button" class="app__btn" @click="onRenderClick">重新校验并渲染</button>
+          <p
+            v-if="schemaText.trim() && componentCount === 0"
+            class="app__schema-hint"
+          >
+            左侧已有 Schema 但未进入渲染区：请点「重新校验并渲染」，或勾选「高级：手动编辑 JSON」后保存。
+          </p>
         </div>
 
         <div class="app__mock" aria-label="Mock DataSource 编辑">
@@ -1864,6 +1930,13 @@ code {
 .app__ok {
   color: #15803d;
   font-weight: 500;
+}
+
+.app__schema-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #b45309;
+  line-height: 1.4;
 }
 
 .app__err {

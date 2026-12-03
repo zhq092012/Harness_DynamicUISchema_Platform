@@ -5,6 +5,7 @@ import MetricCard from "@/components/MetricCard.vue";
 import LineChart from "@/components/LineChart.vue";
 import PieChart from "@/components/PieChart.vue";
 import Map2D from "@/components/Map2D.vue";
+import GraphView from "@/components/GraphView.vue";
 import SimulationTimeline from "@/components/SimulationTimeline.vue";
 import { componentCatalog } from "@/manifests/componentCatalog";
 
@@ -55,6 +56,11 @@ export const componentRegistry: Record<string, HarnessComponentRegistration> = {
     name: "二维地图",
     component: Map2D,
   },
+  "graph-view": {
+    type: "graph-view",
+    name: "关系图谱",
+    component: GraphView,
+  },
   "simulation-timeline": {
     type: "simulation-timeline",
     name: "仿真时间轴",
@@ -74,6 +80,7 @@ export const fullWidthComponentTypes = new Set([
   "line-chart",
   "data-table",
   "map-2d",
+  "graph-view",
   "simulation-timeline",
   "time-slider",
 ]);

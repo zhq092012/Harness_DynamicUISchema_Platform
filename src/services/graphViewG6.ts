@@ -1,0 +1,226 @@
+import type { GraphData, EdgeData, NodeData } from "@antv/g6";
+import {
+  buildG6LayoutOptions,
+  resolveGraphNodeFill,
+} from "@/services/graphViewData";
+import { GRAPH_VIEW_THEME } from "@/services/graphViewTheme";
+import type {
+  GraphViewData,
+  GraphViewLayout,
+  GraphViewNode,
+  GraphViewEdge,
+} from "@/types/graphViewData";
+
+/**
+ * GraphView 显示控制（与 Props 子集一致）。
+ */
+export interface GraphViewDisplayOptions {
+  showNodeLabels: boolean;
+  showEdgeLabels: boolean;
+}
+
+/**
+ * 将 Harness 节点转为 G6 NodeData（业务 data 放在 data 字段，非 G6 实例）。
+ *
+ * @param node - 协议节点
+ * @param display - 标签显隐
+ */
+function toG6Node(node: GraphViewNode, display: GraphViewDisplayOptions): NodeData {
+  const fill = node.style?.fill ?? resolveGraphNodeFill(node.type);
+  const size = node.style?.size ?? GRAPH_VIEW_THEME.nodeSize;
+  return {
+    id: node.id,
+    type: "circle",
+    style: {
+      size,
+      fill,
+      stroke: node.style?.stroke ?? GRAPH_VIEW_THEME.nodeStroke,
+      lineWidth: node.style?.stroke ? 1 : GRAPH_VIEW_THEME.nodeLineWidth,
+      labelText: display.showNodeLabels ? node.label : "",
+      labelFill: GRAPH_VIEW_THEME.nodeLabelFill,
+      labelFontSize: GRAPH_VIEW_THEME.nodeLabelFontSize,
+      labelFontFamily: GRAPH_VIEW_THEME.fontFamily,
+      labelPlacement: "bottom",
+      labelOffsetY: GRAPH_VIEW_THEME.nodeLabelOffsetY,
+      labelMaxWidth: GRAPH_VIEW_THEME.nodeLabelMaxWidth,
+      labelWordWrap: true,
+      labelBackground: false,
+    },
+    data: {
+      harnessLabel: node.label,
+      harnessType: node.type ?? "",
+      harnessPayload: node.data ?? {},
+    },
+  };
+}
+
+/**
+ * 将 Harness 边转为 G6 EdgeData。
+ *
+ * @param edge - 协议边
+ * @param display - 标签显隐
+ */
+function toG6Edge(edge: GraphViewEdge, display: GraphViewDisplayOptions): EdgeData {
+  const stroke = edge.style?.stroke ?? GRAPH_VIEW_THEME.edgeStroke;
+  const lineWidth = edge.style?.lineWidth ?? GRAPH_VIEW_THEME.edgeLineWidth;
+  return {
+    id: edge.id,
+    source: edge.source,
+    target: edge.target,
+    style: {
+      stroke,
+      lineWidth,
+      halo: false,
+      endArrow: edge.directed !== false,
+      labelText: display.showEdgeLabels && edge.label ? edge.label : "",
+      labelFill: GRAPH_VIEW_THEME.edgeLabelFill,
+      labelFontSize: GRAPH_VIEW_THEME.edgeLabelFontSize,
+      labelFontFamily: GRAPH_VIEW_THEME.fontFamily,
+      labelPlacement: "center",
+      labelAutoRotate: true,
+      labelOffsetX: 0,
+      labelOffsetY: GRAPH_VIEW_THEME.edgeLabelOffsetY,
+      labelBackground: true,
+      labelBackgroundFill: "#ffffff",
+      labelBackgroundOpacity: 0.92,
+      labelBackgroundPadding: [2, 4, 2, 4] as [number, number, number, number],
+      labelBackgroundLineWidth: 0,
+    },
+    data: {
+      harnessType: edge.type ?? "",
+      harnessDirected: edge.directed !== false,
+      harnessPayload: edge.data ?? {},
+    },
+  };
+}
+
+/**
+ * Harness graph-view 数据 → G6 GraphData。
+ *
+ * @param data - 规范化图谱
+ * @param display - 显示选项
+ */
+export function toG6GraphData(
+  data: GraphViewData,
+  display: GraphViewDisplayOptions,
+): GraphData {
+  return {
+    nodes: data.nodes.map((node) => toG6Node(node, display)),
+    edges: data.edges.map((edge) => toG6Edge(edge, display)),
+  };
+}
+
+/**
+ * 构建 G6 Graph 初始化选项中的 node/edge 状态样式。
+ */
+export function graphViewG6ElementOptions(): {
+  node: Record<string, unknown>;
+  edge: Record<string, unknown>;
+} {
+  return {
+    node: {
+      state: {
+        selected: {
+          stroke: GRAPH_VIEW_THEME.selectedStroke,
+          lineWidth: GRAPH_VIEW_THEME.selectedLineWidth,
+          halo: true,
+          haloStroke: GRAPH_VIEW_THEME.selectedStroke,
+          haloLineWidth: 12,
+          haloStrokeOpacity: 0.15,
+          labelFontSize: GRAPH_VIEW_THEME.nodeLabelFontSize,
+          labelFontWeight: 600,
+        },
+        inactive: {
+          fillOpacity: GRAPH_VIEW_THEME.inactiveNodeOpacity,
+          strokeOpacity: GRAPH_VIEW_THEME.inactiveNodeOpacity,
+          labelFillOpacity: GRAPH_VIEW_THEME.inactiveNodeOpacity,
+        },
+      },
+    },
+    edge: {
+      style: {
+        halo: false,
+      },
+      state: {
+        selected: {
+          halo: false,
+          stroke: GRAPH_VIEW_THEME.selectedStroke,
+          lineWidth: GRAPH_VIEW_THEME.edgeSelectedLineWidth,
+        },
+        inactive: {
+          halo: false,
+          strokeOpacity: 0.12,
+          labelFillOpacity: 0.25,
+        },
+      },
+    },
+  };
+}
+
+/**
+ * 组合 G6 布局配置。
+ *
+ * @param layout - 布局类型
+ * @param canvas - 画布尺寸
+ */
+export function resolveG6Layout(
+  layout: GraphViewLayout,
+  canvas?: { width: number; height: number },
+): Record<string, unknown> {
+  return buildG6LayoutOptions(layout, canvas);
+}
+
+/**
+ * 根据 G6 节点 data 构造 node-click 事件载荷。
+ *
+ * @param nodeId - 节点 id
+ * @param nodeData - G6 节点 data 字段
+ */
+export function buildGraphNodeClickPayload(
+  nodeId: string,
+  nodeData: Record<string, unknown> | undefined,
+): {
+  nodeId: string;
+  label: string;
+  type: string;
+  data: Record<string, unknown>;
+} {
+  const label =
+    typeof nodeData?.harnessLabel === "string" ? nodeData.harnessLabel : nodeId;
+  const type =
+    typeof nodeData?.harnessType === "string" ? nodeData.harnessType : "";
+  const data =
+    nodeData?.harnessPayload !== null && typeof nodeData?.harnessPayload === "object"
+      ? (nodeData.harnessPayload as Record<string, unknown>)
+      : {};
+  return { nodeId, label, type, data };
+}
+
+/**
+ * 根据 G6 边 data 构造 edge-click 事件载荷。
+ *
+ * @param edgeId - 边 id
+ * @param source - 源
+ * @param target - 目标
+ * @param edgeData - G6 边 data
+ */
+export function buildGraphEdgeClickPayload(
+  edgeId: string,
+  source: string,
+  target: string,
+  edgeData: Record<string, unknown> | undefined,
+): {
+  edgeId: string;
+  source: string;
+  target: string;
+  type: string;
+  data: Record<string, unknown>;
+} {
+  const type =
+    typeof edgeData?.harnessType === "string" ? edgeData.harnessType : "";
+  const data =
+    edgeData?.harnessPayload !== null && typeof edgeData?.harnessPayload === "object"
+      ? (edgeData.harnessPayload as Record<string, unknown>)
+      : {};
+  return { edgeId, source, target, type, data };
+}

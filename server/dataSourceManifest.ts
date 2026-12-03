@@ -47,6 +47,17 @@ export const dataSourceManifest = {
         { path: "selectedType", type: "string|null", bindable: true },
         { path: "selectedSatelliteId", type: "string|null", bindable: true },
         { path: "selectedRegionId", type: "string|null", bindable: true },
+        { path: "selectedGraphNodeId", type: "string|null", bindable: true },
+      ],
+    },
+    {
+      id: "satelliteTopologyGraph",
+      name: "卫星拓扑图谱",
+      description: "GraphView.data（nodes + edges）",
+      fields: [
+        { path: "graph", type: "object", bindable: true },
+        { path: "nodes", type: "array", bindable: true },
+        { path: "edges", type: "array", bindable: true },
       ],
     },
     {

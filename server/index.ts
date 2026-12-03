@@ -76,6 +76,9 @@ registerWorldGeoJsonRoute(app);
 app.get("/api/harness/components/map-2d", (_req, res) =>
   sendComponentManifest("map-2d", res),
 );
+app.get("/api/harness/components/graph-view", (_req, res) =>
+  sendComponentManifest("graph-view", res),
+);
 app.get("/api/harness/components/simulation-timeline", (_req, res) =>
   sendComponentManifest("simulation-timeline", res),
 );
@@ -99,6 +102,7 @@ app.use((req: Request, res: Response) => {
       "GET /api/harness/components/line-chart",
       "GET /api/harness/components/data-table",
       "GET /api/harness/components/map-2d",
+      "GET /api/harness/components/graph-view",
       "GET /api/harness/components/simulation-timeline",
       "GET /api/harness/components/time-slider",
       "GET /offline_tiles/:z/:x/:y",

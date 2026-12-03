@@ -35,6 +35,16 @@ export const actionManifest = {
       params: {},
     },
     {
+      name: "selectGraphNode",
+      description: "设置 uiState.selectedGraphNodeId",
+      params: { id: { type: "string", required: true } },
+    },
+    {
+      name: "clearGraphNodeSelection",
+      description: "清除 selectedGraphNodeId",
+      params: {},
+    },
+    {
       name: "playSimulation",
       description: "开始仿真播放",
       params: {},

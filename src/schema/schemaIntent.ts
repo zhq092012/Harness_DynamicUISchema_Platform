@@ -8,6 +8,10 @@ import {
 import type { AuthorizedOperationPlan, SchemaOperation } from "@/schema/schemaOperation";
 import { buildSatelliteTypePieComponent } from "@/schema/schemaRestorePieRepair";
 import {
+  planGraphViewUpdate,
+  shouldPreferGraphViewIntent,
+} from "@/schema/schemaGraphViewRepair";
+import {
   planRegionMapUpdate,
   shouldPreferRegionMapIntent,
 } from "@/schema/schemaRegionMapRepair";
@@ -37,6 +41,9 @@ export function resolveAuthorizedOperations(
   }
   if (shouldPreferRegionMapIntent(userMessage)) {
     return planRegionMapUpdate(baseline);
+  }
+  if (shouldPreferGraphViewIntent(userMessage)) {
+    return planGraphViewUpdate(baseline);
   }
   return { intent: "unspecified", operations: [] };
 }

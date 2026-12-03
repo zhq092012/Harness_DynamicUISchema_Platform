@@ -92,6 +92,37 @@ export const dataSourceCatalog: DataSourceManifestEntry[] = [
         bindable: true,
         description: "当前选中监视区域 id，对应 Map2D.selectedRegionId",
       },
+      {
+        path: "selectedGraphNodeId",
+        type: "string|null",
+        bindable: true,
+        description: "当前选中图谱节点 id，对应 GraphView.selectedNodeId",
+      },
+    ],
+  },
+  {
+    id: "satelliteTopologyGraph",
+    name: "卫星拓扑图谱",
+    description: "GraphView.data 默认来源：nodes / edges",
+    fields: [
+      {
+        path: "graph",
+        type: "object",
+        bindable: true,
+        description: "完整图谱 { nodes, edges }，推荐绑定 GraphView.data",
+      },
+      {
+        path: "nodes",
+        type: "array",
+        bindable: true,
+        description: "图谱节点数组",
+      },
+      {
+        path: "edges",
+        type: "array",
+        bindable: true,
+        description: "图谱边数组",
+      },
     ],
   },
   {

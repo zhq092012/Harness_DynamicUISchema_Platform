@@ -41,6 +41,18 @@ export const actionCatalog: ActionManifestEntry[] = [
     params: {},
   },
   {
+    name: "selectGraphNode",
+    description: "选中 graph-view 节点（uiState.selectedGraphNodeId）",
+    params: {
+      id: { type: "string", required: true, description: "node-click 载荷 nodeId" },
+    },
+  },
+  {
+    name: "clearGraphNodeSelection",
+    description: "清除 uiState.selectedGraphNodeId",
+    params: {},
+  },
+  {
     name: "playSimulation",
     description: "开始仿真时间自动推进（simulationState.isPlaying=true）",
     params: {},

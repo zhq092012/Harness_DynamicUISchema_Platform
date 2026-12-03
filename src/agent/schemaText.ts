@@ -41,13 +41,13 @@ function isJsonFence(lang: string): boolean {
 }
 
 /**
- * 在无围栏或混杂说明文字时，提取第一个平衡的 JSON 对象子串。
+ * 从指定下标起提取平衡 JSON 对象。
  *
  * @param text - 原始文本
+ * @param start - `{` 位置
  */
-function extractBalancedJsonObject(text: string): string | null {
-  const start = text.indexOf("{");
-  if (start < 0) {
+function extractBalancedJsonObjectFrom(text: string, start: number): string | null {
+  if (start < 0 || text[start] !== "{") {
     return null;
   }
   let depth = 0;
@@ -86,6 +86,59 @@ function extractBalancedJsonObject(text: string): string | null {
 }
 
 /**
+ * 在无围栏或混杂说明文字时，提取第一个平衡的 JSON 对象子串。
+ *
+ * @param text - 原始文本
+ */
+function extractBalancedJsonObject(text: string): string | null {
+  const start = text.indexOf("{");
+  if (start < 0) return null;
+  return extractBalancedJsonObjectFrom(text, start);
+}
+
+/**
+ * 扫描正文中的候选 JSON，优先返回合法 UI Schema（version=1.0 + components）。
+ *
+ * @param text - final_answer 或 assistant 消息
+ */
+function findUiSchemaJsonText(text: string): string | null {
+  const candidates: string[] = [];
+  for (let index = 0; index < text.length; index += 1) {
+    if (text[index] !== "{") continue;
+    const balanced = extractBalancedJsonObjectFrom(text, index);
+    if (balanced) candidates.push(balanced);
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as Record<string, unknown>;
+      if (
+        parsed.version === "1.0" &&
+        Array.isArray(parsed.components) &&
+        parsed.components.length > 0
+      ) {
+        return candidate;
+      }
+    } catch {
+      /* 尝试下一个 */
+    }
+  }
+
+  let best: string | null = null;
+  for (const candidate of candidates) {
+    try {
+      JSON.parse(candidate);
+      if (!best || candidate.length > best.length) {
+        best = candidate;
+      }
+    } catch {
+      /* skip */
+    }
+  }
+  return best;
+}
+
+/**
  * 围栏未闭合时，尝试从 ```json 正文中提取完整 JSON 对象（Harness 截断常见问题）。
  *
  * @param text - 原始 final_answer
@@ -112,15 +165,17 @@ function recoverJsonFromIncompleteFence(text: string): string | null {
     const last = markers[markers.length - 1];
     const bodyStart = (last.index ?? 0) + last[0].length;
     let body = text.slice(bodyStart).replace(/```[\s\S]*$/, "").trim();
-    const balanced = tryParseBalancedJson(extractBalancedJsonObject(body));
+    const balanced = tryParseBalancedJson(findUiSchemaJsonText(body) ?? extractBalancedJsonObject(body));
     if (balanced) return balanced;
   }
 
   const stripped = text.replace(/```[a-zA-Z]*\s*\r?\n?/g, "").trim();
-  const fromStripped = tryParseBalancedJson(extractBalancedJsonObject(stripped));
+  const fromStripped = tryParseBalancedJson(
+    findUiSchemaJsonText(stripped) ?? extractBalancedJsonObject(stripped),
+  );
   if (fromStripped) return fromStripped;
 
-  return tryParseBalancedJson(extractBalancedJsonObject(text));
+  return tryParseBalancedJson(findUiSchemaJsonText(text) ?? extractBalancedJsonObject(text));
 }
 
 /**
@@ -139,6 +194,7 @@ function failOrRecover(
   if (recovered) {
     return { ok: true, jsonText: recovered };
   }
+  void emptyLabel;
   return { ok: false, error };
 }
 
@@ -190,7 +246,7 @@ export function isolateSchemaJson(
     return { ok: true, jsonText: trimmed };
   }
 
-  const embedded = extractBalancedJsonObject(trimmed);
+  const embedded = findUiSchemaJsonText(trimmed) ?? extractBalancedJsonObject(trimmed);
   if (embedded) {
     try {
       JSON.parse(embedded);
