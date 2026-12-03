@@ -27,25 +27,41 @@ const emit = defineEmits<{
   back: [];
 }>();
 
-const resolvedJson = computed(
-  () => props.documentJson?.trim() || SATELLITE_OPERATIONS_REPORT_JSON,
-);
+const resolvedJson = computed(() => {
+  if (props.fromAgent) {
+    return props.documentJson?.trim() ?? "";
+  }
+  return props.documentJson?.trim() || SATELLITE_OPERATIONS_REPORT_JSON;
+});
 
 /** 解析结果 */
-const parseResult = computed(() => parseReportDocument(resolvedJson.value));
+const parseResult = computed(() => {
+  if (props.fromAgent && !resolvedJson.value) {
+    return { success: false as const, errors: ["Agent 未返回 ReportDocument"] };
+  }
+  return parseReportDocument(resolvedJson.value);
+});
 
 const loadError = computed(() =>
   parseResult.value.success ? "" : parseResult.value.errors.join("；"),
 );
 
 /** 已通过校验的报告文档 */
-const reportDocument = computed(() =>
-  parseResult.value.success ? parseResult.value.data : SATELLITE_OPERATIONS_REPORT,
-);
+const reportDocument = computed(() => {
+  if (parseResult.value.success) {
+    return parseResult.value.data;
+  }
+  if (props.fromAgent) {
+    return null;
+  }
+  return SATELLITE_OPERATIONS_REPORT;
+});
 
 const statusMessage = ref(
   props.fromAgent
-    ? "Harness Agent 已生成业务报告（Report Schema v1.0）"
+    ? parseResult.value.success
+      ? "Harness Agent 已生成业务报告（Report Schema v1.0）"
+      : `Agent 报告校验失败：${loadError.value}`
     : parseResult.value.success
       ? "已加载《卫星运行情况报告》示例（Report Schema v1.0）"
       : "示例报告校验失败，已回退到内存对象",
@@ -79,98 +95,55 @@ function onRefreshMockOverview(): void {
       </div>
     </header>
 
-    <p v-if="loadError" class="report-demo__error" role="alert">{{ loadError }}</p>
-    <p v-else class="report-demo__status" role="status">{{ statusMessage }}</p>
+    <p class="report-demo__status">{{ statusMessage }}</p>
+    <p v-if="loadError && (fromAgent || !parseResult.success)" class="report-demo__err">{{ loadError }}</p>
 
-    <div class="report-demo__canvas">
-      <ReportRenderer :document="reportDocument" />
-    </div>
+    <ReportRenderer v-if="reportDocument" :document="reportDocument" />
   </div>
 </template>
 
 <style scoped>
 .report-demo {
-  min-height: 100vh;
-  background: #f5f5f5;
-  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background: #f5f6f8;
 }
-
 .report-demo__toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 20px;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
   background: #fff;
-  border-bottom: 1px solid #e8e8e8;
-  position: sticky;
-  top: 0;
-  z-index: 10;
+  border-bottom: 1px solid #e0e0e0;
 }
-
 .report-demo__toolbar-left {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 1rem;
 }
-
 .report-demo__heading {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: 1.1rem;
 }
-
-.report-demo__toolbar-right {
-  display: flex;
-  gap: 8px;
-}
-
 .report-demo__btn {
-  font-size: 13px;
-  padding: 6px 12px;
-  border-radius: 6px;
-  border: 1px solid #d9d9d9;
-  background: #fff;
   cursor: pointer;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background: #f8f8f8;
 }
-
-.report-demo__btn:hover {
-  border-color: #1677ff;
-  color: #1677ff;
-}
-
 .report-demo__btn--primary {
-  background: #1677ff;
-  border-color: #1677ff;
-  color: #fff;
+  background: #e8f0fe;
+  border-color: #6b8fc7;
 }
-
-.report-demo__btn--primary:hover {
-  background: #4096ff;
-  border-color: #4096ff;
-  color: #fff;
-}
-
-.report-demo__status,
-.report-demo__error {
-  margin: 0;
-  padding: 8px 20px;
-  font-size: 13px;
-}
-
-.report-demo__error {
-  color: #cf1322;
-  background: #fff2f0;
-}
-
 .report-demo__status {
-  color: rgba(0, 0, 0, 0.55);
-  background: #fafafa;
+  margin: 0.75rem 1rem 0;
+  color: #444;
 }
-
-.report-demo__canvas {
-  padding: 16px 20px 40px;
+.report-demo__err {
+  margin: 0.5rem 1rem;
+  color: #b00020;
 }
 </style>

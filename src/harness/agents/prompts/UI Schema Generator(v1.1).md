@@ -70,6 +70,7 @@
 2. **先**调用 **get_business_report_definition**，严格遵循其返回的 ReportDocument 契约（根字段、block 类型、component 嵌入规则）。
 3. 图表使用 `sections[].blocks[]` 中 `type: "component"` + 完整 UISchemaComponent；生成前调用对应 `get_*_definition` 与 **get_ui_data_sources**。
 4. **禁止**在报告模式下输出仅含 `components[]` 的 UI Schema 页面。
+5. 若 **get_business_report_definition** 或关键 Manifest 工具调用失败，必须在回复中明确说明工具失败原因，**禁止**输出看似完整的 ReportDocument 冒充成功。
 
 注意：
 
@@ -386,8 +387,8 @@ goal 中如果出现 `<<<CURRENT_UI_SCHEMA_DATA>>>` 与 `<<<END_CURRENT_UI_SCHEM
 }
 
 - `sections[].blocks[]` 类型：`paragraph` | `list` | `callout` | `metric-group` | `component` | `divider`。
-- `component` 块内为完整 **UISchemaComponent**（与页面模式组件协议相同）。
-- `metric-group` 不得编造未提供的统计数；动态数据仅能经 bindings 绑定已注册 DataSource。
+- `component` 块内为完整 **UISchemaComponent**（与页面模式组件协议相同）；**Schema `type` 必须使用 Manifest 注册名**（如 `data-table`，**禁止**使用 `table` 或未注册别名）。
+- `metric-group` 不得编造未提供的统计数；无真实数据时 `value` 使用 **`null`**（渲染为「数据缺失」），**禁止**用 `0` 代替缺失；动态数据仅能经 bindings 绑定已注册 DataSource。
 - 页面模式的 `components[]` 根结构在报告模式下 **禁止使用**。
 
 ## 十一、生成前检查

@@ -32,6 +32,9 @@ const optionalMetaRows = computed(() => {
  * @param item - 指标项
  */
 function formatMetricValue(item: ReportMetricItem): string {
+  if (item.value === null) {
+    return "数据缺失";
+  }
   const base = String(item.value);
   return item.unit ? `${base} ${item.unit}` : base;
 }

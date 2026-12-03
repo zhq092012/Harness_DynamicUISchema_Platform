@@ -43,12 +43,12 @@ export const businessReportManifest = {
     callout: { fields: ["id", "type", "tone", "title?", "content"] },
     "metric-group": {
       fields: ["id", "type", "title?", "items[]"],
-      note: "仅用于已提供的摘要指标；不得虚构运行数据。",
+      note: "仅用于已提供的摘要指标；不得虚构运行数据；缺失值用 value: null，禁止用 0 代替。",
     },
     component: {
       fields: ["id", "type", "component"],
       note:
-        "component 必须是完整 UISchemaComponent；bindings/events 遵守 UI Schema 协议；图表数据必须 bindings 到已注册 DataSource。",
+        "component 必须是完整 UISchemaComponent；Schema type 使用 Manifest 注册名（如 data-table，禁止使用 table）；bindings/events 遵守 UI Schema 协议。",
     },
     divider: { fields: ["id", "type"] },
   },

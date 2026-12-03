@@ -1,10 +1,16 @@
 import type { HarnessArtifactType } from "@/agent/artifacts";
+import type { HarnessChatEnvelope, HarnessTurn } from "@/agent/harnessChatEnvelope";
 import type { AgentTurnMetadata } from "@/agent/extractUiSchemaText";
 import type { HarnessConversationMessage } from "@/agent/tryExtractSchemaFromMessage";
 import type { ReportDocument } from "@/schema/reportSchema";
 import type { UISchema } from "@/schema/uiSchema";
 
-export type { AgentTurnMetadata, HarnessConversationMessage };
+export type {
+  AgentTurnMetadata,
+  HarnessChatEnvelope,
+  HarnessConversationMessage,
+  HarnessTurn,
+};
 
 /**
  * 发给 AgentClient 的一轮请求。

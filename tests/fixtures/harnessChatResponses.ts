@@ -75,6 +75,85 @@ export function buildHarnessReportObjectFinalAnswerResponse() {
 /**
  * 多轮会话：历史 assistant 带旧报告，本轮仅工具 Manifest，不得误取历史报告。
  */
+/**
+ * 真实形态：无根级 final_answer，产物在 turns[].fullContent。
+ */
+export function buildHarnessReportTurnsFullContentResponse() {
+  const reportInTurn =
+    "```json\n" + SATELLITE_OPERATIONS_REPORT_JSON + "\n```";
+  return {
+    conversationId: "conv_turns_report",
+    title: "卫星运行情况分析报告",
+    messageCount: 2,
+    turns: [
+      {
+        messageId: "msg_a96fe439e84c",
+        role: "assistant",
+        status: "done",
+        toolCalls: 0,
+        trace: [],
+        fullContent: reportInTurn,
+        userGoalPreview: "生成卫星运行情况分析报告",
+      },
+    ],
+  };
+}
+
+/**
+ * turns[]：最新 turn 无有效 JSON，不得回退 user 文本。
+ */
+export function buildHarnessReportTurnsNoJsonResponse() {
+  return {
+    conversationId: "conv_no_json",
+    turns: [
+      { role: "user", fullContent: "请生成报告" },
+      {
+        role: "assistant",
+        status: "done",
+        fullContent: "好的，正在处理",
+      },
+    ],
+  };
+}
+
+/**
+ * turns[]：UI Schema 在 fullContent。
+ */
+export function buildHarnessUiSchemaTurnsResponse() {
+  return {
+    status: "done",
+    turns: [
+      {
+        role: "assistant",
+        status: "done",
+        fullContent: DEFAULT_UI_SCHEMA_JSON,
+      },
+    ],
+  };
+}
+
+/**
+ * turns[] 多轮：不得误取旧报告。
+ */
+export function buildHarnessReportTurnsStaleTrapResponse() {
+  return {
+    conversationId: "conv_turns_stale",
+    turns: [
+      {
+        role: "assistant",
+        status: "done",
+        fullContent: "```json\n" + SATELLITE_OPERATIONS_REPORT_JSON + "\n```",
+      },
+      { role: "user", fullContent: "生成新报告" },
+      {
+        role: "assistant",
+        status: "done",
+        fullContent: "```json\n" + JSON.stringify(businessReportManifest, null, 2) + "\n```",
+      },
+    ],
+  };
+}
+
 export function buildHarnessStaleReportTrapResponse() {
   return {
     status: "done",

@@ -49,9 +49,15 @@ function validateComponentBlock(
   const { component } = block;
 
   if (!componentCatalog[component.type]) {
-    errors.push(
-      `${pathPrefix}.type: 组件类型 "${component.type}" 未在 Manifest 注册`,
-    );
+    if (component.type === "table") {
+      errors.push(
+        `${pathPrefix}.type: 组件类型 "table" 未注册；表格组件 Schema type 必须为 "data-table"（见 get_data_table_definition）`,
+      );
+    } else {
+      errors.push(
+        `${pathPrefix}.type: 组件类型 "${component.type}" 未在 Manifest 注册`,
+      );
+    }
   }
   if (!registeredComponentTypes.includes(component.type)) {
     errors.push(

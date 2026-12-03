@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { isHarnessConversationId } from "../src/agent/conversationId.js";
 import { extractAgentArtifact } from "../src/agent/extractAgentArtifact.js";
-import { listCurrentTurnAssistantContents } from "../src/agent/harnessMessageTurn.js";
+import { listCurrentTurnAssistantContentsFromRecord } from "../src/agent/harnessChatEnvelope.js";
 import {
   formatToolCallDiagnostic,
   readToolNamesFromHarnessTrace,
@@ -263,12 +263,9 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     parsed.body && typeof parsed.body === "object" && !Array.isArray(parsed.body)
       ? (parsed.body as Record<string, unknown>)
       : undefined;
-  const upstreamMessages = Array.isArray(upstreamRecord?.messages)
-    ? upstreamRecord!.messages
+  const turnAssistants = upstreamRecord
+    ? listCurrentTurnAssistantContentsFromRecord(upstreamRecord)
     : [];
-  const turnAssistants = listCurrentTurnAssistantContents(
-    upstreamMessages as Parameters<typeof listCurrentTurnAssistantContents>[0],
-  );
   const upstreamMeta = readHarnessDiagnostics(parsed.body);
   const traceTools = readToolNamesFromHarnessTrace(upstreamMeta?.trace);
   const calledBusinessReportTool = traceTools.includes("get_business_report_definition");

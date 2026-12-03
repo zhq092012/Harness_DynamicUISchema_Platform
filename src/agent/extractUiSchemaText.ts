@@ -1,4 +1,5 @@
 import { classifyArtifactRoot } from "@/agent/artifacts";
+import { resolveHarnessChatStatus } from "@/agent/harnessChatEnvelope";
 import {
   isHarnessChatTurnComplete,
   resolveHarnessArtifactJsonText,
@@ -123,7 +124,7 @@ export function extractUiSchemaText(body: unknown): ExtractUiSchemaResult {
   }
 
   const record = body as Record<string, unknown>;
-  const status = typeof record.status === "string" ? record.status : undefined;
+  const status = resolveHarnessChatStatus(record);
   const harnessError = readHarnessError(record.error);
 
   if (harnessError) {

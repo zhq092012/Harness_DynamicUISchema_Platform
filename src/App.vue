@@ -959,20 +959,28 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
 
   lastMetadata.value = result.metadata;
 
-  if (
-    result.success &&
-    result.artifactType === "business-report" &&
-    result.reportDocumentText
-  ) {
-    agentReportDocumentJson.value = result.reportDocumentText;
-    workspaceMode.value = "report";
-    generateStatus.value = "success";
+  if (result.artifactType === "business-report") {
+    if (result.success && result.reportDocumentText) {
+      agentReportDocumentJson.value = result.reportDocumentText;
+      workspaceMode.value = "report";
+      generateStatus.value = "success";
+      agentStatusMessage.value =
+        result.message ?? result.assistantMessage ?? "业务报告生成完成";
+      return;
+    }
+    agentReportDocumentJson.value = null;
+    workspaceMode.value = "harness";
+    generateStatus.value = "error";
     agentStatusMessage.value =
-      result.message ?? result.assistantMessage ?? "业务报告生成完成";
-    return;
+      result.error ??
+      result.message ??
+      "业务报告生成失败：ReportDocument 未通过提取或校验";
   }
 
   if (!result.success || !result.uiSchemaText) {
+    if (result.artifactType === "business-report") {
+      return;
+    }
     const extractError =
       result.error ??
       result.message ??

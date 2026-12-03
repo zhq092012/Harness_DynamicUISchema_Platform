@@ -1,14 +1,17 @@
 import type { HarnessArtifactType } from "@/agent/artifacts";
-import { listCurrentTurnAssistantContents, isLikelyToolManifestPayload } from "@/agent/harnessMessageTurn";
+import { listCurrentTurnAssistantContentsFromRecord } from "@/agent/harnessChatEnvelope";
+import { isLikelyToolManifestPayload } from "@/agent/harnessMessageTurn";
 import { isolateSchemaJson } from "@/agent/schemaText";
 import { tryExtractReportTextFromContent } from "@/agent/tryExtractReportFromMessage";
 import { tryExtractSchemaTextFromContent } from "@/agent/tryExtractSchemaFromMessage";
-import type { HarnessConversationMessage } from "@/agent/tryExtractSchemaFromMessage";
-
 /**
  * JSON 文本来源（用于诊断）。
  */
-export type HarnessArtifactTextSource = "final_answer" | "final_answer_object" | "messages";
+export type HarnessArtifactTextSource =
+  | "final_answer"
+  | "final_answer_object"
+  | "messages"
+  | "turns";
 
 /**
  * 从 final_answer 或本轮 messages 解析可识别产物 JSON 文本。
@@ -77,23 +80,27 @@ export function resolveHarnessArtifactJsonText(
     }
   }
 
-  if (!Array.isArray(record.messages)) {
+  const turnContents = listCurrentTurnAssistantContentsFromRecord(record);
+  if (turnContents.length === 0) {
+    const hasTurns = Array.isArray(record.turns) && record.turns.length > 0;
+    const hasMessages = Array.isArray(record.messages) && record.messages.length > 0;
+    if (!hasTurns && !hasMessages) {
+      return {
+        ok: false,
+        error: isolateError ?? "Harness 响应缺少可解析的 final_answer、messages 或 turns",
+        isolateError,
+      };
+    }
     return {
       ok: false,
-      error: isolateError ?? "Harness 响应缺少可解析的 final_answer 与 messages",
+      error: isolateError ?? "本轮无已完成 assistant 产物可恢复（messages/turns）",
       isolateError,
     };
   }
 
-  const messages = record.messages as HarnessConversationMessage[];
-  const turnContents = listCurrentTurnAssistantContents(messages);
-  if (turnContents.length === 0) {
-    return {
-      ok: false,
-      error: isolateError ?? "本轮无 assistant 消息可恢复产物",
-      isolateError,
-    };
-  }
+  const source: HarnessArtifactTextSource = Array.isArray(record.messages)
+    ? "messages"
+    : "turns";
 
   const tryContent = (content: string, artifact: HarnessArtifactType): string | undefined => {
     if (artifact === "business-report") {
@@ -114,7 +121,7 @@ export function resolveHarnessArtifactJsonText(
     for (const artifactType of order) {
       const text = tryContent(content, artifactType);
       if (text) {
-        return { ok: true, jsonText: text, source: "messages" };
+        return { ok: true, jsonText: text, source };
       }
     }
   }

@@ -95,7 +95,8 @@
 - 块类型：`paragraph` | `list` | `callout` | `metric-group` | `component` | `divider`。
 - **component** 块内必须是完整 **UISchemaComponent**（与仪表盘组件协议相同）。
 - 生成前调用 **get_business_report_definition**；禁止把报告转成普通 UI Schema 页面。
-- **metric-group** 不得编造未提供的统计数；动态图表数据只能经 **bindings** 绑定已注册 DataSource。
+- **metric-group** 不得编造未提供的统计数；缺失指标使用 `value: null`；动态图表数据只能经 **bindings** 绑定已注册 DataSource。
+- 嵌入表格时 component.type 必须为 **`data-table`**（与 get_data_table_definition 一致），不得使用 `table`。
 - 最终输出一份闭合的 ` ```json ` 代码块内的完整 ReportDocument。
 
 ## 10. 与其他 Skill 协作

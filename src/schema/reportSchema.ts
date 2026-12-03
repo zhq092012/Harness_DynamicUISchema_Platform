@@ -55,7 +55,8 @@ const reportCalloutBlockSchema = z.object({
 /** metric-group 单项 */
 export const reportMetricItemSchema = z.object({
   label: z.string().min(1),
-  value: z.union([z.string(), z.number()]),
+  /** null 表示数据缺失（禁止用 0 冒充） */
+  value: z.union([z.string(), z.number(), z.null()]),
   unit: z.string().optional(),
   description: z.string().optional(),
   status: z.enum(["normal", "success", "warning", "danger"]).optional(),

@@ -4,7 +4,10 @@ import {
   readHarnessDiagnostics,
   type AgentTurnMetadata,
 } from "@/agent/extractUiSchemaText";
-import { listCurrentTurnAssistantContents } from "@/agent/harnessMessageTurn";
+import {
+  listCurrentTurnAssistantContentsFromRecord,
+  resolveHarnessChatStatus,
+} from "@/agent/harnessChatEnvelope";
 import {
   formatToolCallDiagnostic,
   readToolNamesFromHarnessTrace,
@@ -14,8 +17,6 @@ import {
   isHarnessChatTurnComplete,
   resolveHarnessArtifactJsonText,
 } from "@/agent/resolveHarnessArtifactText";
-import type { HarnessConversationMessage } from "@/agent/tryExtractSchemaFromMessage";
-
 /**
  * 从 Harness 响应中成功取出产物时的结果。
  */
@@ -29,7 +30,7 @@ export interface ExtractAgentArtifactSuccess {
   status: "done";
   metadata: AgentTurnMetadata;
   /** JSON 文本来源 */
-  source: "final_answer" | "final_answer_object" | "messages";
+  source: "final_answer" | "final_answer_object" | "messages" | "turns";
 }
 
 /**
@@ -87,7 +88,7 @@ export function extractAgentArtifact(
   }
 
   const record = body as Record<string, unknown>;
-  const status = typeof record.status === "string" ? record.status : undefined;
+  const status = resolveHarnessChatStatus(record);
   const harnessError = readHarnessError(record.error);
 
   if (harnessError) {
@@ -110,10 +111,7 @@ export function extractAgentArtifact(
     };
   }
 
-  const messages = Array.isArray(record.messages)
-    ? (record.messages as HarnessConversationMessage[])
-    : [];
-  const turnAssistantCount = listCurrentTurnAssistantContents(messages).length;
+  const turnAssistantCount = listCurrentTurnAssistantContentsFromRecord(record).length;
   const responseSummary = summarizeHarnessResponseBody(record, turnAssistantCount);
 
   const artifactResolution = resolveHarnessArtifactJsonText(

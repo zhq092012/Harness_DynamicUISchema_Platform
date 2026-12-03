@@ -39,8 +39,9 @@ const filterByConversation = ref(false);
 
 const sessionRows = computed(() => {
   let rows = sessions.value;
-  if (filterByConversation.value && props.conversationId?.trim()) {
-    rows = rows.filter((s) => s.conversation_id === props.conversationId.trim());
+  const cid = props.conversationId?.trim();
+  if (filterByConversation.value && cid) {
+    rows = rows.filter((s) => s.conversation_id === cid);
   }
   return rows.map((s) => ({
     id: s.id,

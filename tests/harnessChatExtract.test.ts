@@ -12,8 +12,13 @@ import {
   HARNESS_UI_SCHEMA_DONE,
   buildHarnessReportMessagesFallbackResponse,
   buildHarnessReportObjectFinalAnswerResponse,
+  buildHarnessReportTurnsFullContentResponse,
+  buildHarnessReportTurnsNoJsonResponse,
+  buildHarnessReportTurnsStaleTrapResponse,
   buildHarnessStaleReportTrapResponse,
+  buildHarnessUiSchemaTurnsResponse,
 } from "./fixtures/harnessChatResponses.ts";
+import { parseReportDocument } from "../src/schema/reportValidator.ts";
 
 test("Harness 标准 final_answer 可提取 UI Schema", () => {
   const extracted = extractUiSchemaText(HARNESS_UI_SCHEMA_DONE);
@@ -108,4 +113,65 @@ test("业务报告定义 HTTP Manifest tool 名称正确", async () => {
 
 test("合法报告 commit 仍通过", () => {
   assert.equal(commitAgentReportDocument(SATELLITE_OPERATIONS_REPORT_JSON).ok, true);
+});
+
+test("turns[].fullContent 可提取 ReportDocument", () => {
+  const extracted = extractAgentArtifact(buildHarnessReportTurnsFullContentResponse(), {
+    preferBusinessReport: true,
+  });
+  assert.equal(extracted.ok, true);
+  if (!extracted.ok) return;
+  assert.equal(extracted.artifactType, "business-report");
+  assert.equal(extracted.source, "turns");
+});
+
+test("turns[] 多个 turn 时取最新已完成 assistant", () => {
+  const extracted = extractAgentArtifact(buildHarnessReportTurnsStaleTrapResponse(), {
+    preferBusinessReport: true,
+  });
+  assert.equal(extracted.ok, false);
+});
+
+test("turns[] 最新 turn 无有效 JSON 时失败", () => {
+  const extracted = extractAgentArtifact(buildHarnessReportTurnsNoJsonResponse(), {
+    preferBusinessReport: true,
+  });
+  assert.equal(extracted.ok, false);
+});
+
+test("turns[] 可提取 UI Schema", () => {
+  const extracted = extractAgentArtifact(buildHarnessUiSchemaTurnsResponse());
+  assert.equal(extracted.ok, true);
+  if (!extracted.ok) return;
+  assert.equal(extracted.artifactType, "ui-schema");
+  assert.equal(extracted.source, "turns");
+});
+
+test("报告 JSON 通过 parseReportDocument", () => {
+  const extracted = extractAgentArtifact(buildHarnessReportTurnsFullContentResponse(), {
+    preferBusinessReport: true,
+  });
+  assert.equal(extracted.ok, true);
+  if (!extracted.ok) return;
+  const parsed = parseReportDocument(extracted.artifactText);
+  assert.equal(parsed.success, true);
+});
+
+test("无效组件 type=table 被语义诊断", () => {
+  const bad = JSON.parse(SATELLITE_OPERATIONS_REPORT_JSON) as Record<string, unknown>;
+  const sections = bad.sections as Array<Record<string, unknown>>;
+  const blocks = sections[0]!.blocks as Array<Record<string, unknown>>;
+  const compBlock = blocks.find((b) => b.type === "component");
+  if (compBlock && compBlock.component) {
+    (compBlock.component as Record<string, unknown>).type = "table";
+  }
+  const result = parseReportDocument(JSON.stringify(bad));
+  assert.equal(result.success, false);
+  if (result.success) return;
+  assert.ok(result.errors.some((e) => e.includes("data-table")));
+});
+
+test("合法 data-table 可嵌入报告", () => {
+  const result = parseReportDocument(SATELLITE_OPERATIONS_REPORT_JSON);
+  assert.equal(result.success, true);
 });
