@@ -24,6 +24,7 @@ export const ALLOWED_EVENT_ARG_REFS = new Set([
   "$event.id",
   "$event.time",
   "$event.speed",
+  "$event.regionId",
 ]);
 
 /**

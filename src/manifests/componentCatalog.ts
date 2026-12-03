@@ -540,6 +540,31 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
         bindable: true,
         description: "当前选中卫星 id，绑定 uiState.selectedSatelliteId",
       },
+      regions: {
+        type: "object",
+        required: false,
+        bindable: true,
+        description:
+          "监视区域 FeatureCollection（Polygon/MultiPolygon），绑定 satelliteMapData.regionCollection",
+      },
+      showRegions: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "区域显隐；无区域需求时必须 false 且不绑定 regions",
+      },
+      showRegionLabels: {
+        type: "boolean",
+        required: false,
+        bindable: false,
+        description: "区域名称标签，默认 true",
+      },
+      selectedRegionId: {
+        type: "string|null",
+        required: false,
+        bindable: true,
+        description: "选中区域 id，绑定 uiState.selectedRegionId（与卫星选中独立）",
+      },
     },
     events: {
       "feature-click": {
@@ -547,6 +572,15 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
         payload: {
           id: "string",
           kind: "satellite",
+        },
+      },
+      "region-click": {
+        description: "点击监视区域",
+        payload: {
+          regionId: "string",
+          regionName: "string",
+          areaType: "string",
+          properties: "object",
         },
       },
     },
@@ -613,6 +647,35 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
           "feature-click": {
             action: "selectSatellite",
             args: { id: "$event.id" },
+          },
+        },
+      },
+      {
+        props: {
+          title: "场景D 监视区域",
+          height: 520,
+          center: [116.4, 39.9],
+          zoom: 5,
+          showBusinessPoints: true,
+          showPointLabels: true,
+          showSatelliteTracks: false,
+          showRegions: true,
+          showRegionLabels: true,
+        },
+        bindings: {
+          geojson: { source: "satelliteMapData", path: "featureCollection" },
+          regions: { source: "satelliteMapData", path: "regionCollection" },
+          selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
+          selectedRegionId: { source: "uiState", path: "selectedRegionId" },
+        },
+        events: {
+          "feature-click": {
+            action: "selectSatellite",
+            args: { id: "$event.id" },
+          },
+          "region-click": {
+            action: "selectRegion",
+            args: { id: "$event.regionId" },
           },
         },
       },

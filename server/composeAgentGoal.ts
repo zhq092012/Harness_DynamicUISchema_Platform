@@ -55,6 +55,18 @@ export function composeHarnessGoal(message: string, currentSchema: unknown): str
     );
   }
 
+  if (
+    /监视区域|管控区域|禁飞|显示区域|区域填充|多边形区域|点击区域|区域高亮|区域名称|选中区域/.test(
+      goal,
+    )
+  ) {
+    hints.push(
+      "本次为地图监视区域：调用 get_map_2d_definition；仅修改 map-2d：bindings.regions→satelliteMapData.regionCollection、showRegions:true、showRegionLabels:true；点击高亮需 bindings.selectedRegionId→uiState.selectedRegionId 与 events.region-click→selectRegion（args.id 使用 $event.regionId）。",
+      "不要生成 time-slider；不要内联 GeoJSON；不要重写 metric/表格；输出尽量紧凑。",
+      "最终只输出一份完整 UI Schema，放在一对闭合的 ```json 代码块内，勿在 JSON 后追加说明文字。",
+    );
+  }
+
   return [goal, "", ...hints, CURRENT_SCHEMA_DATA_BEGIN, json, CURRENT_SCHEMA_DATA_END].join(
     "\n",
   );

@@ -227,6 +227,23 @@ feature-click
 5. 多轮增量修改：用户说“增加轨迹但不要时间轴”时，只给 Map2D 增加 tracks 绑定与 `showSatelliteTracks: true`，数据源仍为 `satelliteMapData`；保留已有组件 id、表格与事件。
 6. 用户说“增加时间轴并动态播放”时，在现有页面上将 Map2D 的 geojson/tracks 改为 `simulationMapView`，并**新增** `simulation-timeline`（不要删除表格与 metric）。
 
+### 地图监视区域决策（必须遵守）
+
+区域数据独立绑定，不得写入 `geojson` 点位集合：
+
+- `regions` → `satelliteMapData.regionCollection`（Polygon / MultiPolygon）
+- `selectedRegionId` → `uiState.selectedRegionId`（与 `selectedFeatureId` 卫星选中独立）
+- 区域点击事件：`region-click` → Action `selectRegion`，参数 `id: "$event.regionId"`
+
+| 用户意图 | showRegions | bindings.regions | 其他 |
+| --- | --- | --- | --- |
+| 普通卫星态势 | false | 不生成 | 不影响轨迹/时间轴规则 |
+| 显示监视/管控区域 | true | regionCollection | 可 `showRegionLabels: true` |
+| 多区域不同颜色 | true | regionCollection | 颜色在 GeoJSON properties，勿内联大 GeoJSON |
+| 点击区域高亮 | true | + selectedRegionId 绑定 | 配置 region-click |
+
+用户**未**提到区域、监视区、禁飞区、多边形范围时：禁止 `regions` 绑定，`showRegions` 必须为 false。
+
 ## 七、多轮对话与增量修改
 
 goal 中如果出现 `<<<CURRENT_UI_SCHEMA_DATA>>>` 与 `<<<END_CURRENT_UI_SCHEMA_DATA>>>`，中间的 JSON 是当前已经生效的 UI Schema。
@@ -327,7 +344,7 @@ goal 中如果出现 `<<<CURRENT_UI_SCHEMA_DATA>>>` 与 `<<<END_CURRENT_UI_SCHEM
 
 成功时只输出一份完整的 UI Schema JSON。
 
-可以放在一个 json 代码块中。代码块前后不要再附加第二份 Schema，也不要输出修改片段。
+可以放在一个 json 代码块中。必须包含**闭合**的围栏（开头 ```json 与结尾 ``` 成对出现）。代码块前后不要再附加第二份 Schema，也不要输出修改片段。若 Schema 很长，优先精简 components，不要截断 JSON 或省略闭合围栏。
 
 禁止：
 

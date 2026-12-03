@@ -25,6 +25,16 @@ export const actionManifest = {
       params: {},
     },
     {
+      name: "selectRegion",
+      description: "设置 uiState.selectedRegionId",
+      params: { id: { type: "string", required: true } },
+    },
+    {
+      name: "clearRegionSelection",
+      description: "清除 selectedRegionId",
+      params: {},
+    },
+    {
       name: "playSimulation",
       description: "开始仿真播放",
       params: {},

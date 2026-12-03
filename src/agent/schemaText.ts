@@ -86,13 +86,62 @@ function extractBalancedJsonObject(text: string): string | null {
 }
 
 /**
- * 从 Agent 文本中提取唯一的 UI Schema JSON 字符串。
- * 不使用“第一个 { 到最后一个 }”截取。
+ * 围栏未闭合时，尝试从 ```json 正文中提取完整 JSON 对象（Harness 截断常见问题）。
  *
- * @param raw - final_answer 或 message.content
- * @param emptyLabel - 空文本时的字段名
- * @returns 可 JSON.parse 的文本或明确错误
+ * @param text - 原始 final_answer
+ * @returns 平衡的 JSON 子串，或 null
  */
+function tryParseBalancedJson(candidate: string | null): string | null {
+  if (!candidate) return null;
+  try {
+    JSON.parse(candidate);
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 围栏未闭合或正文中夹杂额外反引号时，从最后一个 json 围栏或裸对象恢复。
+ *
+ * @param text - final_answer
+ */
+function recoverJsonFromIncompleteFence(text: string): string | null {
+  const markers = [...text.matchAll(/```(?:json)?\s*\r?\n?/gi)];
+  if (markers.length > 0) {
+    const last = markers[markers.length - 1];
+    const bodyStart = (last.index ?? 0) + last[0].length;
+    let body = text.slice(bodyStart).replace(/```[\s\S]*$/, "").trim();
+    const balanced = tryParseBalancedJson(extractBalancedJsonObject(body));
+    if (balanced) return balanced;
+  }
+
+  const stripped = text.replace(/```[a-zA-Z]*\s*\r?\n?/g, "").trim();
+  const fromStripped = tryParseBalancedJson(extractBalancedJsonObject(stripped));
+  if (fromStripped) return fromStripped;
+
+  return tryParseBalancedJson(extractBalancedJsonObject(text));
+}
+
+/**
+ * 围栏解析失败时的最后兜底。
+ *
+ * @param trimmed - 正文
+ * @param emptyLabel - 字段名
+ * @param error - 原失败原因
+ */
+function failOrRecover(
+  trimmed: string,
+  emptyLabel: string,
+  error: string,
+): { ok: true; jsonText: string } | { ok: false; error: string } {
+  const recovered = recoverJsonFromIncompleteFence(trimmed);
+  if (recovered) {
+    return { ok: true, jsonText: recovered };
+  }
+  return { ok: false, error };
+}
+
 export function isolateSchemaJson(
   raw: string,
   emptyLabel = "内容",
@@ -104,7 +153,14 @@ export function isolateSchemaJson(
 
   const fences = readFences(trimmed);
   if (fences === "incomplete") {
-    return { ok: false, error: `${emptyLabel}的 Markdown 代码块不完整` };
+    const recovered = recoverJsonFromIncompleteFence(trimmed);
+    if (recovered) {
+      return { ok: true, jsonText: recovered };
+    }
+    return {
+      ok: false,
+      error: `${emptyLabel}的 Markdown 代码块不完整（JSON 可能被截断，请缩短 Schema 或提高 Agent 输出上限）`,
+    };
   }
 
   const jsonFences = fences.filter((fence) => isJsonFence(fence.lang));
@@ -114,10 +170,13 @@ export function isolateSchemaJson(
     return { ok: false, error: `${emptyLabel}包含多个 JSON，不能确定唯一 UI Schema` };
   }
   if (jsonFences.length === 1 && otherFences.length > 0) {
-    return { ok: false, error: `${emptyLabel}包含多个不同类型的代码块，不能确定唯一 UI Schema` };
+    return {
+      ok: false,
+      error: `${emptyLabel}包含多个不同类型的代码块，不能确定唯一 UI Schema`,
+    };
   }
   if (jsonFences.length === 0 && otherFences.length > 0) {
-    return { ok: false, error: `${emptyLabel}没有找到 JSON` };
+    return failOrRecover(trimmed, emptyLabel, `${emptyLabel}没有找到 JSON`);
   }
 
   if (jsonFences.length === 1) {
@@ -142,11 +201,12 @@ export function isolateSchemaJson(
   }
 
   if (jsonFences.length === 0) {
-    return {
-      ok: false,
-      error: `${emptyLabel}含有 Markdown 围栏以外的内容或无法定位唯一 JSON 对象，不能当作 UI Schema`,
-    };
+    return failOrRecover(
+      trimmed,
+      emptyLabel,
+      `${emptyLabel}含有 Markdown 围栏以外的内容或无法定位唯一 JSON 对象，不能当作 UI Schema`,
+    );
   }
 
-  return { ok: false, error: `${emptyLabel}没有找到完整的 JSON 对象` };
+  return failOrRecover(trimmed, emptyLabel, `${emptyLabel}没有找到完整的 JSON 对象`);
 }

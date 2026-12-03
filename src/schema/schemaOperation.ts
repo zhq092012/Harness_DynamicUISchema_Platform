@@ -33,6 +33,10 @@ export interface SchemaOperationUpdate {
   changes: {
     /** 合并到 props */
     props?: Record<string, unknown>;
+    /** 合并到 bindings */
+    bindings?: Record<string, { source: string; path: string }>;
+    /** 合并到 events */
+    events?: UISchemaComponent["events"];
   };
 }
 

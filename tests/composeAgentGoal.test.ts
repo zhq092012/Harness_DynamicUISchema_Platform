@@ -31,6 +31,17 @@ test("竖向柱状图请求会附加专项约束", () => {
   assert.match(goal, /get_bar_chart_definition/);
 });
 
+test("监视区域请求附加 map-2d 专项约束", () => {
+  const goal = composeHarnessGoal("在地图上显示监视区域", {
+    version: "1.0",
+    title: "页面",
+    components: [],
+  });
+  assert.match(goal, /regionCollection/);
+  assert.match(goal, /不要生成 time-slider/);
+  assert.match(goal, /闭合的 ```json/);
+});
+
 test("横向柱状图请求会附加专项约束", () => {
   const goal = composeHarnessGoal(
     "将卫星类型柱状图改为横向柱状图，其他组件和数据绑定保持不变。",

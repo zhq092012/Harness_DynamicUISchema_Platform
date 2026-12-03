@@ -132,7 +132,7 @@ function cloneFeatureCollectionSnapshot(
  * @param value - DataSource 读出的值
  */
 function cloneBoundValueForProps(propKey: string, value: unknown): unknown {
-  if (propKey === "geojson" || propKey === "tracks") {
+  if (propKey === "geojson" || propKey === "tracks" || propKey === "regions") {
     const cloned = cloneFeatureCollectionSnapshot(propKey, value);
     if (cloned) return cloned;
   }

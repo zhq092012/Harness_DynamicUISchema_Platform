@@ -35,6 +35,12 @@ export function applySchemaOperations(
       if (operation.changes.props) {
         target.props = { ...target.props, ...operation.changes.props };
       }
+      if (operation.changes.bindings) {
+        target.bindings = { ...(target.bindings ?? {}), ...operation.changes.bindings };
+      }
+      if (operation.changes.events) {
+        target.events = { ...(target.events ?? {}), ...operation.changes.events };
+      }
       continue;
     }
 

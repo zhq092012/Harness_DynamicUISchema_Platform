@@ -66,6 +66,8 @@ export const satelliteInventory = reactive({
 export const uiState = reactive({
   selectedType: null as string | null,
   selectedSatelliteId: null as string | null,
+  /** 当前选中监视区域 id（与卫星选中独立） */
+  selectedRegionId: null as string | null,
 });
 
 /**
@@ -298,6 +300,103 @@ export const satelliteMapData = reactive({
           id: "SAT-003",
           kind: "satellite-track",
           name: "北斗替补轨迹",
+        },
+      },
+    ],
+  },
+  /**
+   * 监视/管控区域（Polygon / MultiPolygon），与卫星点位分集合存储。
+   */
+  regionCollection: {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        id: "AREA-001",
+        properties: {
+          id: "AREA-001",
+          name: "重点监视区域",
+          areaType: "monitoring",
+          color: "#3388ff",
+          fillOpacity: 0.25,
+          lineColor: "#2563eb",
+          lineWidth: 2,
+          showLabel: true,
+        },
+        geometry: {
+          type: "Polygon",
+          coordinates: [
+            [
+              [114.8, 39.2],
+              [116.2, 39.2],
+              [116.2, 40.2],
+              [114.8, 40.2],
+              [114.8, 39.2],
+            ],
+          ],
+        },
+      },
+      {
+        type: "Feature",
+        id: "AREA-002",
+        properties: {
+          id: "AREA-002",
+          name: "禁飞警戒区",
+          areaType: "restricted",
+          color: "#ef4444",
+          fillOpacity: 0.2,
+          lineColor: "#dc2626",
+          lineWidth: 2,
+          showLabel: true,
+        },
+        geometry: {
+          type: "Polygon",
+          coordinates: [
+            [
+              [116.5, 38.6],
+              [117.4, 38.6],
+              [117.4, 39.35],
+              [116.5, 39.35],
+              [116.5, 38.6],
+            ],
+          ],
+        },
+      },
+      {
+        type: "Feature",
+        id: "AREA-003",
+        properties: {
+          id: "AREA-003",
+          name: "联合监视扇区",
+          areaType: "monitoring",
+          color: "#22c55e",
+          fillOpacity: 0.22,
+          lineColor: "#16a34a",
+          lineWidth: 2,
+          showLabel: true,
+        },
+        geometry: {
+          type: "MultiPolygon",
+          coordinates: [
+            [
+              [
+                [115.0, 40.0],
+                [115.55, 40.0],
+                [115.55, 40.45],
+                [115.0, 40.45],
+                [115.0, 40.0],
+              ],
+            ],
+            [
+              [
+                [116.8, 40.1],
+                [117.2, 40.1],
+                [117.2, 40.4],
+                [116.8, 40.4],
+                [116.8, 40.1],
+              ],
+            ],
+          ],
         },
       },
     ],

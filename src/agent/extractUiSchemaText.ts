@@ -1,4 +1,8 @@
 import { isolateSchemaJson } from "@/agent/schemaText";
+import {
+  findLatestSchemaInMessages,
+  type HarnessConversationMessage,
+} from "@/agent/tryExtractSchemaFromMessage";
 
 /**
  * Harness 诊断字段。保留上游 trace、usage、governance，供页面和排障使用。
@@ -150,13 +154,29 @@ export function extractUiSchemaText(body: unknown): ExtractUiSchemaResult {
   }
 
   const isolated = isolateSchemaJson(record.final_answer, "final_answer");
-  if (!isolated.ok) {
-    return { ok: false, error: isolated.error, status, metadata };
+  let jsonText: string | undefined = isolated.ok ? isolated.jsonText : undefined;
+
+  if (!jsonText && Array.isArray(record.messages)) {
+    const fromMessages = findLatestSchemaInMessages(
+      record.messages as HarnessConversationMessage[],
+    );
+    if (fromMessages) {
+      jsonText = fromMessages;
+    }
+  }
+
+  if (!jsonText) {
+    return {
+      ok: false,
+      error: isolated.ok ? "final_answer 未解析出 Schema" : isolated.error,
+      status,
+      metadata,
+    };
   }
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(isolated.jsonText);
+    parsed = JSON.parse(jsonText);
   } catch (error) {
     const message = error instanceof Error ? error.message : "JSON 解析失败";
     return {

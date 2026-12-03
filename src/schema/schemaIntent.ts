@@ -7,6 +7,10 @@ import {
 } from "@/schema/schemaDiff";
 import type { AuthorizedOperationPlan, SchemaOperation } from "@/schema/schemaOperation";
 import { buildSatelliteTypePieComponent } from "@/schema/schemaRestorePieRepair";
+import {
+  planRegionMapUpdate,
+  shouldPreferRegionMapIntent,
+} from "@/schema/schemaRegionMapRepair";
 import type { UISchema } from "@/schema/uiSchema";
 
 /**
@@ -30,6 +34,9 @@ export function resolveAuthorizedOperations(
   }
   if (isRestorePieRequest(userMessage)) {
     return planRestorePie(baseline);
+  }
+  if (shouldPreferRegionMapIntent(userMessage)) {
+    return planRegionMapUpdate(baseline);
   }
   return { intent: "unspecified", operations: [] };
 }

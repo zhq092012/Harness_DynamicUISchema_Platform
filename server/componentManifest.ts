@@ -411,11 +411,44 @@ export const map2dManifest: ComponentManifest = {
       bindable: true,
       description: "选中卫星 id，绑定 uiState.selectedSatelliteId",
     },
+    regions: {
+      type: "object",
+      required: false,
+      bindable: true,
+      description: "Polygon/MultiPolygon FeatureCollection → satelliteMapData.regionCollection",
+    },
+    showRegions: {
+      type: "boolean",
+      required: false,
+      bindable: false,
+      description: "区域显隐，无区域需求为 false",
+    },
+    showRegionLabels: {
+      type: "boolean",
+      required: false,
+      bindable: false,
+      description: "区域名称",
+    },
+    selectedRegionId: {
+      type: "string|null",
+      required: false,
+      bindable: true,
+      description: "选中区域 → uiState.selectedRegionId",
+    },
   },
   events: {
     "feature-click": {
       description: "点击卫星点；地面站不触发",
       payload: { id: "string", kind: "satellite" },
+    },
+    "region-click": {
+      description: "点击监视区域",
+      payload: {
+        regionId: "string",
+        regionName: "string",
+        areaType: "string",
+        properties: "object",
+      },
     },
   },
   examples: [
@@ -481,6 +514,28 @@ export const map2dManifest: ComponentManifest = {
         "feature-click": {
           action: "selectSatellite",
           args: { id: "$event.id" },
+        },
+      },
+    },
+    {
+      props: {
+        title: "场景D 监视区域",
+        center: [116.4, 39.9],
+        zoom: 5,
+        height: 520,
+        showBusinessPoints: true,
+        showRegions: true,
+        showRegionLabels: true,
+      },
+      bindings: {
+        geojson: { source: "satelliteMapData", path: "featureCollection" },
+        regions: { source: "satelliteMapData", path: "regionCollection" },
+        selectedRegionId: { source: "uiState", path: "selectedRegionId" },
+      },
+      events: {
+        "region-click": {
+          action: "selectRegion",
+          args: { id: "$event.regionId" },
         },
       },
     },

@@ -46,15 +46,17 @@ export const dataSourceManifest = {
       fields: [
         { path: "selectedType", type: "string|null", bindable: true },
         { path: "selectedSatelliteId", type: "string|null", bindable: true },
+        { path: "selectedRegionId", type: "string|null", bindable: true },
       ],
     },
     {
       id: "satelliteMapData",
       name: "卫星与地面站地图",
-      description: "Map2D bindings.geojson / bindings.tracks",
+      description: "Map2D geojson / tracks / regionCollection",
       fields: [
         { path: "featureCollection", type: "object", bindable: true },
         { path: "trackCollection", type: "object", bindable: true },
+        { path: "regionCollection", type: "object", bindable: true },
       ],
     },
     {

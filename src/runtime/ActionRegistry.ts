@@ -28,6 +28,13 @@ const selectSatelliteParams = z.object({
 /** clearSatelliteFilter 无参数 */
 const clearSatelliteFilterParams = z.object({});
 
+/** selectRegion 参数 */
+const selectRegionParams = z.object({
+  id: z.string().min(1, "id 不能为空"),
+});
+
+const clearRegionSelectionParams = z.object({});
+
 /** setSimulationTime 参数 */
 const setSimulationTimeParams = z.object({
   time: z.number().finite(),
@@ -44,6 +51,7 @@ const resetSimulationParams = z.object({});
 
 type SetSatelliteTypeFilterParams = z.infer<typeof setSatelliteTypeFilterParams>;
 type SelectSatelliteParams = z.infer<typeof selectSatelliteParams>;
+type SelectRegionParams = z.infer<typeof selectRegionParams>;
 type SetSimulationTimeParams = z.infer<typeof setSimulationTimeParams>;
 type SetPlaybackSpeedParams = z.infer<typeof setPlaybackSpeedParams>;
 
@@ -76,6 +84,19 @@ export const actionRegistry: Record<string, ActionDefinition> = {
     schema: clearSatelliteFilterParams,
     execute(_params: unknown) {
       uiState.selectedSatelliteId = null;
+    },
+  },
+  selectRegion: {
+    schema: selectRegionParams,
+    execute(params: unknown) {
+      const { id } = params as SelectRegionParams;
+      uiState.selectedRegionId = id;
+    },
+  },
+  clearRegionSelection: {
+    schema: clearRegionSelectionParams,
+    execute(_params: unknown) {
+      uiState.selectedRegionId = null;
     },
   },
   playSimulation: {

@@ -29,6 +29,18 @@ export const actionCatalog: ActionManifestEntry[] = [
     params: {},
   },
   {
+    name: "selectRegion",
+    description: "选中监视区域并高亮边界（uiState.selectedRegionId）",
+    params: {
+      id: { type: "string", required: true, description: "区域 properties.id" },
+    },
+  },
+  {
+    name: "clearRegionSelection",
+    description: "清除 uiState.selectedRegionId",
+    params: {},
+  },
+  {
     name: "playSimulation",
     description: "开始仿真时间自动推进（simulationState.isPlaying=true）",
     params: {},

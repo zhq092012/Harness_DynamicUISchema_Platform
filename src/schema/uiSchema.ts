@@ -788,4 +788,49 @@ export const MAP_2D_DYNAMIC_SIMULATION_UI_SCHEMA_JSON = JSON.stringify(
   2,
 );
 
+/** 监视区域 + 卫星点位 */
+export const MAP_2D_REGIONS_UI_SCHEMA: UISchema = {
+  version: "1.0",
+  title: "卫星态势与监视区域",
+  components: [
+    {
+      id: "satellite-map",
+      type: "map-2d",
+      props: {
+        title: "卫星与监视区域",
+        center: [116.4, 39.9],
+        zoom: 5,
+        height: 520,
+        showBusinessPoints: true,
+        showPointLabels: true,
+        showSatelliteTracks: false,
+        showRegions: true,
+        showRegionLabels: true,
+      },
+      bindings: {
+        geojson: { source: "satelliteMapData", path: "featureCollection" },
+        regions: { source: "satelliteMapData", path: "regionCollection" },
+        selectedFeatureId: { source: "uiState", path: "selectedSatelliteId" },
+        selectedRegionId: { source: "uiState", path: "selectedRegionId" },
+      },
+      events: {
+        "feature-click": {
+          action: "selectSatellite",
+          args: { id: "$event.id" },
+        },
+        "region-click": {
+          action: "selectRegion",
+          args: { id: "$event.regionId" },
+        },
+      },
+    },
+  ],
+};
+
+export const MAP_2D_REGIONS_UI_SCHEMA_JSON = JSON.stringify(
+  MAP_2D_REGIONS_UI_SCHEMA,
+  null,
+  2,
+);
+
 export { metricCardStatusSchema };

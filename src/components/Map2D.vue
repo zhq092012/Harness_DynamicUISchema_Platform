@@ -3,12 +3,13 @@ import {
   Map,
   NavigationControl,
   setWorkerUrl,
-  type MapLayerMouseEvent,
+  type MapGeoJSONFeature,
+  type MapMouseEvent,
   type StyleSpecification,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
-import type { FeatureCollection } from "geojson";
+import type { Feature, FeatureCollection } from "geojson";
 import {
   computed,
   nextTick,
@@ -43,6 +44,19 @@ import {
   syncBusinessTrackVisibility,
   type BusinessTrackStyleProps,
 } from "@/services/mapBusinessTrackLayers";
+import {
+  BUSINESS_REGION_FILL_LAYER_ID,
+  BUSINESS_REGION_LABEL_LAYER_ID,
+  BUSINESS_REGION_LINE_LAYER_ID,
+  clearBusinessRegionLayerState,
+  EMPTY_REGION_COLLECTION,
+  normalizeBusinessRegionGeoJson,
+  prepareBusinessRegionsForStyleChange,
+  requestBusinessRegionSync,
+  syncBusinessRegionSelection,
+  syncBusinessRegionVisibility,
+  type BusinessRegionStyleProps,
+} from "@/services/mapBusinessRegionLayers";
 import {
   clearWorldAdminLayerState,
   ensureWorldAdminLayers,
@@ -97,6 +111,14 @@ export interface Map2DProps {
   showPointLabels?: boolean;
   /** 当前选中卫星 id，由 uiState.selectedSatelliteId 绑定注入 */
   selectedFeatureId?: string | null;
+  /** 监视区域 GeoJSON（Polygon / MultiPolygon） */
+  regions?: FeatureCollection;
+  /** 是否显示区域填充与边界 */
+  showRegions?: boolean;
+  /** 是否显示区域名称 */
+  showRegionLabels?: boolean;
+  /** 选中区域 id，绑定 uiState.selectedRegionId */
+  selectedRegionId?: string | null;
 }
 
 const props = withDefaults(defineProps<Map2DProps>(), {
@@ -119,6 +141,10 @@ const props = withDefaults(defineProps<Map2DProps>(), {
   showBusinessPoints: true,
   showPointLabels: true,
   selectedFeatureId: null,
+  regions: () => EMPTY_REGION_COLLECTION,
+  showRegions: false,
+  showRegionLabels: true,
+  selectedRegionId: null,
 });
 
 const emit = defineEmits<{
@@ -127,6 +153,17 @@ const emit = defineEmits<{
    * 组件不修改 uiState，由 Schema events 交给 EventEngine。
    */
   "feature-click": [payload: { id: string; kind: "satellite" }];
+  /**
+   * 点击监视区域（Polygon / MultiPolygon）。
+   */
+  "region-click": [
+    payload: {
+      regionId: string;
+      regionName: string;
+      areaType: string;
+      properties: Record<string, unknown>;
+    },
+  ];
 }>();
 
 /** 地图 DOM 容器 */
@@ -135,8 +172,67 @@ const mapRoot = ref<HTMLDivElement | null>(null);
 /** MapLibre 实例（避免深层响应式） */
 const mapInstance = shallowRef<Map | null>(null);
 
-/** 用户可见状态/错误信息 */
+/** 用户可见状态/错误信息（未选中区域时展示） */
 const mapStatus = ref<string>("");
+
+/** 监视区域 areaType → 中文说明 */
+const REGION_AREA_TYPE_LABELS: Record<string, string> = {
+  monitoring: "监视区",
+  restricted: "禁飞警戒区",
+};
+
+/**
+ * 在区域集合中按 id 查找要素。
+ *
+ * @param collection - 区域 GeoJSON
+ * @param regionId - 选中区域 id
+ */
+function findRegionFeature(
+  collection: FeatureCollection,
+  regionId: string,
+): Feature | undefined {
+  return collection.features.find((feature) => {
+    const pid = feature.properties?.id;
+    const fid = feature.id;
+    return String(pid ?? fid ?? "") === regionId;
+  });
+}
+
+/**
+ * 标题旁副文案：选中区域时展示名称与类型等信息。
+ */
+const regionSelectionSummary = computed(() => {
+  const regionId = props.selectedRegionId;
+  if (!regionId) return "";
+  const collection = normalizeBusinessRegionGeoJson(props.regions);
+  const feature = findRegionFeature(collection, regionId);
+  if (!feature) {
+    return `选中区域：${regionId}`;
+  }
+  const properties = feature.properties ?? {};
+  const name =
+    typeof properties.name === "string" && properties.name.length > 0
+      ? properties.name
+      : regionId;
+  const areaTypeRaw =
+    typeof properties.areaType === "string" ? properties.areaType : "";
+  const areaTypeLabel = areaTypeRaw
+    ? (REGION_AREA_TYPE_LABELS[areaTypeRaw] ?? areaTypeRaw)
+  : "";
+  const parts = [`选中：${name}（${regionId}）`];
+  if (areaTypeLabel) {
+    parts.push(`类型：${areaTypeLabel}`);
+  }
+  return parts.join(" · ");
+});
+
+/** 地图标题右侧一行：优先展示选中区域信息 */
+const headerStatusText = computed(() => {
+  if (regionSelectionSummary.value) {
+    return regionSelectionSummary.value;
+  }
+  return mapStatus.value;
+});
 
 let resizeObserver: ResizeObserver | null = null;
 
@@ -157,6 +253,17 @@ const businessPointStyle = computed<BusinessPointStyleProps>(() => ({
 
 const businessTrackStyle = computed<BusinessTrackStyleProps>(() => ({
   showSatelliteTracks: props.showSatelliteTracks,
+}));
+
+const businessRegionStyle = computed<BusinessRegionStyleProps>(() => ({
+  showRegions: props.showRegions,
+  showRegionLabels: props.showRegionLabels,
+}));
+
+const businessRegionPayload = computed(() => ({
+  collection: normalizeBusinessRegionGeoJson(props.regions),
+  style: businessRegionStyle.value,
+  revision: dataSourceBindRevision.value,
 }));
 
 /** 轨迹数据 + 绑定修订号（独立于业务点 payload） */
@@ -183,6 +290,12 @@ const businessPointPayload = computed(() => ({
  *
  * @param map - MapLibre 实例
  */
+function queueBusinessRegionCommit(map: Map): void {
+  const payload = businessRegionPayload.value;
+  syncBusinessRegionSelection(map, props.selectedRegionId ?? null);
+  requestBusinessRegionSync(map, payload.collection, payload.style);
+}
+
 function queueBusinessTrackCommit(map: Map): void {
   const payload = businessTrackPayload.value;
   syncBusinessTrackSelection(map, props.selectedFeatureId ?? null);
@@ -206,19 +319,94 @@ function queueBusinessPointCommit(map: Map): void {
   bindBusinessPointPointer(map);
 }
 
+/** 参与命中测试的业务/区域图层（顺序无关，由 queryRenderedFeatures 自顶向下返回） */
+const MAP_POINTER_QUERY_LAYERS = [
+  BUSINESS_POINT_LAYER_ID,
+  BUSINESS_POINT_LABEL_LAYER_ID,
+  BUSINESS_REGION_FILL_LAYER_ID,
+  BUSINESS_REGION_LINE_LAYER_ID,
+  BUSINESS_REGION_LABEL_LAYER_ID,
+] as const;
+
 /**
- * 业务点点击：只把卫星 id 抛给 Schema，不写选中状态。
+ * 判断是否为可点击的卫星点（地面站会挡住区域，需跳过并落到区域）。
  *
- * @param event - MapLibre 图层点击事件
+ * @param feature - queryRenderedFeatures 结果
  */
-function onBusinessPointClick(event: MapLayerMouseEvent): void {
-  const feature = event.features?.[0];
-  const properties = feature?.properties;
-  const id = properties?.id;
-  const kind = properties?.kind;
-  if (typeof id !== "string" || id.length === 0) return;
-  if (kind !== "satellite") return;
-  emit("feature-click", { id, kind: "satellite" });
+function isSatellitePointFeature(feature: MapGeoJSONFeature): boolean {
+  const properties = feature.properties ?? {};
+  const id = properties.id;
+  const kind = properties.kind;
+  return (
+    kind === "satellite" &&
+    typeof id === "string" &&
+    id.length > 0
+  );
+}
+
+/**
+ * 判断要素是否来自监视区域图层。
+ *
+ * @param layerId - MapLibre layer id
+ */
+function isBusinessRegionLayerId(layerId: string | undefined): boolean {
+  return (
+    layerId === BUSINESS_REGION_FILL_LAYER_ID ||
+    layerId === BUSINESS_REGION_LINE_LAYER_ID ||
+    layerId === BUSINESS_REGION_LABEL_LAYER_ID
+  );
+}
+
+/**
+ * 统一地图点击：卫星点优先；非卫星点（如地面站）不吞区域；同点叠层时落到下层区域。
+ *
+ * @param event - 地图 click
+ */
+function onMapBusinessPointerClick(event: MapMouseEvent): void {
+  const map = mapInstance.value;
+  if (!map) return;
+
+  const layerIds = MAP_POINTER_QUERY_LAYERS.filter((id) => Boolean(map.getLayer(id)));
+  if (layerIds.length === 0) return;
+
+  const features = map.queryRenderedFeatures(event.point, { layers: [...layerIds] });
+  if (features.length === 0) return;
+
+  for (const feature of features) {
+    if (isSatellitePointFeature(feature)) {
+      const id = feature.properties!.id as string;
+      emit("feature-click", { id, kind: "satellite" });
+      return;
+    }
+  }
+
+  if (!props.showRegions) return;
+
+  for (const feature of features) {
+    const layerId = feature.layer?.id;
+    if (!isBusinessRegionLayerId(layerId)) continue;
+    const regionId = resolveRegionIdFromFeature(feature);
+    if (!regionId) continue;
+
+    const properties = feature.properties ?? {};
+    const regionName =
+      typeof properties.name === "string" ? properties.name : regionId;
+    const areaType =
+      typeof properties.areaType === "string" ? properties.areaType : "";
+    const record: Record<string, unknown> = {};
+    for (const key of Object.keys(properties)) {
+      record[key] = properties[key];
+    }
+
+    syncBusinessRegionSelection(map, regionId);
+    emit("region-click", {
+      regionId,
+      regionName,
+      areaType,
+      properties: record,
+    });
+    return;
+  }
 }
 
 /** 悬停业务点时使用指针，离开后恢复，避免影响拖拽光标 */
@@ -240,13 +428,30 @@ function onBusinessPointMouseLeave(): void {
  */
 function bindBusinessPointPointer(map: Map): void {
   for (const layerId of [BUSINESS_POINT_LAYER_ID, BUSINESS_POINT_LABEL_LAYER_ID]) {
-    map.off("click", layerId, onBusinessPointClick);
     map.off("mouseenter", layerId, onBusinessPointMouseEnter);
     map.off("mouseleave", layerId, onBusinessPointMouseLeave);
-    map.on("click", layerId, onBusinessPointClick);
     map.on("mouseenter", layerId, onBusinessPointMouseEnter);
     map.on("mouseleave", layerId, onBusinessPointMouseLeave);
   }
+}
+
+/**
+ * 注册地图级点击路由（避免点图层叠在区域上时吞掉 region-click）。
+ *
+ * @param map - MapLibre
+ */
+function bindMapBusinessPointerClick(map: Map): void {
+  map.off("click", onMapBusinessPointerClick);
+  map.on("click", onMapBusinessPointerClick);
+}
+
+/**
+ * 卸载地图级点击路由。
+ *
+ * @param map - MapLibre
+ */
+function unbindMapBusinessPointerClick(map: Map): void {
+  map.off("click", onMapBusinessPointerClick);
 }
 
 /**
@@ -254,6 +459,66 @@ function bindBusinessPointPointer(map: Map): void {
  *
  * @param map - MapLibre 实例
  */
+/**
+ * 区域点击：仅 Polygon / MultiPolygon。
+ *
+ * @param event - MapLibre 图层事件
+ */
+/**
+ * 从 MapLibre 命中要素解析区域 id（properties / feature.id）。
+ *
+ * @param feature - 点击命中的 GeoJSON 要素
+ */
+function resolveRegionIdFromFeature(feature: MapGeoJSONFeature): string {
+  const properties = feature.properties ?? {};
+  const fromProps = properties.id;
+  if (typeof fromProps === "string" && fromProps.length > 0) return fromProps;
+  if (typeof fromProps === "number" && Number.isFinite(fromProps)) {
+    return String(fromProps);
+  }
+  if (typeof feature.id === "string" && feature.id.length > 0) return feature.id;
+  if (typeof feature.id === "number" && Number.isFinite(feature.id)) {
+    return String(feature.id);
+  }
+  return "";
+}
+
+function onBusinessRegionMouseEnter(): void {
+  const map = mapInstance.value;
+  if (map) map.getCanvas().style.cursor = "pointer";
+}
+
+function onBusinessRegionMouseLeave(): void {
+  const map = mapInstance.value;
+  if (map) map.getCanvas().style.cursor = "";
+}
+
+function bindBusinessRegionPointer(map: Map): void {
+  for (const layerId of [
+    BUSINESS_REGION_FILL_LAYER_ID,
+    BUSINESS_REGION_LINE_LAYER_ID,
+    BUSINESS_REGION_LABEL_LAYER_ID,
+  ]) {
+    map.off("mouseenter", layerId, onBusinessRegionMouseEnter);
+    map.off("mouseleave", layerId, onBusinessRegionMouseLeave);
+    map.on("mouseenter", layerId, onBusinessRegionMouseEnter);
+    map.on("mouseleave", layerId, onBusinessRegionMouseLeave);
+  }
+  bindMapBusinessPointerClick(map);
+}
+
+function unbindBusinessRegionPointer(map: Map): void {
+  for (const layerId of [
+    BUSINESS_REGION_FILL_LAYER_ID,
+    BUSINESS_REGION_LINE_LAYER_ID,
+    BUSINESS_REGION_LABEL_LAYER_ID,
+  ]) {
+    map.off("mouseenter", layerId, onBusinessRegionMouseEnter);
+    map.off("mouseleave", layerId, onBusinessRegionMouseLeave);
+  }
+  unbindMapBusinessPointerClick(map);
+}
+
 function unbindBusinessPointPointer(map: Map): void {
   for (const layerId of [BUSINESS_POINT_LAYER_ID, BUSINESS_POINT_LABEL_LAYER_ID]) {
     map.off("click", layerId, onBusinessPointClick);
@@ -268,12 +533,15 @@ function unbindBusinessPointPointer(map: Map): void {
  */
 async function mountMapOverlays(map: Map): Promise<void> {
   await mountWorldAdminLayers(map);
+  queueBusinessRegionCommit(map);
   queueBusinessTrackCommit(map);
   queueBusinessPointCommit(map);
+  bindBusinessRegionPointer(map);
   const n = businessPointPayload.value.collection.features.length;
   const t = businessTrackPayload.value.collection.features.length;
-  if (n > 0 || t > 0) {
-    mapStatus.value = `${mapStatus.value} · 业务点 ${n} · 轨迹 ${t}`;
+  const r = businessRegionPayload.value.collection.features.length;
+  if (n > 0 || t > 0 || r > 0) {
+    mapStatus.value = `${mapStatus.value} · 点 ${n} · 轨迹 ${t} · 区域 ${r}`;
   }
 }
 
@@ -395,6 +663,7 @@ function syncSchemeFromProps(): void {
   const map = mapInstance.value;
   if (!map) return;
   mapStatus.value = `切换 scheme: ${props.tileScheme}…`;
+  prepareBusinessRegionsForStyleChange(map);
   prepareBusinessTracksForStyleChange(map);
   prepareBusinessPointsForStyleChange(map);
   clearWorldAdminLayerState(map);
@@ -421,7 +690,9 @@ onUnmounted(() => {
   resizeObserver = null;
   const map = mapInstance.value;
   if (map) {
+    unbindBusinessRegionPointer(map);
     unbindBusinessPointPointer(map);
+    clearBusinessRegionLayerState(map);
     clearBusinessTrackLayerState(map);
     clearBusinessPointLayerState(map);
     clearWorldAdminLayerState(map);
@@ -469,12 +740,30 @@ watch(
 
     void ensureWorldAdminLayers(map, style).then(() => {
       syncWorldAdminLayerStyle(map, style);
+      queueBusinessRegionCommit(map);
       queueBusinessTrackCommit(map);
       queueBusinessPointCommit(map);
+      bindBusinessRegionPointer(map);
     });
   },
   { deep: true },
 );
+
+watch(
+  businessRegionPayload,
+  () => {
+    const map = mapInstance.value;
+    if (!map) return;
+    queueBusinessRegionCommit(map);
+  },
+  { deep: true, flush: "post" },
+);
+
+watch(businessRegionStyle, (style) => {
+  const map = mapInstance.value;
+  if (!map) return;
+  syncBusinessRegionVisibility(map, style);
+});
 
 watch(
   businessPointPayload,
@@ -518,13 +807,24 @@ watch(
     syncBusinessTrackSelection(map, selectedFeatureId ?? null);
   },
 );
+
+watch(
+  () => props.selectedRegionId,
+  (selectedRegionId) => {
+    const map = mapInstance.value;
+    if (!map) return;
+    syncBusinessRegionSelection(map, selectedRegionId ?? null);
+  },
+);
 </script>
 
 <template>
   <article class="map-2d">
     <header class="map-2d__header">
       <h3 class="map-2d__title">{{ title }}</h3>
-      <p v-if="mapStatus" class="map-2d__status" role="status">{{ mapStatus }}</p>
+      <p v-if="headerStatusText" class="map-2d__status" role="status">
+        {{ headerStatusText }}
+      </p>
     </header>
     <div
       ref="mapRoot"

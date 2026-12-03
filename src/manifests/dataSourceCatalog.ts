@@ -86,6 +86,12 @@ export const dataSourceCatalog: DataSourceManifestEntry[] = [
         bindable: true,
         description: "当前选中卫星 id，对应 DataTable.selectedRowId",
       },
+      {
+        path: "selectedRegionId",
+        type: "string|null",
+        bindable: true,
+        description: "当前选中监视区域 id，对应 Map2D.selectedRegionId",
+      },
     ],
   },
   {
@@ -106,6 +112,13 @@ export const dataSourceCatalog: DataSourceManifestEntry[] = [
         bindable: true,
         description:
           "GeoJSON FeatureCollection，LineString；properties.id 对应卫星业务 id，kind=satellite-track",
+      },
+      {
+        path: "regionCollection",
+        type: "object",
+        bindable: true,
+        description:
+          "GeoJSON FeatureCollection，Polygon/MultiPolygon；properties.id 唯一，可含 color/fillOpacity/lineColor",
       },
     ],
   },

@@ -60,10 +60,24 @@ test("多个不同类型代码块", () => {
   if (!result.ok) assert.match(result.error, /不同类型/);
 });
 
-test("不完整代码块", () => {
+test("不完整代码块但 JSON 完整时可恢复", () => {
   const result = isolateSchemaJson("```json\n" + json, "final_answer");
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.doesNotThrow(() => JSON.parse(result.jsonText));
+  }
+});
+
+test("不完整围栏且 JSON 截断仍失败", () => {
+  const result = isolateSchemaJson("```json\n{\"version\":\"1.0\",\"title\"", "final_answer");
   assert.equal(result.ok, false);
   if (!result.ok) assert.match(result.error, /不完整/);
+});
+
+test("正文夹杂反引号但末尾 JSON 完整可恢复", () => {
+  const noisy = "说明：使用 ```json 输出。\n```json\n" + json + "\n";
+  const result = isolateSchemaJson(noisy, "final_answer");
+  assert.equal(result.ok, true);
 });
 
 test("非法 JSON", () => {
@@ -101,4 +115,19 @@ test("JSON 和 Schema 均合法", () => {
   if (!isolated.ok) return;
   const parsed = parseUiSchema(isolated.jsonText);
   assert.equal(parsed.success, true);
+});
+
+test("final_answer 不完整时从 messages 回退", () => {
+  const extracted = extractUiSchemaText({
+    status: "done",
+    final_answer: "说明如下。\n```json\n",
+    messages: [
+      { role: "user", content: "改页面" },
+      { role: "assistant", content: "```json\n" + json + "\n```" },
+    ],
+  });
+  assert.equal(extracted.ok, true);
+  if (extracted.ok) {
+    assert.equal(JSON.parse(extracted.uiSchemaText).title, "页面");
+  }
 });
