@@ -17,6 +17,10 @@ export default defineConfig({
     /** 允许通过局域网 IP 访问前端（如 http://192.168.x.x:5173） */
     host: true,
     proxy: {
+      "/api/data": {
+        target: "http://127.0.0.1:3001",
+        changeOrigin: true,
+      },
       "/api/harness": {
         target: "http://127.0.0.1:3001",
         changeOrigin: true,
@@ -33,6 +37,10 @@ export default defineConfig({
   },
   preview: {
     proxy: {
+      "/api/data": {
+        target: "http://127.0.0.1:3001",
+        changeOrigin: true,
+      },
       "/offline_tiles": {
         target: "http://127.0.0.1:3001",
         changeOrigin: true,

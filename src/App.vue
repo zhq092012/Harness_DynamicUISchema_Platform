@@ -28,6 +28,12 @@ import {
   satelliteTypeStats,
 } from "@/data/mockData";
 import { notifyDataSourcesChanged } from "@/data/dataSources";
+import {
+  fetchDataServiceStatus,
+  refreshBusinessDataFromServer,
+  type DataRegistryResponse,
+  type DataServiceStatus,
+} from "@/data/dataServiceClient";
 import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { resolveAction } from "@/runtime/ActionRegistry";
 import HarnessSessionsPanel from "@/components/HarnessSessionsPanel.vue";
@@ -66,6 +72,12 @@ import {
   type ParseUiSchemaResult,
   type UISchema,
 } from "@/schema/uiSchema";
+
+/** 服务端 Data Provider 状态 */
+const dataServiceStatus = ref<DataServiceStatus | null>(null);
+const dataRefreshBusy = ref(false);
+const dataRefreshError = ref("");
+const lastDataRefreshMeta = ref<DataRegistryResponse["meta"] | null>(null);
 
 /** 实时渲染区当前产物：UI 页面或业务报告 */
 const renderArtifact = ref<"ui-schema" | "business-report">("ui-schema");
@@ -1121,8 +1133,53 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   agentStatusMessage.value = statusLines.join("；");
 }
 
+/**
+ * 读取服务端 DATA_PROVIDER 配置（不暴露 MCP 密钥）。
+ */
+async function loadDataServiceStatus(): Promise<void> {
+  try {
+    dataServiceStatus.value = await fetchDataServiceStatus();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    dataRefreshError.value = message;
+  }
+}
+
+/**
+ * 从服务端 Provider 刷新业务 DataSource（不触发 Agent / 不改变 Schema）。
+ */
+async function onRefreshBusinessData(): Promise<void> {
+  dataRefreshBusy.value = true;
+  dataRefreshError.value = "";
+  try {
+    const result = await refreshBusinessDataFromServer();
+    lastDataRefreshMeta.value = result.meta;
+    if (result.meta.degraded) {
+      dataRefreshError.value = result.meta.message ?? "MCP 已显式降级为 Mock";
+    }
+    mockForm.value = {
+      total: satelliteOverview.total,
+      normal: satelliteOverview.normal,
+      abnormal: satelliteOverview.abnormal,
+      coverage: satelliteOverview.coverage,
+      commCount: Number(getCommStatRow()?.count ?? 42),
+      trendNormal: Number(getTrendLastRow()?.normal ?? 132),
+      trendAbnormal: Number(getTrendLastRow()?.abnormal ?? 12),
+      sat001Status: String(getSat001Row()?.status ?? "正常"),
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    dataRefreshError.value = message;
+  } finally {
+    dataRefreshBusy.value = false;
+    await loadDataServiceStatus();
+  }
+}
+
 onMounted(async () => {
   await refreshConversationList();
+  await loadDataServiceStatus();
+  void onRefreshBusinessData();
   const active = sessionStore.value.activeConversationId;
   if (active && isHarnessConversationId(active)) {
     harnessConversationId.value = active;
@@ -1572,6 +1629,30 @@ function onPresetMockUpdate(): void {
               </label>
             </div>
             <button type="button" class="app__btn" @click="onApplyMapViewFromForm">应用地图视角</button>
+          </div>
+          <div class="app__data-provider" aria-label="业务数据源">
+            <p class="app__patch-note">
+              业务数据由服务端 <code>DATA_PROVIDER</code> 提供（默认 MCP），经
+              <code>POST /api/data/refresh</code> 写入现有 DataSource；不重新生成 Schema。
+              当前：
+              <code>{{ dataServiceStatus?.provider ?? "—" }}</code>
+              <template v-if="lastDataRefreshMeta">
+                · 有效来源 <code>{{ lastDataRefreshMeta.effectiveProvider }}</code>
+              </template>
+            </p>
+            <div class="app__actions">
+              <button
+                type="button"
+                class="app__btn"
+                :disabled="dataRefreshBusy"
+                @click="onRefreshBusinessData"
+              >
+                {{ dataRefreshBusy ? "刷新中…" : "从数据源刷新业务数据" }}
+              </button>
+            </div>
+            <p v-if="dataRefreshError" class="app__data-error" role="alert">
+              {{ dataRefreshError }}
+            </p>
           </div>
           <div class="app__mock-grid">
             <label class="app__field">
@@ -2027,6 +2108,13 @@ code {
 
 .app__btn--primary:hover {
   background: #1d4ed8;
+}
+
+.app__data-error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #b91c1c;
+  line-height: 1.45;
 }
 
 .app__patch-note {

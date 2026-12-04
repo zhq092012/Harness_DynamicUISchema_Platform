@@ -8,10 +8,11 @@
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
     "server": "tsx server/index.ts",
-    "test": "tsx --test tests/manifestSingleSource.test.ts tests/reportSchema.test.ts tests/reportAgentPipeline.test.ts tests/harnessChatExtract.test.ts tests/reportRenderer.test.ts tests/schemaText.test.ts tests/barChartOption.test.ts tests/bindingEngine.test.ts tests/schemaDiff.test.ts tests/composeAgentGoal.test.ts tests/schemaIncrementalCommit.test.ts tests/schemaHorizontalBarRepair.test.ts tests/schemaDeletePieRepair.test.ts tests/schemaRestorePieRepair.test.ts tests/schemaVerticalBarRepair.test.ts tests/schemaRepairEngine.test.ts tests/mapBusinessTrackLayers.test.ts tests/satelliteSimulationEngine.test.ts tests/mapScenarioSchemas.test.ts tests/normalizeAgentSchema.test.ts tests/simulationDataSources.test.ts tests/mapBusinessRegionLayers.test.ts tests/schemaRegionMapRepair.test.ts tests/graphViewData.test.ts tests/schemaGraphViewRepair.test.ts"
+    "test": "tsx --test tests/manifestSingleSource.test.ts tests/reportSchema.test.ts tests/reportAgentPipeline.test.ts tests/harnessChatExtract.test.ts tests/reportRenderer.test.ts tests/schemaText.test.ts tests/barChartOption.test.ts tests/bindingEngine.test.ts tests/schemaDiff.test.ts tests/composeAgentGoal.test.ts tests/schemaIncrementalCommit.test.ts tests/schemaHorizontalBarRepair.test.ts tests/schemaDeletePieRepair.test.ts tests/schemaRestorePieRepair.test.ts tests/schemaVerticalBarRepair.test.ts tests/schemaRepairEngine.test.ts tests/mapBusinessTrackLayers.test.ts tests/satelliteSimulationEngine.test.ts tests/mapScenarioSchemas.test.ts tests/normalizeAgentSchema.test.ts tests/simulationDataSources.test.ts tests/mapBusinessRegionLayers.test.ts tests/schemaRegionMapRepair.test.ts tests/graphViewData.test.ts tests/schemaGraphViewRepair.test.ts tests/dataProviderMock.test.ts tests/mcpParseToolResult.test.ts tests/mcpDataProvider.test.ts tests/hydrateRegistry.test.ts"
   },
   "dependencies": {
     "@antv/g6": "^5.1.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@turf/turf": "^7.4.0",
     "cors": "^2.8.5",
     "echarts": "^6.1.0",

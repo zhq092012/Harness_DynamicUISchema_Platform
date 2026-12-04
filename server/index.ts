@@ -3,6 +3,7 @@ import express, { type Request, type Response } from "express";
 import { loadLocalEnv } from "./loadEnv.js";
 import { registerAgentProxy } from "./agentProxy.js";
 import { registerHarnessSessionsProxy } from "./harnessSessionsProxy.js";
+import { registerDataRoutes } from "./registerDataRoutes.js";
 import os from "node:os";
 import { actionManifest } from "./actionManifest.js";
 import { componentManifestByType } from "./componentManifest.js";
@@ -38,7 +39,11 @@ app.get("/api/harness/components", (_req: Request, res: Response) => {
     types: Object.keys(componentManifestByType),
   });
 });
-
+/**
+ * 发送组件 Manifest
+ * @param type 组件类型
+ * @param res 响应对象
+ */
 function sendComponentManifest(type: string, res: Response): void {
   const manifest = componentManifestByType[type];
   if (!manifest) {
@@ -76,23 +81,32 @@ app.get("/api/harness/business-report-definition", (_req: Request, res: Response
   res.type("application/json").status(200).json(businessReportManifest);
 });
 
+/** 注册离线瓦片路由 */
 registerOfflineTileRoutes(app);
+/** 注册世界地理 JSON 路由 */
 registerWorldGeoJsonRoute(app);
-
-app.get("/api/harness/components/map-2d", (_req, res) =>
+/** 发送地图 2D 组件 Manifest */
+app.get("/api/harness/components/map-2d", (_req: Request, res: Response) =>
   sendComponentManifest("map-2d", res),
 );
-app.get("/api/harness/components/graph-view", (_req, res) =>
+/** 发送图表视图组件 Manifest */
+app.get("/api/harness/components/graph-view", (_req: Request, res: Response) =>
   sendComponentManifest("graph-view", res),
 );
-app.get("/api/harness/components/simulation-timeline", (_req, res) =>
+/** 发送模拟时间线组件 Manifest */
+app.get("/api/harness/components/simulation-timeline", (_req: Request, res: Response) =>
   sendComponentManifest("simulation-timeline", res),
 );
-app.get("/api/harness/components/time-slider", (_req, res) =>
+/** 发送时间滑块组件 Manifest */
+app.get("/api/harness/components/time-slider", (_req: Request, res: Response) =>
   sendComponentManifest("time-slider", res),
 );
 
+/** 注册数据路由 */
+registerDataRoutes(app);
+/** 注册代理路由 */
 registerAgentProxy(app);
+/** 注册会话路由 */
 registerHarnessSessionsProxy(app);
 
 /** 未匹配路由时返回可用 API 列表（便于排查旧进程/错误路径） */
@@ -114,6 +128,10 @@ app.use((req: Request, res: Response) => {
       "GET /api/harness/components/time-slider",
       "GET /offline_tiles/:z/:x/:y",
       "GET /geo/world.geojson",
+      "GET /api/data/status",
+      "GET /api/data/registry",
+      "POST /api/data/refresh",
+      "GET /api/data/tools",
       "GET /api/harness/data-sources",
       "GET /api/harness/actions",
       "GET /api/harness/business-report-definition",
@@ -127,6 +145,7 @@ app.use((req: Request, res: Response) => {
   });
 });
 
+/** 打印局域网地址 */
 function printLanAddresses(): void {
   const nets = os.networkInterfaces();
   const ips: string[] = [];
@@ -142,10 +161,14 @@ function printLanAddresses(): void {
   }
 }
 
+/** 启动服务器 */
 app.listen(PORT, HOST, () => {
   console.log(`[server] Harness API listening on http://${HOST}:${PORT}`);
   console.log(
     `[server] DataSource ids: ${dataSourceManifest.sources.map((s) => s.id).join(", ")}`,
+  );
+  console.log(
+    `[server] Business data: DATA_PROVIDER=${process.env.DATA_PROVIDER?.trim() || "mcp (default)"}`,
   );
   console.log(`[server] Local: http://127.0.0.1:${PORT}/api/harness/data-sources`);
   console.log(`[server] Agent proxy: POST /api/harness/agent/chat`);
