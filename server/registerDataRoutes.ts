@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { createDataProvider, resetDataProviderCache } from "./providers/createDataProvider.ts";
+import { McpDataProvider } from "./providers/mcp/mcpDataProvider.ts";
 import { loadRegistryWithProvider } from "./providers/loadRegistryWithProvider.ts";
 import { loadProviderRuntimeConfig } from "./providers/providerConfig.ts";
 import { closeDefaultMcpSession } from "./providers/mcp/mcpClientSession.ts";
@@ -58,12 +59,35 @@ export function registerDataRoutes(app: Express): void {
         return;
       }
       const provider = createDataProvider(config);
-      if (provider.kind !== "mcp" || !("ensureRequiredTools" in provider)) {
+      if (!(provider instanceof McpDataProvider)) {
         res.status(500).json({ error: "MCP Provider 未就绪" });
         return;
       }
-      const names = await (provider as { ensureRequiredTools(): Promise<string[]> }).ensureRequiredTools();
-      res.status(200).json({ tools: names, mapping: config.mcp.tools });
+      const names = await provider.ensureRequiredTools();
+      res.status(200).json({ tools: names, count: names.length, mapping: config.mcp.tools });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      res.status(502).json({ error: message });
+    }
+  });
+
+  app.get("/api/data/catalog", async (_req: Request, res: Response) => {
+    try {
+      const config = loadProviderRuntimeConfig();
+      if (config.dataProvider !== "mcp") {
+        res.status(400).json({
+          error: "当前 DATA_PROVIDER 不是 mcp，无 MCP data source catalog",
+          provider: config.dataProvider,
+        });
+        return;
+      }
+      const provider = createDataProvider(config);
+      if (!(provider instanceof McpDataProvider)) {
+        res.status(500).json({ error: "MCP Provider 未就绪" });
+        return;
+      }
+      const catalog = await provider.loadDataSourceCatalog();
+      res.status(200).json({ catalog });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       res.status(502).json({ error: message });

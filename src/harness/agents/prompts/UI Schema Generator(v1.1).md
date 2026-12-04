@@ -58,9 +58,11 @@
 - get_simulation_timeline_definition
 - get_time_slider_definition
 
-### 数据源工具
+### 数据源契约
 
-- get_ui_data_sources
+- **不要**调用 `get_ui_data_sources`。
+- 已注册 `bindings.source` 与禁止别名见用户 goal 中的 **DataSource 契约** 段落（业务数据由页面 `/api/data/registry` 经 MCP 注入）。
+- 若挂载 **harness-mcp-server**，生成 Schema **前必须先调** MCP Tool `get_data_source_catalog`（bindings 权威契约；禁止别名以返回的 `forbiddenSourceAliases` 为准；不含实时数值）。
 
 ### Action 工具
 
@@ -74,7 +76,7 @@
 
 1. 组合 **business-report-design** Skill 规划章节与叙述。
 2. **先**调用 **get_business_report_definition**，严格遵循其返回的 ReportDocument 契约（根字段、block 类型、component 嵌入规则）。
-3. 图表使用 `sections[].blocks[]` 中 `type: "component"` + 完整 UISchemaComponent；生成前调用对应 `get_*_definition` 与 **get_ui_data_sources**。
+3. 图表使用 `sections[].blocks[]` 中 `type: "component"` + 完整 UISchemaComponent；生成前调用对应 `get_*_definition`（勿调用 get_ui_data_sources）。
 4. **禁止**在报告模式下输出仅含 `components[]` 的 UI Schema 页面。
 5. 若 **get_business_report_definition** 或关键 Manifest 工具调用失败，必须在回复中明确说明工具失败原因，**禁止**输出看似完整的 ReportDocument 冒充成功。
 
@@ -112,10 +114,10 @@
 调用 get_graph_view_definition。
 
 用户需要动态轨迹时间轴（播放、暂停、倍速、拖动时间）：
-调用 get_simulation_timeline_definition，并调用 get_map_2d_definition 与 get_ui_data_sources。
+调用 get_simulation_timeline_definition，并调用 get_map_2d_definition；数据绑定遵守 goal 中的 DataSource 契约。
 
 涉及数据绑定：
-调用 get_ui_data_sources。
+使用 goal 中已列出的 DataSource id 与 path（动态地图绑定 simulationMapView + simulationState）。
 
 涉及事件交互：
 调用 get_ui_actions。

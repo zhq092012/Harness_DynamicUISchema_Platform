@@ -60,3 +60,25 @@ export async function refreshBusinessDataFromServer(): Promise<DataRegistryRespo
   notifyDataSourcesChanged();
   return result;
 }
+
+/**
+ * MCP tools/list 摘要（仅 DATA_PROVIDER=mcp）。
+ */
+export interface McpToolsListResponse {
+  tools: string[];
+  count: number;
+  mapping?: Record<string, string>;
+  error?: string;
+}
+
+/**
+ * 拉取 MCP Server 已注册工具名（Dev 联调 / 自测 checklist）。
+ */
+export async function fetchMcpToolNames(): Promise<McpToolsListResponse> {
+  const response = await fetch("/api/data/tools");
+  const body = (await response.json()) as McpToolsListResponse;
+  if (!response.ok) {
+    throw new Error(body.error ?? `tools/list 失败: HTTP ${response.status}`);
+  }
+  return body;
+}

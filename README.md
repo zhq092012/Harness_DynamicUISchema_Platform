@@ -74,16 +74,27 @@ MCP_SERVER_URL=http://127.0.0.1:3000/mcp
 MCP_HTTP_HEADERS_JSON={"Authorization":"Bearer YOUR_TOKEN"}
 ```
 
-## MCP Tool 契约（待与 Server 负责人对齐）
+## Agent 与 MCP 分工
 
-客户端通过可配置名称调用三类 Tool，并在 Provider 内标准化为现有 DataSource 形状：
+- **Harness Agent**（`HARNESS_BASE_URL`）：生成 UI Schema / ReportDocument；goal 内已编入 DataSource 契约（**勿**再依赖平台 `get_ui_data_sources`）。
+- **harness-mcp-server**（`.env` 中 `MCP_SERVER_*`）：仅 `npm run server` 的 `/api/data/*` 调用；浏览器刷新后 `hydrateRegistry` 写入 DataSource。
+- **勿**在 Harness 平台配置 MCP（若报错可忽略）；Agent 与 MCP 不必同链路。
 
-| 映射键 | 默认工具名 | 标准化输出 |
-|--------|------------|------------|
-| `satelliteList` | `get_satellite_list` | `satelliteInventory.rows` + `total/returned` |
-| `satelliteMetrics` | `get_satellite_metrics` | 入参必填 `id`（可选 `metricKeys`）；Server 返回单星 `metrics[]` 遥测样本 → Provider 映射为 DataSource 形状 |
-| （Registry 快照） | `get_satellite_list` | 列表聚合生成 `satelliteOverview` / `satelliteTypeStats` / `satelliteTrend`；可选再拉一颗星的遥测修正 `coverage` |
-| `satelliteDetail` | `get_satellite_detail` | 入参必填 `id`；单星详情（扩展用） |
+## MCP Tool 契约（harness-mcp-server）
+
+| 默认工具名 | 用途 |
+|------------|------|
+| `get_registry_snapshot` | **优先**：一次返回快照（overview、inventory、map、graph、simulation 默认） |
+| `get_satellite_list` | 必需；台账与聚合回退 |
+| `get_satellite_fleet_summary` | 舰队 overview / typeStats / trend |
+| `get_satellite_map_bundle` | `satelliteMapData` 三块 GeoJSON |
+| `get_satellite_topology_graph` | `satelliteTopologyGraph` |
+| `get_simulation_scenario_defaults` | 初始化 `simulationState`（毫秒） |
+| `get_satellite_metrics` | 单星遥测（`satelliteId` 或 `id`） |
+| `get_satellite_detail` | 单星详情（`id` 必填） |
+| `get_data_source_catalog` | Agent 生成 Schema 前读取契约（`GET /api/data/catalog` 供 Dev 核对） |
+
+环境变量 `MCP_TOOL_*` 可覆盖工具名，见 `.env.example`。
 
 解析支持：`structuredContent`、或 `content[].text` 中的 JSON；多种字段别名见 `server/providers/mcp/parseMcpToolResult.ts`。
 
@@ -92,6 +103,7 @@ MCP_HTTP_HEADERS_JSON={"Authorization":"Bearer YOUR_TOKEN"}
 - `GET /api/data/status` — Provider 配置摘要（无密钥）
 - `POST /api/data/refresh` / `GET /api/data/registry` — 拉取快照
 - `GET /api/data/tools` — MCP `tools/list`（仅 `DATA_PROVIDER=mcp`）
+- `GET /api/data/catalog` — MCP `get_data_source_catalog` 契约 JSON
 
 ## 测试
 

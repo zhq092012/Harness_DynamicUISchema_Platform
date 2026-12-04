@@ -30,6 +30,7 @@ import {
 import { notifyDataSourcesChanged } from "@/data/dataSources";
 import {
   fetchDataServiceStatus,
+  fetchMcpToolNames,
   refreshBusinessDataFromServer,
   type DataRegistryResponse,
   type DataServiceStatus,
@@ -78,6 +79,10 @@ const dataServiceStatus = ref<DataServiceStatus | null>(null);
 const dataRefreshBusy = ref(false);
 const dataRefreshError = ref("");
 const lastDataRefreshMeta = ref<DataRegistryResponse["meta"] | null>(null);
+/** MCP tools/list 缓存（Dev 联调） */
+const mcpToolNames = ref<string[]>([]);
+const mcpToolsBusy = ref(false);
+const mcpToolsError = ref("");
 
 /** 实时渲染区当前产物：UI 页面或业务报告 */
 const renderArtifact = ref<"ui-schema" | "business-report">("ui-schema");
@@ -1146,6 +1151,24 @@ async function loadDataServiceStatus(): Promise<void> {
 }
 
 /**
+ * 拉取 MCP tools/list（仅 DATA_PROVIDER=mcp 时有效）。
+ */
+async function onListMcpTools(): Promise<void> {
+  mcpToolsBusy.value = true;
+  mcpToolsError.value = "";
+  try {
+    const result = await fetchMcpToolNames();
+    mcpToolNames.value = result.tools;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    mcpToolsError.value = message;
+    mcpToolNames.value = [];
+  } finally {
+    mcpToolsBusy.value = false;
+  }
+}
+
+/**
  * 从服务端 Provider 刷新业务 DataSource（不触发 Agent / 不改变 Schema）。
  */
 async function onRefreshBusinessData(): Promise<void> {
@@ -1649,7 +1672,27 @@ function onPresetMockUpdate(): void {
               >
                 {{ dataRefreshBusy ? "刷新中…" : "从数据源刷新业务数据" }}
               </button>
+              <button
+                v-if="dataServiceStatus?.provider === 'mcp'"
+                type="button"
+                class="app__btn"
+                :disabled="mcpToolsBusy"
+                @click="onListMcpTools"
+              >
+                {{ mcpToolsBusy ? "列举中…" : "MCP tools/list" }}
+              </button>
             </div>
+            <p
+              v-if="mcpToolNames.length > 0"
+              class="app__patch-note"
+              aria-label="MCP 已发现工具"
+            >
+              MCP 工具（{{ mcpToolNames.length }}）：
+              <code>{{ mcpToolNames.join(", ") }}</code>
+            </p>
+            <p v-if="mcpToolsError" class="app__data-error" role="alert">
+              {{ mcpToolsError }}
+            </p>
             <p v-if="dataRefreshError" class="app__data-error" role="alert">
               {{ dataRefreshError }}
             </p>

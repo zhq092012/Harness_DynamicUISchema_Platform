@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   extractJsonPayloadFromMcpResult,
+  normalizeRegistrySnapshotPayload,
   normalizeSatelliteListPayload,
   normalizeSatelliteMetricsPayload,
 } from "../server/providers/mcp/parseMcpToolResult.ts";
+import { buildFullMockRegistrySnapshot } from "../shared/data/registrySpatialFixtures.ts";
 
 describe("MCP Tool 结果解析", () => {
   it("structuredContent 优先", () => {
@@ -40,6 +42,15 @@ describe("MCP Tool 结果解析", () => {
     });
     assert.equal(metrics.overview.coverage, 77);
     assert.equal(metrics.trend.rows.length, 2);
+  });
+
+  it("get_registry_snapshot 整包可解析", () => {
+    const raw = buildFullMockRegistrySnapshot();
+    const snapshot = normalizeRegistrySnapshotPayload(raw);
+    assert.equal(snapshot.satelliteOverview.total, raw.satelliteOverview.total);
+    assert.ok(snapshot.satelliteMapData?.featureCollection);
+    assert.ok(snapshot.satelliteTopologyGraph?.nodes.length);
+    assert.equal(snapshot.simulationScenarioDefaults?.endTime, 60_000);
   });
 
   it("metrics 扁平字段可适配", () => {

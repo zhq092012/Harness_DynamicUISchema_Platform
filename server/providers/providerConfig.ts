@@ -9,9 +9,21 @@ export type McpTransportKind = "stdio" | "streamable-http";
  * 可配置的 MCP Tool 名称映射。
  */
 export interface McpToolMapping {
+  /** Agent 生成 Schema 前读取 bindings 契约（替代 get_ui_data_sources） */
+  dataSourceCatalog: string;
   satelliteList: string;
   satelliteDetail: string;
   satelliteMetrics: string;
+  /** 可选：一次返回完整 Registry 快照 */
+  registrySnapshot?: string;
+  /** 可选：舰队 overview + typeStats + trend */
+  fleetSummary?: string;
+  /** 可选：地图 GeoJSON 三块 */
+  mapBundle?: string;
+  /** 可选：拓扑 nodes/edges */
+  topologyGraph?: string;
+  /** 可选：仿真默认时间窗 */
+  simulationDefaults?: string;
 }
 
 /**
@@ -127,9 +139,17 @@ export function loadProviderRuntimeConfig(): ProviderRuntimeConfig {
       timeoutMs,
       defaultMetricsSatelliteId: process.env.MCP_METRICS_SATELLITE_ID?.trim() || undefined,
       tools: {
+        dataSourceCatalog:
+          process.env.MCP_TOOL_DATA_SOURCE_CATALOG?.trim() || "get_data_source_catalog",
         satelliteList: process.env.MCP_TOOL_SATELLITE_LIST?.trim() || "get_satellite_list",
         satelliteDetail: process.env.MCP_TOOL_SATELLITE_DETAIL?.trim() || "get_satellite_detail",
         satelliteMetrics: process.env.MCP_TOOL_SATELLITE_METRICS?.trim() || "get_satellite_metrics",
+        registrySnapshot: process.env.MCP_TOOL_REGISTRY_SNAPSHOT?.trim() || "get_registry_snapshot",
+        fleetSummary: process.env.MCP_TOOL_FLEET_SUMMARY?.trim() || "get_satellite_fleet_summary",
+        mapBundle: process.env.MCP_TOOL_MAP_BUNDLE?.trim() || "get_satellite_map_bundle",
+        topologyGraph: process.env.MCP_TOOL_TOPOLOGY_GRAPH?.trim() || "get_satellite_topology_graph",
+        simulationDefaults:
+          process.env.MCP_TOOL_SIMULATION_DEFAULTS?.trim() || "get_simulation_scenario_defaults",
       },
       stdio: {
         command: process.env.MCP_SERVER_COMMAND?.trim() || "node",

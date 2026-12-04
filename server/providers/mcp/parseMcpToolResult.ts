@@ -2,8 +2,12 @@ import { z } from "zod";
 import type {
   SatelliteDetail,
   SatelliteListResult,
+  SatelliteMapDataSnapshot,
   SatelliteMetrics,
   SatelliteRecord,
+  SatelliteRegistrySnapshot,
+  SatelliteTopologyGraphSnapshot,
+  SimulationScenarioDefaults,
 } from "../../../shared/data/satelliteProviderTypes.ts";
 
 /**
@@ -314,4 +318,164 @@ export function normalizeSatelliteDetailPayload(payload: unknown, id: string): S
         ? (nested.metrics as Record<string, unknown>)
         : undefined,
   };
+}
+
+function asObjectRecord(value: unknown): Record<string, unknown> | undefined {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return undefined;
+}
+
+/**
+ * 标准化 MCP 地图 bundle（featureCollection / trackCollection / regionCollection）。
+ *
+ * @param payload - tools/call JSON
+ */
+export function normalizeSatelliteMapBundlePayload(payload: unknown): SatelliteMapDataSnapshot {
+  const record = asObjectRecord(payload);
+  if (!record) {
+    throw new Error("地图 bundle MCP 响应不是对象");
+  }
+  const featureCollection =
+    asObjectRecord(record.featureCollection) ?? asObjectRecord(record.points);
+  const trackCollection =
+    asObjectRecord(record.trackCollection) ?? asObjectRecord(record.tracks);
+  const regionCollection =
+    asObjectRecord(record.regionCollection) ?? asObjectRecord(record.regions);
+  if (!featureCollection || !trackCollection || !regionCollection) {
+    throw new Error("地图 bundle 缺少 featureCollection/trackCollection/regionCollection");
+  }
+  return { featureCollection, trackCollection, regionCollection };
+}
+
+/**
+ * 标准化拓扑图谱 Tool 结果。
+ *
+ * @param payload - tools/call JSON
+ */
+export function normalizeTopologyGraphPayload(payload: unknown): SatelliteTopologyGraphSnapshot {
+  const record = asObjectRecord(payload);
+  if (!record) {
+    throw new Error("拓扑图谱 MCP 响应不是对象");
+  }
+  const graph = asObjectRecord(record.graph);
+  const nodes = (Array.isArray(record.nodes)
+    ? record.nodes
+    : graph && Array.isArray(graph.nodes)
+      ? graph.nodes
+      : undefined) as Array<Record<string, unknown>> | undefined;
+  const edges = (Array.isArray(record.edges)
+    ? record.edges
+    : graph && Array.isArray(graph.edges)
+      ? graph.edges
+      : undefined) as Array<Record<string, unknown>> | undefined;
+  if (!nodes || !edges) {
+    throw new Error("拓扑图谱缺少 nodes/edges");
+  }
+  return { nodes, edges };
+}
+
+/**
+ * 标准化仿真场景默认参数。
+ *
+ * @param payload - tools/call JSON
+ */
+export function normalizeSimulationDefaultsPayload(payload: unknown): SimulationScenarioDefaults {
+  const record = asObjectRecord(payload);
+  if (!record) {
+    throw new Error("仿真默认值 MCP 响应不是对象");
+  }
+  return {
+    startTime: Number(record.startTime ?? 0),
+    endTime: Number(record.endTime ?? 60_000),
+    defaultPlaybackSpeed: Number(record.defaultPlaybackSpeed ?? record.playbackSpeed ?? 1),
+  };
+}
+
+/**
+ * 将舰队 summary Tool 结果转为 SatelliteMetrics 形状。
+ *
+ * @param payload - tools/call JSON
+ */
+export function normalizeFleetSummaryToMetrics(payload: unknown): SatelliteMetrics {
+  const record = asObjectRecord(payload);
+  if (!record) {
+    throw new Error("舰队 summary 不是对象");
+  }
+  if (record.overview && record.typeStats && record.trend) {
+    return normalizeSatelliteMetricsPayload(payload);
+  }
+  if (record.satelliteOverview && record.satelliteTypeStats && record.satelliteTrend) {
+    return normalizeSatelliteMetricsPayload({
+      overview: record.satelliteOverview,
+      typeStats: record.satelliteTypeStats,
+      trend: record.satelliteTrend,
+    });
+  }
+  return normalizeSatelliteMetricsPayload(payload);
+}
+
+/**
+ * 标准化 get_registry_snapshot 整包响应。
+ *
+ * @param payload - tools/call JSON
+ */
+export function normalizeRegistrySnapshotPayload(payload: unknown): SatelliteRegistrySnapshot {
+  const record = asObjectRecord(payload);
+  if (!record) {
+    throw new Error("Registry 快照不是对象");
+  }
+
+  const overviewSource =
+    asObjectRecord(record.satelliteOverview) ?? asObjectRecord(record.overview);
+  const typeStatsSource =
+    asObjectRecord(record.satelliteTypeStats) ?? asObjectRecord(record.typeStats);
+  const trendSource = asObjectRecord(record.satelliteTrend) ?? asObjectRecord(record.trend);
+  const inventorySource =
+    asObjectRecord(record.satelliteInventory) ?? asObjectRecord(record.inventory);
+
+  const metrics = normalizeSatelliteMetricsPayload({
+    overview: overviewSource,
+    typeStats: typeStatsSource,
+    trend: trendSource,
+  });
+
+  let rows: SatelliteRecord[] = [];
+  if (inventorySource && Array.isArray(inventorySource.rows)) {
+    rows = inventorySource.rows as SatelliteRecord[];
+  } else if (Array.isArray(record.items)) {
+    const list = normalizeSatelliteListPayload({
+      total: Number(record.total ?? record.items.length),
+      returned: record.items.length,
+      items: record.items,
+    });
+    rows = list.items;
+  } else {
+    throw new Error("Registry 快照缺少 satelliteInventory.rows 或 items");
+  }
+
+  const snapshot: SatelliteRegistrySnapshot = {
+    satelliteOverview: { ...metrics.overview },
+    satelliteTypeStats: { rows: [...metrics.typeStats.rows] },
+    satelliteTrend: { rows: [...metrics.trend.rows] },
+    satelliteInventory: { rows },
+  };
+
+  const mapRaw = record.satelliteMapData ?? record.map;
+  if (mapRaw) {
+    snapshot.satelliteMapData = normalizeSatelliteMapBundlePayload(mapRaw);
+  }
+
+  const graphRaw = record.satelliteTopologyGraph ?? record.topologyGraph ?? record.graph;
+  if (graphRaw) {
+    snapshot.satelliteTopologyGraph = normalizeTopologyGraphPayload(graphRaw);
+  }
+
+  const simRaw = record.simulationScenarioDefaults ?? record.simulationDefaults;
+  if (simRaw) {
+    snapshot.simulationScenarioDefaults = normalizeSimulationDefaultsPayload(simRaw);
+  }
+
+  return snapshot;
 }

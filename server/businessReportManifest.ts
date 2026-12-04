@@ -53,7 +53,6 @@ export const businessReportManifest = {
     divider: { fields: ["id", "type"] },
   },
   companionTools: [
-    "get_ui_data_sources",
     "get_ui_actions",
     "get_metric_card_definition",
     "get_bar_chart_definition",
@@ -64,6 +63,7 @@ export const businessReportManifest = {
     "get_graph_view_definition",
   ],
   dataDiscipline: [
+    "DataSource 契约已编入用户 goal（或 MCP get_data_source_catalog）；勿调用 get_ui_data_sources。业务数值由运行时 MCP/registry 加载，不得在 Schema 内联大 JSON。",
     "Agent 只能看到 DataSource Manifest 中的字段定义，不等于已读取业务数值。",
     "metric-group 中禁止编造未在对话或数据源中出现的统计数。",
     "component block 必须通过 bindings 绑定已注册 source，禁止内联伪造统计数组冒充实时结果。",

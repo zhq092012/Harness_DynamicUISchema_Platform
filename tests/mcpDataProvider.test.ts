@@ -12,9 +12,15 @@ const testConfig: ProviderRuntimeConfig = {
     transport: "stdio",
     timeoutMs: 5000,
     tools: {
+      dataSourceCatalog: "get_data_source_catalog",
       satelliteList: "get_satellite_list",
       satelliteDetail: "get_satellite_detail",
       satelliteMetrics: "get_satellite_metrics",
+      registrySnapshot: "get_registry_snapshot",
+      fleetSummary: "get_satellite_fleet_summary",
+      mapBundle: "get_satellite_map_bundle",
+      topologyGraph: "get_satellite_topology_graph",
+      simulationDefaults: "get_simulation_scenario_defaults",
     },
     stdio: { command: "node", args: [] },
     http: { url: "" },
@@ -35,9 +41,23 @@ describe("McpDataProvider（Mock Session）", () => {
           { name: "get_satellite_list" },
           { name: "get_satellite_detail" },
           { name: "get_satellite_metrics" },
+          { name: "get_registry_snapshot" },
         ];
       },
-      async callTool(name: string) {
+      async callTool(name: string, _args?: Record<string, unknown>) {
+        if (name === "get_registry_snapshot") {
+          return jsonResult({
+            satelliteOverview: { total: 2, normal: 1, abnormal: 1, coverage: 90 },
+            satelliteTypeStats: { rows: [{ category: "通信", count: 1 }] },
+            satelliteTrend: { rows: [{ time: "10:00", normal: 1, abnormal: 1 }] },
+            satelliteInventory: {
+              rows: [
+                { id: "SAT-001", name: "A", type: "通信", status: "正常" },
+                { id: "SAT-002", name: "B", type: "侦察", status: "异常" },
+              ],
+            },
+          });
+        }
         if (name === "get_satellite_list") {
           return jsonResult({
             total: 2,
@@ -79,7 +99,7 @@ describe("McpDataProvider（Mock Session）", () => {
   it("缺少必需 Tool 时报错", async () => {
     const shortSession: McpSession = {
       async listTools() {
-        return [{ name: "get_satellite_list" }];
+        return [{ name: "get_satellite_detail" }];
       },
       async callTool() {
         return jsonResult({});
@@ -87,15 +107,34 @@ describe("McpDataProvider（Mock Session）", () => {
       async close() {},
     };
     const provider = new McpDataProvider(testConfig, shortSession);
-    await assert.rejects(
-      () => provider.getSatelliteMetrics({ id: "SAT-001" }),
-      /缺少必需 Tool/,
-    );
+    await assert.rejects(() => provider.loadRegistrySnapshot(), /缺少 Registry 刷新所需 Tool/);
   });
 
   it("get_satellite_metrics 未提供 id 且未配置默认 id 时报错", async () => {
     const provider = new McpDataProvider(testConfig, session);
     await assert.rejects(() => provider.getSatelliteMetrics(), /需要必填参数 id/);
+  });
+
+  it("get_satellite_metrics 向 MCP 同时传 satelliteId 与 id", async () => {
+    let capturedArgs: Record<string, unknown> | undefined;
+    const metricsSession: McpSession = {
+      ...session,
+      async callTool(name: string, args: Record<string, unknown>) {
+        if (name === "get_satellite_metrics") {
+          capturedArgs = args;
+          return jsonResult({
+            satelliteId: "SAT-001",
+            metrics: [{ key: "batteryPercent", value: 50, unit: "%" }],
+          });
+        }
+        return session.callTool(name, args);
+      },
+    };
+    const provider = new McpDataProvider(testConfig, metricsSession);
+    await provider.getSatelliteMetrics({ id: "SAT-001" });
+    assert.equal(capturedArgs?.satelliteId, "SAT-001");
+    assert.equal(capturedArgs?.id, "SAT-001");
+    await provider.close();
   });
 
   it("isError 向上抛出", async () => {
@@ -105,6 +144,7 @@ describe("McpDataProvider（Mock Session）", () => {
           { name: "get_satellite_list" },
           { name: "get_satellite_detail" },
           { name: "get_satellite_metrics" },
+          { name: "get_registry_snapshot" },
         ];
       },
       async callTool() {

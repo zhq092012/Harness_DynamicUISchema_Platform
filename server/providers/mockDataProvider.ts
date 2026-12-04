@@ -1,4 +1,5 @@
 import { INITIAL_SATELLITE_REGISTRY_SNAPSHOT } from "../../shared/data/initialSatelliteRegistrySnapshot.ts";
+import { buildFullMockRegistrySnapshot } from "../../shared/data/registrySpatialFixtures.ts";
 import type {
   DataProvider,
   MetricsQuery,
@@ -62,6 +63,6 @@ export class MockDataProvider implements DataProvider {
   }
 
   async loadRegistrySnapshot(): Promise<SatelliteRegistrySnapshot> {
-    return cloneSnapshot(INITIAL_SATELLITE_REGISTRY_SNAPSHOT);
+    return cloneSnapshot(buildFullMockRegistrySnapshot());
   }
 }

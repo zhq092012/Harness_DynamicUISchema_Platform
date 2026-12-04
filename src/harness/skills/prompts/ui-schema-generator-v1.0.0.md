@@ -55,7 +55,7 @@
 - 时间滑块：`get_time_slider_definition`
 
 **数据源工具**
-- `get_ui_data_sources`
+- （勿用）`get_ui_data_sources` — 挂载 harness-mcp-server 时**须先调** MCP `get_data_source_catalog`；否则以用户 goal 契约为准
 
 **Action 工具**
 - `get_ui_actions`
@@ -66,7 +66,7 @@
 
 先分析用户目标，再按需调用：
 - 每种拟使用组件，必须获取对应组件定义。
-- Schema 中使用任何动态 bindings 时，必须获取 DataSource 清单/定义。
+- Schema 中使用任何动态 bindings 时，必须获取 DataSource 契约（MCP `get_data_source_catalog` 或用户 goal 段落）。
 - Schema 中配置任何 events 时，必须获取 Action 清单/定义。
 - 地图场景必须获取 map-2d 定义；轨迹场景还要核对轨迹数据源和时间轴组件定义。
 - 关系图场景必须获取 graph-view 定义及其数据源、Action 定义。
@@ -166,7 +166,7 @@
 
 ### 6.2 当前已知 DataSource
 
-下表是当前 Catalog 的核对线索，实际生成前仍需调用 `get_ui_data_sources`：
+下表是当前 Catalog 的核对线索（生成前以用户 goal 中 DataSource 契约为准，勿调用 get_ui_data_sources）：
 
 | DataSource ID | 已登记路径 | 用途 |
 |---|---|---|

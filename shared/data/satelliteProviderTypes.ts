@@ -71,13 +71,45 @@ export interface SatelliteDetail extends SatelliteRecord {
 }
 
 /**
- * 写入前端 DataSource Registry 的快照（不含 uiState / 地图拓扑等本地交互源）。
+ * Map2D 业务 GeoJSON 快照（对应 satelliteMapData DataSource）。
+ */
+export interface SatelliteMapDataSnapshot {
+  featureCollection: Record<string, unknown>;
+  trackCollection: Record<string, unknown>;
+  regionCollection: Record<string, unknown>;
+}
+
+/**
+ * 关系图谱快照（对应 satelliteTopologyGraph）。
+ */
+export interface SatelliteTopologyGraphSnapshot {
+  nodes: Array<Record<string, unknown>>;
+  edges: Array<Record<string, unknown>>;
+}
+
+/**
+ * 仿真场景默认时间窗（写入 simulationState 初始值，playback 仍由前端 Action 驱动）。
+ */
+export interface SimulationScenarioDefaults {
+  startTime: number;
+  endTime: number;
+  defaultPlaybackSpeed: number;
+}
+
+/**
+ * 写入前端 DataSource Registry 的快照（不含 uiState / satelliteView / simulationMapView）。
  */
 export interface SatelliteRegistrySnapshot {
   satelliteOverview: SatelliteOverviewMetrics;
   satelliteTypeStats: { rows: Array<Record<string, unknown>> };
   satelliteTrend: { rows: Array<Record<string, unknown>> };
   satelliteInventory: { rows: SatelliteRecord[] };
+  /** 可选：静态地图点位/轨迹/区域 */
+  satelliteMapData?: SatelliteMapDataSnapshot;
+  /** 可选：拓扑 nodes/edges */
+  satelliteTopologyGraph?: SatelliteTopologyGraphSnapshot;
+  /** 可选：时间轴默认范围 */
+  simulationScenarioDefaults?: SimulationScenarioDefaults;
 }
 
 /**
