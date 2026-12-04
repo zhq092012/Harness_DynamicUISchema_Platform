@@ -52,11 +52,39 @@ const reportCalloutBlockSchema = z.object({
   content: z.string().min(1),
 });
 
+/** 缺失指标常见占位文案（解析时归一为 null） */
+const METRIC_MISSING_VALUE_LABELS = new Set([
+  "未提供",
+  "未给出",
+  "数据缺失",
+  "N/A",
+  "n/a",
+  "—",
+  "-",
+]);
+
+/**
+ * metric-group 指标值：允许 string | number | null。
+ * `undefined` 与上表占位文案在 Zod 预处理阶段归一为 null。
+ */
+const reportMetricValueSchema = z.preprocess((val) => {
+  if (val === undefined) {
+    return null;
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed || METRIC_MISSING_VALUE_LABELS.has(trimmed)) {
+      return null;
+    }
+  }
+  return val;
+}, z.union([z.string(), z.number(), z.null()]));
+
 /** metric-group 单项 */
 export const reportMetricItemSchema = z.object({
   label: z.string().min(1),
   /** null 表示数据缺失（禁止用 0 冒充） */
-  value: z.union([z.string(), z.number(), z.null()]),
+  value: reportMetricValueSchema,
   unit: z.string().optional(),
   description: z.string().optional(),
   status: z.enum(["normal", "success", "warning", "danger"]).optional(),

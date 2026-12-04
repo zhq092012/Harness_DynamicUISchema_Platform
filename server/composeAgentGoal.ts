@@ -51,6 +51,7 @@ function buildBusinessReportGoalHints(goal: string): string[] {
     "根对象必须包含 version:\"1.0\"、type:\"business-report\"、metadata（id+title）、sections[]；勿包在 result/report 等额外层级内。",
     "章节使用 sections[] + blocks；图表使用 type=component 嵌入已注册 UISchemaComponent，生成前调用对应 get_*_definition 与 get_ui_data_sources。",
     "metric-group 只写对话中已给出的摘要指标；禁止编造运行统计、对比结论或伪造 DataSource 数值。",
+    "metric-group 无真实数值时 value 必须为 JSON null（渲染为「数据缺失」），禁止用 0 冒充；有 DataSource 的指标请用 type=component + metric-card/bindings。",
     "component.bindings.source 只能使用已注册 DataSource。",
     `已注册 DataSource：${REGISTERED_DATA_SOURCE_IDS.join(", ")}。`,
     "最终只输出一份完整 ReportDocument，放在一对闭合的 ```json 代码块内，JSON 前后勿追加说明文字。",

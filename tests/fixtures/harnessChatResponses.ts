@@ -100,6 +100,40 @@ export function buildHarnessReportTurnsFullContentResponse() {
 }
 
 /**
+ * conv_a618c1467639 形态：metric-group 使用 value:null 表示缺失数据。
+ */
+export function buildHarnessReportNullMetricTurnsResponse() {
+  const doc = JSON.parse(SATELLITE_OPERATIONS_REPORT_JSON) as Record<string, unknown>;
+  const sections = doc.sections as Array<Record<string, unknown>>;
+  const overview = sections[0];
+  const blocks = overview!.blocks as Array<Record<string, unknown>>;
+  const metricGroup = blocks.find((b) => b.type === "metric-group");
+  if (metricGroup && Array.isArray(metricGroup.items)) {
+    metricGroup.items = (metricGroup.items as Array<Record<string, unknown>>).map((item) => ({
+      ...item,
+      value: null,
+    }));
+  }
+  const reportInTurn = "```json\n" + JSON.stringify(doc) + "\n```";
+  return {
+    status: "done",
+    conversationId: "conv_a618c1467639",
+    messageCount: 2,
+    turns: [
+      {
+        messageId: "msg_8f792f793fcd",
+        role: "assistant",
+        status: "done",
+        toolCalls: 8,
+        trace: [],
+        fullContent: reportInTurn,
+        userGoalPreview: "请生成一份卫星态势分析报告",
+      },
+    ],
+  };
+}
+
+/**
  * turns[]：最新 turn 无有效 JSON，不得回退 user 文本。
  */
 export function buildHarnessReportTurnsNoJsonResponse() {

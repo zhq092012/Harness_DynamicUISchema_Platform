@@ -13,6 +13,7 @@ import {
   buildHarnessReportMessagesFallbackResponse,
   buildHarnessReportObjectFinalAnswerResponse,
   buildHarnessReportTurnsFullContentResponse,
+  buildHarnessReportNullMetricTurnsResponse,
   buildHarnessReportTurnsNoJsonResponse,
   buildHarnessReportTurnsStaleTrapResponse,
   buildHarnessStaleReportTrapResponse,
@@ -157,6 +158,16 @@ test("报告 JSON 通过 parseReportDocument", () => {
   if (!extracted.ok) return;
   const parsed = parseReportDocument(extracted.artifactText);
   assert.equal(parsed.success, true);
+});
+
+test("metric-group value:null 的报告可提取并通过 commit", () => {
+  const body = buildHarnessReportNullMetricTurnsResponse();
+  const extracted = extractAgentArtifact(body, { preferBusinessReport: true });
+  assert.equal(extracted.ok, true);
+  if (!extracted.ok) return;
+  assert.equal(extracted.source, "turns");
+  const committed = commitAgentReportDocument(extracted.artifactText);
+  assert.equal(committed.ok, true);
 });
 
 test("无效组件 type=table 被语义诊断", () => {

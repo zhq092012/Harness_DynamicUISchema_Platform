@@ -4,6 +4,26 @@ import { isLikelyToolManifestPayload } from "@/agent/harnessMessageTurn";
 import { isolateSchemaJson } from "@/agent/schemaText";
 import { tryExtractReportTextFromContent } from "@/agent/tryExtractReportFromMessage";
 import { tryExtractSchemaTextFromContent } from "@/agent/tryExtractSchemaFromMessage";
+import { classifyArtifactRoot } from "@/agent/artifacts";
+import { parseReportDocumentStructure } from "@/schema/reportSchema";
+
+/**
+ * 判断 JSON 文本是否为可通过结构校验的 ReportDocument。
+ *
+ * @param jsonText - 已隔离的 JSON 字符串
+ */
+function isStructurallyValidBusinessReportText(jsonText: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return false;
+  }
+  if (classifyArtifactRoot(parsed) !== "business-report") {
+    return false;
+  }
+  return parseReportDocumentStructure(jsonText).success;
+}
 /**
  * JSON 文本来源（用于诊断）。
  */
@@ -64,12 +84,24 @@ export function resolveHarnessArtifactJsonText(
 
   const fromFinal = tryFinalAnswer();
   if (fromFinal) {
-    return {
-      ok: true,
-      jsonText: fromFinal,
-      source:
-        typeof record.final_answer === "string" ? "final_answer" : "final_answer_object",
-    };
+    if (prefer === "business-report") {
+      const fa = record.final_answer;
+      if (typeof fa === "string") {
+        const strict = tryExtractReportTextFromContent(fa);
+        if (strict) {
+          return { ok: true, jsonText: strict, source: "final_answer" };
+        }
+      } else if (isStructurallyValidBusinessReportText(fromFinal)) {
+        return { ok: true, jsonText: fromFinal, source: "final_answer_object" };
+      }
+    } else {
+      return {
+        ok: true,
+        jsonText: fromFinal,
+        source:
+          typeof record.final_answer === "string" ? "final_answer" : "final_answer_object",
+      };
+    }
   }
 
   let isolateError: string | undefined;
