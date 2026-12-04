@@ -131,6 +131,7 @@ test("报告意图识别不会误判普通建站", () => {
     shouldPreferBusinessReportIntent("生成卫星运行情况分析报告"),
     true,
   );
+  assert.equal(shouldPreferBusinessReportIntent("生成一个卫星态势报告"), true);
 });
 
 test("缺少 type 但有 metadata+sections 时识别为报告", () => {

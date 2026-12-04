@@ -4,6 +4,9 @@ import {
   composeHarnessGoal,
   CURRENT_SCHEMA_DATA_BEGIN,
   CURRENT_SCHEMA_DATA_END,
+  HARNESS_ARTIFACT_MODE_REPORT,
+  REPORT_SESSION_CONTEXT_BEGIN,
+  REPORT_SESSION_CONTEXT_END,
 } from "../server/composeAgentGoal.ts";
 
 test("没有当前 Schema 时 goal 只有用户原文", () => {
@@ -13,7 +16,21 @@ test("没有当前 Schema 时 goal 只有用户原文", () => {
 test("业务报告请求附加 ReportDocument 约束且不嵌入 UI Schema", () => {
   const goal = composeHarnessGoal("生成卫星运行分析报告", null);
   assert.match(goal, /get_business_report_definition/);
+  assert.ok(goal.includes(HARNESS_ARTIFACT_MODE_REPORT));
   assert.doesNotMatch(goal, /<<<CURRENT_UI_SCHEMA_DATA>>>/);
+});
+
+test("业务报告附带上文 Schema 时使用 REPORT_SESSION_CONTEXT 而非页面数据块", () => {
+  const goal = composeHarnessGoal("生成卫星态势分析报告", {
+    version: "1.0",
+    title: "态势页",
+    components: [],
+  });
+  assert.ok(goal.includes(HARNESS_ARTIFACT_MODE_REPORT));
+  assert.ok(goal.includes(REPORT_SESSION_CONTEXT_BEGIN));
+  assert.ok(goal.includes(REPORT_SESSION_CONTEXT_END));
+  assert.doesNotMatch(goal, /<<<CURRENT_UI_SCHEMA_DATA>>>/);
+  assert.match(goal, /"title":"态势页"/);
 });
 
 test("当前 Schema 作为数据块写入 goal，而不是新的请求字段", () => {

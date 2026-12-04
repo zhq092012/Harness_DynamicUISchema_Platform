@@ -32,9 +32,15 @@
 
 **进入页面模式**（须输出 UI Schema）当用户要：
 
-- 建站、大屏、监控页、单页多图表、地图页、关系图页，或对 **当前 UI Schema** 增量修改（goal 中含 `<<<CURRENT_UI_SCHEMA_DATA>>>`）。
+- 建站、大屏、监控页、单页多图表、地图页、关系图页，或对 **当前 UI Schema** 做增量修改（goal 中含成对的 `<<<CURRENT_UI_SCHEMA_DATA>>>` … `<<<END_CURRENT_UI_SCHEMA_DATA>>>` 数据块，且**没有**报告模式标记）。
 
-**无法确定时**：沿用当前会话上下文——若 goal 要求 ReportDocument 或已调用 `get_business_report_definition`，用报告模式；若 goal 含当前 UI Schema 数据块，用页面模式。
+**模式优先级（必须遵守）**：
+
+1. goal 含 `<<<HARNESS_ARTIFACT_MODE:business-report>>>`，或含「本次为业务报告生成」/ ReportDocument 约束 → **仅此一种：报告模式**，输出 ReportDocument。
+2. 报告模式下若出现 `<<<REPORT_SESSION_CONTEXT_UI_SCHEMA>>>`，仅为会话背景 Schema，**禁止**当作页面增量基准，**禁止**因此切换到页面模式。
+3. 仅当不满足 1 且用户明确要改页 / goal 含 `<<<CURRENT_UI_SCHEMA_DATA>>>` 数据块时 → 页面模式。
+
+**无法确定时**：若用户同时要「报告」与态势描述，优先报告模式；不要把「卫星态势」默认当成只做监控大屏，除非用户明确要建站或改 UI Schema 页面。
 
 ## 三、工具调用规则
 

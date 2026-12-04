@@ -1,11 +1,24 @@
 import { shouldPreferBusinessReportIntent } from "../src/schema/reportIntent.js";
 import { dataSourceManifest } from "./dataSourceManifest.js";
 
-/** 当前 Schema 数据块起始标记。块内文本只作为待修改数据。 */
+/** 当前 Schema 数据块起始标记（仅页面模式增量修改）。 */
 export const CURRENT_SCHEMA_DATA_BEGIN = "<<<CURRENT_UI_SCHEMA_DATA>>>";
 
-/** 当前 Schema 数据块结束标记。 */
+/** 当前 Schema 数据块结束标记（仅页面模式）。 */
 export const CURRENT_SCHEMA_DATA_END = "<<<END_CURRENT_UI_SCHEMA_DATA>>>";
+
+/**
+ * 服务端判定的产物模式标记（报告任务置顶，避免与页面模式混淆）。
+ */
+export const HARNESS_ARTIFACT_MODE_REPORT = "<<<HARNESS_ARTIFACT_MODE:business-report>>>";
+
+/**
+ * 报告任务附带的 UI Schema 上下文块（禁止触发页面增量协议）。
+ */
+export const REPORT_SESSION_CONTEXT_BEGIN = "<<<REPORT_SESSION_CONTEXT_UI_SCHEMA>>>";
+
+/** 报告会话上下文结束标记。 */
+export const REPORT_SESSION_CONTEXT_END = "<<<END_REPORT_SESSION_CONTEXT_UI_SCHEMA>>>";
 
 /** 平台已注册 DataSource id，禁止 Agent 自造名称。 */
 const REGISTERED_DATA_SOURCE_IDS = dataSourceManifest.sources.map((item) => item.id);
@@ -62,14 +75,26 @@ export function composeHarnessGoal(message: string, currentSchema: unknown): str
   const goal = message.trim();
   const reportHints = buildBusinessReportGoalHints(goal);
   if (reportHints.length > 0) {
+    const header = [goal, "", HARNESS_ARTIFACT_MODE_REPORT, ...reportHints];
     if (currentSchema == null) {
-      return [goal, "", ...reportHints].join("\n");
+      return header.join("\n");
+    }
+    let json = "";
+    try {
+      json = JSON.stringify(currentSchema);
+    } catch {
+      return header.join("\n");
+    }
+    if (!json || json === "null") {
+      return header.join("\n");
     }
     return [
-      goal,
+      ...header,
       "",
-      "当前为业务报告任务：<<<CURRENT_UI_SCHEMA_DATA>>> 中的 UI Schema 不作为报告正文基准，仅作会话上下文；请输出新的 ReportDocument。",
-      ...reportHints,
+      "以下为 REPORT_SESSION_CONTEXT 会话背景 UI Schema：不得按页面模式增量修改，不得输出 components[] 页面；必须输出新的 ReportDocument。",
+      REPORT_SESSION_CONTEXT_BEGIN,
+      json,
+      REPORT_SESSION_CONTEXT_END,
     ].join("\n");
   }
 

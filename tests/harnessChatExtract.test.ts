@@ -95,6 +95,8 @@ test("System Prompt 报告模式不与 UI Schema 最终输出冲突", () => {
   assert.match(text, /十二、最终输出/);
   assert.match(text, /报告模式.*ReportDocument/);
   assert.match(text, /页面模式.*UI Schema/);
+  assert.match(text, /HARNESS_ARTIFACT_MODE:business-report/);
+  assert.match(text, /REPORT_SESSION_CONTEXT_UI_SCHEMA/);
   assert.doesNotMatch(text, /成功时只输出一份完整的 UI Schema JSON/);
 });
 

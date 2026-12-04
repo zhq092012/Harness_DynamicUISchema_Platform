@@ -31,8 +31,9 @@ import { notifyDataSourcesChanged } from "@/data/dataSources";
 import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { resolveAction } from "@/runtime/ActionRegistry";
 import HarnessSessionsPanel from "@/components/HarnessSessionsPanel.vue";
+import ReportRenderer from "@/runtime/ReportRenderer.vue";
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
-import ReportDemoView from "@/views/ReportDemoView.vue";
+import { parseReportDocument } from "@/schema/reportValidator";
 import {
   commitAgentSchemaIncrementally,
   resolveBaselineSchema,
@@ -66,11 +67,14 @@ import {
   type UISchema,
 } from "@/schema/uiSchema";
 
-/** 工作区：Harness 建站 vs 业务报告演示 */
-const workspaceMode = ref<"harness" | "report">("harness");
+/** 实时渲染区当前产物：UI 页面或业务报告 */
+const renderArtifact = ref<"ui-schema" | "business-report">("ui-schema");
 
-/** Agent 生成的 ReportDocument JSON；为空时报告页使用内置示例 */
+/** Agent 生成的 ReportDocument JSON 原文 */
 const agentReportDocumentJson = ref<string | null>(null);
+
+/** 报告解析结果（供状态栏） */
+const lastReportParseResult = ref<ReturnType<typeof parseReportDocument> | null>(null);
 
 /** 是否需要升级到含图表/表格/事件联动的默认 Schema */
 function needsSchemaUpgrade(raw: string): boolean {
@@ -268,6 +272,10 @@ function tryRenderFullAgentSchema(
 
 /** 用户点击「渲染」 */
 function onRenderClick(): void {
+  if (renderArtifact.value === "business-report") {
+    applyReportFromText();
+    return;
+  }
   applySchemaFromText(true);
 }
 
@@ -962,14 +970,16 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   if (result.artifactType === "business-report") {
     if (result.success && result.reportDocumentText) {
       agentReportDocumentJson.value = result.reportDocumentText;
-      workspaceMode.value = "report";
+      renderArtifact.value = "business-report";
+      applyReportFromText();
       generateStatus.value = "success";
       agentStatusMessage.value =
         result.message ?? result.assistantMessage ?? "业务报告生成完成";
       return;
     }
     agentReportDocumentJson.value = null;
-    workspaceMode.value = "harness";
+    renderArtifact.value = "ui-schema";
+    lastReportParseResult.value = null;
     generateStatus.value = "error";
     agentStatusMessage.value =
       result.error ??
@@ -997,6 +1007,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
         schemaText.value = committedSchemaText;
         lastGoodSchemaText.value = committedSchemaText;
         commitSchema(fallback.schema);
+        renderArtifact.value = "ui-schema";
         generateStatus.value = "success";
         agentStatusMessage.value = [extractError, ...fallback.warnings].join("；");
         return;
@@ -1007,6 +1018,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       schemaText.value = committedSchemaText;
       lastGoodSchemaText.value = committedSchemaText;
       commitSchema(preset);
+      renderArtifact.value = "ui-schema";
       generateStatus.value = "success";
       agentStatusMessage.value = [
         extractError,
@@ -1097,6 +1109,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     void version;
   }
 
+  renderArtifact.value = "ui-schema";
   generateStatus.value = "success";
   const statusLines = [result.message ?? result.assistantMessage ?? "页面生成完成"];
   if (commitResult.warnings.length > 0) {
@@ -1165,6 +1178,49 @@ const metadataPreview = computed(() =>
 );
 
 const componentCount = computed(() => activeSchema.value?.components.length ?? 0);
+
+/** 已通过校验、用于 ReportRenderer 的文档 */
+const activeReportDocument = computed(() =>
+  lastReportParseResult.value?.success ? lastReportParseResult.value.data : null,
+);
+
+const reportValidationSummary = computed(() => {
+  if (renderArtifact.value !== "business-report") {
+    return { ok: true, message: "—" };
+  }
+  const r = lastReportParseResult.value;
+  if (!r) return { ok: false, message: "尚未校验报告" };
+  if (r.success) return { ok: true, message: "报告校验通过" };
+  return { ok: false, message: r.errors.join("；") };
+});
+
+/**
+ * 左侧 JSON 编辑器：按当前产物类型读写 Schema 或 Report。
+ */
+const artifactEditorText = computed({
+  get() {
+    return renderArtifact.value === "business-report"
+      ? agentReportDocumentJson.value ?? ""
+      : schemaText.value;
+  },
+  set(value: string) {
+    if (renderArtifact.value === "business-report") {
+      agentReportDocumentJson.value = value;
+    } else {
+      schemaText.value = value;
+    }
+  },
+});
+
+/** 从 Report JSON 文本刷新解析与渲染 */
+function applyReportFromText(): void {
+  const text = agentReportDocumentJson.value?.trim() ?? "";
+  if (!text) {
+    lastReportParseResult.value = null;
+    return;
+  }
+  lastReportParseResult.value = parseReportDocument(text);
+}
 
 const componentTypes = computed(() => {
   if (!activeSchema.value) return [];
@@ -1249,28 +1305,16 @@ function onPresetMockUpdate(): void {
 </script>
 
 <template>
-  <ReportDemoView
-    v-if="workspaceMode === 'report'"
-    :document-json="agentReportDocumentJson"
-    :from-agent="Boolean(agentReportDocumentJson)"
-    @back="workspaceMode = 'harness'"
-  />
-  <div v-else class="app">
+  <div class="app">
     <header class="app__top">
       <div class="app__top-row">
-        <h1 class="app__title">Harness UI 自然语言建站</h1>
-        <button
-          type="button"
-          class="app__btn app__btn--report"
-          @click="workspaceMode = 'report'"
-        >
-          业务报告演示
-        </button>
+        <h1 class="app__title">Harness Agent · 态势页面与业务报告</h1>
       </div>
       <p class="app__hint">
-        用自然语言描述页面即可；Qwen3 Harness Agent 负责选择组件、绑定 DataSource、配置 Action。
-        浏览器把 <code>message</code> 和真实 <code>conversationId</code> 交给本地代理，代理只向 Harness 发送 <code>goal</code>。
-        当前 Agent：<code>{{ agentClientMode }}</code>
+        同一 Agent 可生成 <strong>UI Schema 页面</strong>（地图/图表/大屏）或 <strong>ReportDocument 报告</strong>；
+        生成结果在右侧「实时渲染」区展示。本地代理仅向 Harness 发送 <code>goal</code>（含服务端判定的产物模式标记）。
+        当前：<code>{{ agentClientMode }}</code> · 渲染：
+        <code>{{ renderArtifact === "business-report" ? "业务报告" : "UI 页面" }}</code>
       </p>
     </header>
 
@@ -1340,7 +1384,7 @@ function onPresetMockUpdate(): void {
           :disabled="generateStatus === 'loading' || !harnessConversationId"
           @click="onGenerateFromNaturalLanguage"
         >
-          生成页面
+          Agent 生成
         </button>
         <button type="button" class="app__btn" :disabled="!harnessConversationId" @click="onRestorePreviousSchemaVersion">
           恢复上一版本
@@ -1393,20 +1437,32 @@ function onPresetMockUpdate(): void {
     </section>
 
     <div class="app__main">
-      <aside class="app__panel app__panel--editor" aria-label="Agent Schema 与 Mock 数据">
+      <aside class="app__panel app__panel--editor" aria-label="Agent 产物 JSON 与 Mock 数据">
         <div class="app__panel-head">
-          <h2>Agent 返回的 UI Schema</h2>
-          <label class="app__switch">
+          <h2>
+            {{
+              renderArtifact === "business-report"
+                ? "Agent 返回的 ReportDocument"
+                : "Agent 返回的 UI Schema"
+            }}
+          </h2>
+          <label v-if="renderArtifact === 'ui-schema'" class="app__switch">
             <input v-model="schemaAdvancedEdit" type="checkbox" />
             高级：手动编辑 JSON
           </label>
+          <label v-else class="app__switch">
+            <input v-model="schemaAdvancedEdit" type="checkbox" />
+            高级：手动编辑报告 JSON
+          </label>
         </div>
         <textarea
-          v-model="schemaText"
+          v-model="artifactEditorText"
           class="app__textarea"
           spellcheck="false"
           :readonly="!schemaAdvancedEdit"
-          aria-label="UI Schema（Agent 输出）"
+          :aria-label="
+            renderArtifact === 'business-report' ? 'ReportDocument（Agent 输出）' : 'UI Schema（Agent 输出）'
+          "
         />
         <div class="app__actions">
           <button type="button" class="app__btn" @click="onRenderClick">重新校验并渲染</button>
@@ -1569,8 +1625,18 @@ function onPresetMockUpdate(): void {
           <h2>实时渲染</h2>
         </div>
         <div class="app__preview-body">
-          <SchemaRenderer v-if="activeSchema" :schema="activeSchema" />
-          <p v-else class="app__empty">请输入合法 Schema 后点击「渲染」</p>
+          <ReportRenderer
+            v-if="renderArtifact === 'business-report' && activeReportDocument"
+            :document="activeReportDocument"
+          />
+          <p
+            v-else-if="renderArtifact === 'business-report'"
+            class="app__empty app__err"
+          >
+            {{ reportValidationSummary.message }}
+          </p>
+          <SchemaRenderer v-else-if="activeSchema" :schema="activeSchema" />
+          <p v-else class="app__empty">请输入合法 Schema 后点击「重新校验并渲染」</p>
         </div>
       </section>
     </div>
@@ -1581,12 +1647,24 @@ function onPresetMockUpdate(): void {
         <span>{{ generateStatusLabel }}</span>
       </div>
       <div class="app__status-item">
-        <span class="app__status-label">Schema 校验</span>
-        <span :class="validationSummary.ok ? 'app__ok' : 'app__err'">
-          {{ validationSummary.message }}
+        <span class="app__status-label">{{
+          renderArtifact === "business-report" ? "报告校验" : "Schema 校验"
+        }}</span>
+        <span
+          :class="
+            (renderArtifact === 'business-report' ? reportValidationSummary : validationSummary).ok
+              ? 'app__ok'
+              : 'app__err'
+          "
+        >
+          {{
+            renderArtifact === "business-report"
+              ? reportValidationSummary.message
+              : validationSummary.message
+          }}
         </span>
       </div>
-      <div class="app__status-item">
+      <div v-if="renderArtifact === 'ui-schema'" class="app__status-item">
         <span class="app__status-label">组件数量</span>
         <span>{{ componentCount }}</span>
       </div>
@@ -1812,10 +1890,6 @@ code {
 
 .app__top-row .app__title {
   margin: 0;
-}
-
-.app__btn--report {
-  font-size: 13px;
 }
 
 .app__title {

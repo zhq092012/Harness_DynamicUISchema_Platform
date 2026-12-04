@@ -16,7 +16,7 @@ export function isBusinessReportRequest(message: string): boolean {
   ) {
     return false;
   }
-  return /报告|汇总成文|整理成.*报告|运行情况分析|风险评估|任务执行.*总结|对比.*方案.*报告|business-report/i.test(
+  return /报告|汇总成文|整理成.*报告|运行情况分析|态势.*报告|卫星态势报告|风险评估|任务执行.*总结|对比.*方案.*报告|business-report/i.test(
     text,
   );
 }
