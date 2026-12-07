@@ -7,8 +7,12 @@ import type { UISchema } from "@/schema/uiSchema";
 
 /**
  * Harness 生成产物类型（与 UI Schema 页面生成并列）。
+ * 业务 GenerationMode（data-dashboard 等）映射到此二者之一，勿混用。
  */
 export type HarnessArtifactType = "ui-schema" | "business-report";
+
+/** {@link HarnessArtifactType} 的规范别名（文档与跨模块引用） */
+export type ArtifactType = HarnessArtifactType;
 
 /**
  * Agent 成功输出的统一产物形态。

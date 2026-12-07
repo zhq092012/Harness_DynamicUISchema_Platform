@@ -8,7 +8,7 @@ import {
 } from "../src/agent/harnessResponseDiagnostics.js";
 import { readHarnessDiagnostics } from "../src/agent/extractUiSchemaText.js";
 import { commitAgentReportDocument } from "../src/schema/reportDocumentCommit.js";
-import { shouldPreferBusinessReportIntent } from "../src/schema/reportIntent.js";
+import { parseGenerationMode, resolvePreferBusinessReport } from "../shared/agent/generationMode.ts";
 import { composeHarnessGoal } from "./composeAgentGoal.js";
 import {
   asRecord,
@@ -31,6 +31,7 @@ interface AgentChatBody {
   message?: unknown;
   conversationId?: unknown;
   currentSchema?: unknown;
+  generationMode?: unknown;
 }
 
 /**
@@ -218,14 +219,36 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const preferBusinessReport = shouldPreferBusinessReportIntent(body.message.trim());
-  const goal = composeHarnessGoal(body.message, body.currentSchema);
+  const generationMode = parseGenerationMode(body.generationMode);
+  if (
+    body.generationMode !== undefined &&
+    body.generationMode !== null &&
+    String(body.generationMode).trim() !== "" &&
+    !generationMode
+  ) {
+    res.status(400).json({
+      conversationId,
+      error:
+        "generationMode 非法，允许：data-dashboard | situation-dashboard | report",
+      currentSchemaForwarded: false,
+    });
+    return;
+  }
+
+  const messageText = body.message.trim();
+  const preferBusinessReport = resolvePreferBusinessReport({
+    generationMode,
+    message: messageText,
+  });
+  const goal = composeHarnessGoal(messageText, body.currentSchema, {
+    generationMode,
+  });
   const schemaEmbedded = goal !== body.message.trim();
   const reportGoalHints = goal.includes("get_business_report_definition");
 
   const chatUrl = `${baseUrl.base}/api/conversations/${encodeURIComponent(conversationId)}/chat`;
   console.log(
-    `[agent-proxy] chat conversation=${conversationId} preferReport=${preferBusinessReport} reportGoalHints=${reportGoalHints} currentSchemaEmbeddedInGoal=${schemaEmbedded} goalLength=${goal.length}`,
+    `[agent-proxy] chat conversation=${conversationId} generationMode=${generationMode ?? "-"} preferReport=${preferBusinessReport} reportGoalHints=${reportGoalHints} currentSchemaEmbeddedInGoal=${schemaEmbedded} goalLength=${goal.length}`,
   );
 
   const fetched = await fetchHarness(chatUrl, {
@@ -328,10 +351,7 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  if (
-    extracted.artifactType === "ui-schema" &&
-    shouldPreferBusinessReportIntent(body.message.trim())
-  ) {
+  if (extracted.artifactType === "ui-schema" && preferBusinessReport) {
     res.status(422).json({
       conversationId,
       artifactType: "ui-schema",

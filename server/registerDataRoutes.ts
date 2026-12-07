@@ -4,6 +4,8 @@ import { McpDataProvider } from "./providers/mcp/mcpDataProvider.ts";
 import { loadRegistryWithProvider } from "./providers/loadRegistryWithProvider.ts";
 import { loadProviderRuntimeConfig } from "./providers/providerConfig.ts";
 import { closeDefaultMcpSession } from "./providers/mcp/mcpClientSession.ts";
+import { buildStaticDataSourceCatalog } from "../shared/agent/buildStaticDataSourceCatalog.ts";
+import { dataSourceManifest } from "./dataSourceManifest.ts";
 
 /** 最近一次刷新错误或成功时间（进程内） */
 let lastRefreshAt: string | null = null;
@@ -75,9 +77,10 @@ export function registerDataRoutes(app: Express): void {
     try {
       const config = loadProviderRuntimeConfig();
       if (config.dataProvider !== "mcp") {
-        res.status(400).json({
-          error: "当前 DATA_PROVIDER 不是 mcp，无 MCP data source catalog",
+        res.status(200).json({
+          catalog: buildStaticDataSourceCatalog(dataSourceManifest.sources),
           provider: config.dataProvider,
+          catalogOrigin: "demo-static",
         });
         return;
       }
@@ -87,7 +90,7 @@ export function registerDataRoutes(app: Express): void {
         return;
       }
       const catalog = await provider.loadDataSourceCatalog();
-      res.status(200).json({ catalog });
+      res.status(200).json({ catalog, catalogOrigin: "mcp" });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       res.status(502).json({ error: message });

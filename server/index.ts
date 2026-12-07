@@ -9,6 +9,7 @@ import { actionManifest } from "./actionManifest.js";
 import { componentManifestByType } from "./componentManifest.js";
 import { businessReportManifest } from "./businessReportManifest.js";
 import { dataSourceManifest } from "./dataSourceManifest.js";
+import { buildStaticDataSourceCatalog } from "../shared/agent/buildStaticDataSourceCatalog.ts";
 import { registerOfflineTileRoutes } from "./offlineTiles.js";
 import { registerWorldGeoJsonRoute } from "./worldGeo.js";
 
@@ -73,6 +74,11 @@ app.get("/api/harness/data-sources", (_req: Request, res: Response) => {
   res.type("application/json").status(200).json(dataSourceManifest);
 });
 
+/** Agent 用 DataSource 契约（含禁止别名与推荐 bindings；MCP 未接时与 GET /api/data/catalog 静态回退一致） */
+app.get("/api/harness/data-source-catalog", (_req: Request, res: Response) => {
+  res.type("application/json").status(200).json(buildStaticDataSourceCatalog(dataSourceManifest.sources));
+});
+
 app.get("/api/harness/actions", (_req: Request, res: Response) => {
   res.type("application/json").status(200).json(actionManifest);
 });
@@ -132,7 +138,9 @@ app.use((req: Request, res: Response) => {
       "GET /api/data/registry",
       "POST /api/data/refresh",
       "GET /api/data/tools",
+      "GET /api/data/catalog",
       "GET /api/harness/data-sources",
+      "GET /api/harness/data-source-catalog",
       "GET /api/harness/actions",
       "GET /api/harness/business-report-definition",
       "POST /api/harness/conversations",

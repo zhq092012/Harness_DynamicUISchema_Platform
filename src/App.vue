@@ -14,6 +14,10 @@ import {
   type SessionSchemaStore,
 } from "@/agent/sessionSchemaStore";
 import { findLatestSchemaInMessages } from "@/agent/tryExtractSchemaFromMessage";
+import {
+  type GenerationMode,
+  GENERATION_MODES,
+} from "@/agent/generationMode";
 import type {
   AgentTurnMetadata,
   HarnessConversationDetail,
@@ -30,6 +34,7 @@ import {
 import { notifyDataSourcesChanged } from "@/data/dataSources";
 import {
   fetchDataServiceStatus,
+  fetchDataSourceCatalog,
   fetchMcpToolNames,
   refreshBusinessDataFromServer,
   type DataRegistryResponse,
@@ -83,6 +88,10 @@ const lastDataRefreshMeta = ref<DataRegistryResponse["meta"] | null>(null);
 const mcpToolNames = ref<string[]>([]);
 const mcpToolsBusy = ref(false);
 const mcpToolsError = ref("");
+/** DataSource catalog 拉取状态（Dev） */
+const catalogOrigin = ref("");
+const catalogBusy = ref(false);
+const catalogError = ref("");
 
 /** 实时渲染区当前产物：UI 页面或业务报告 */
 const renderArtifact = ref<"ui-schema" | "business-report">("ui-schema");
@@ -129,6 +138,29 @@ const agentClientMode = describeAgentClientMode();
 const naturalLanguageInput = ref(
   "生成卫星态势页面：展示总数、正常数、异常数三个指标；用柱状图按类型筛选卫星；下方表格列出卫星并支持点击高亮与清除筛选。",
 );
+
+/** Agent 业务生成模式（与 renderArtifact 产物类型独立；切换不清会话/Schema） */
+const generationMode = ref<GenerationMode>("situation-dashboard");
+
+/**
+ * 生成模式下拉展示文案。
+ *
+ * @param mode - GenerationMode
+ */
+function generationModeLabel(mode: GenerationMode): string {
+  switch (mode) {
+    case "data-dashboard":
+      return "数据中台大屏";
+    case "situation-dashboard":
+      return "态势监控大屏";
+    case "report":
+      return "报告";
+    default: {
+      const _exhaustive: never = mode;
+      return _exhaustive;
+    }
+  }
+}
 
 /** 本地 Schema 仓库（按 conversationId 隔离） */
 const sessionStore = ref<SessionSchemaStore>(loadSessionSchemaStore());
@@ -980,6 +1012,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     message,
     conversationId: harnessId,
     currentSchema: baselineSchema,
+    generationMode: generationMode.value,
   });
 
   lastMetadata.value = result.metadata;
@@ -1165,6 +1198,24 @@ async function onListMcpTools(): Promise<void> {
     mcpToolNames.value = [];
   } finally {
     mcpToolsBusy.value = false;
+  }
+}
+
+/**
+ * 拉取 DataSource 契约（MCP 或 demo 静态回退）。
+ */
+async function onFetchDataCatalog(): Promise<void> {
+  catalogBusy.value = true;
+  catalogError.value = "";
+  try {
+    const result = await fetchDataSourceCatalog();
+    catalogOrigin.value = result.catalogOrigin ?? result.provider ?? "ok";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    catalogError.value = message;
+    catalogOrigin.value = "";
+  } finally {
+    catalogBusy.value = false;
   }
 }
 
@@ -1449,6 +1500,17 @@ function onPresetMockUpdate(): void {
           </ul>
         </details>
       </div>
+      <div class="app__generation-mode">
+        <label class="app__nl-label" for="generation-mode">生成模式</label>
+        <select id="generation-mode" v-model="generationMode" class="app__select">
+          <option v-for="mode in GENERATION_MODES" :key="mode" :value="mode">
+            {{ generationModeLabel(mode) }}
+          </option>
+        </select>
+        <p class="app__patch-note">
+          两种大屏输出 UI Schema；报告输出 ReportDocument。模式写入 Agent goal，不会清空当前会话或 Schema 历史。
+        </p>
+      </div>
       <label class="app__nl-label" for="nl-input">自然语言需求</label>
       <textarea
         id="nl-input"
@@ -1681,7 +1743,21 @@ function onPresetMockUpdate(): void {
               >
                 {{ mcpToolsBusy ? "列举中…" : "MCP tools/list" }}
               </button>
+              <button
+                type="button"
+                class="app__btn"
+                :disabled="catalogBusy"
+                @click="onFetchDataCatalog"
+              >
+                {{ catalogBusy ? "拉取中…" : "DataSource catalog" }}
+              </button>
             </div>
+            <p v-if="catalogOrigin" class="app__patch-note">
+              Catalog 来源：<code>{{ catalogOrigin }}</code>
+            </p>
+            <p v-if="catalogError" class="app__data-error" role="alert">
+              {{ catalogError }}
+            </p>
             <p
               v-if="mcpToolNames.length > 0"
               class="app__patch-note"

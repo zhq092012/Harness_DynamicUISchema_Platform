@@ -1,4 +1,5 @@
 import type { HarnessArtifactType } from "@/agent/artifacts";
+import type { GenerationMode } from "@/agent/generationMode";
 import type { HarnessChatEnvelope, HarnessTurn } from "@/agent/harnessChatEnvelope";
 import type { AgentTurnMetadata } from "@/agent/extractUiSchemaText";
 import type { HarnessConversationMessage } from "@/agent/tryExtractSchemaFromMessage";
@@ -23,6 +24,8 @@ export interface HarnessAgentRequest {
   conversationId: string | null;
   /** 当前页面 Schema，首轮可为 null */
   currentSchema: UISchema | null;
+  /** 业务生成模式；传给本地代理后写入 goal 标记 */
+  generationMode?: GenerationMode;
 }
 
 /**

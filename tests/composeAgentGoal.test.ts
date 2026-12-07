@@ -9,8 +9,14 @@ import {
   REPORT_SESSION_CONTEXT_END,
 } from "../server/composeAgentGoal.ts";
 
-test("没有当前 Schema 时 goal 只有用户原文", () => {
-  assert.equal(composeHarnessGoal("生成页面", null), "生成页面");
+test("没有当前 Schema 且无模式推断时 goal 只有用户原文", () => {
+  assert.equal(composeHarnessGoal("把页面标题改成「测试」", null), "把页面标题改成「测试」");
+});
+
+test("没有显式 mode 但措辞命中建站时附加 data-dashboard 约束", () => {
+  const goal = composeHarnessGoal("生成页面", null);
+  assert.match(goal, /<<<HARNESS_GENERATION_MODE:data-dashboard>>>/);
+  assert.match(goal, /data-dashboard-design/);
 });
 
 test("业务报告请求附加 ReportDocument 约束且不嵌入 UI Schema", () => {

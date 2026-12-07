@@ -103,7 +103,8 @@ MCP_HTTP_HEADERS_JSON={"Authorization":"Bearer YOUR_TOKEN"}
 - `GET /api/data/status` — Provider 配置摘要（无密钥）
 - `POST /api/data/refresh` / `GET /api/data/registry` — 拉取快照
 - `GET /api/data/tools` — MCP `tools/list`（仅 `DATA_PROVIDER=mcp`）
-- `GET /api/data/catalog` — MCP `get_data_source_catalog` 契约 JSON
+- `GET /api/data/catalog` — MCP `get_data_source_catalog`；mock 时返回 demo 静态契约
+- `GET /api/harness/data-source-catalog` — 始终可用的静态 catalog（Harness HTTP 工具）
 
 ## 测试
 

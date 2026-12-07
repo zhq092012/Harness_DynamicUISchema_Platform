@@ -82,3 +82,25 @@ export async function fetchMcpToolNames(): Promise<McpToolsListResponse> {
   }
   return body;
 }
+
+/**
+ * DataSource 契约（MCP 或 demo 静态回退）。
+ */
+export interface DataCatalogResponse {
+  catalog: unknown;
+  catalogOrigin?: "mcp" | "demo-static";
+  provider?: string;
+  error?: string;
+}
+
+/**
+ * 拉取 get_data_source_catalog 等价 JSON（`GET /api/data/catalog`）。
+ */
+export async function fetchDataSourceCatalog(): Promise<DataCatalogResponse> {
+  const response = await fetch("/api/data/catalog");
+  const body = (await response.json()) as DataCatalogResponse;
+  if (!response.ok) {
+    throw new Error(body.error ?? `data catalog 失败: HTTP ${response.status}`);
+  }
+  return body;
+}

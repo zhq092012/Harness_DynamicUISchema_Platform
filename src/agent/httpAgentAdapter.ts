@@ -192,6 +192,7 @@ export class HttpAgentAdapter implements AgentClient {
         message: request.message,
         conversationId: request.conversationId,
         currentSchema: request.currentSchema,
+        generationMode: request.generationMode,
       },
       timeoutMs: CLIENT_CHAT_TIMEOUT_MS,
     });
