@@ -43,6 +43,8 @@ import {
 import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { resolveAction } from "@/runtime/ActionRegistry";
 import HarnessSessionsPanel from "@/components/HarnessSessionsPanel.vue";
+/** 右侧实时渲染区：宽度档位与全屏，内嵌 Schema / Report 渲染器 */
+import PreviewShell from "@/components/preview/PreviewShell.vue";
 import ReportRenderer from "@/runtime/ReportRenderer.vue";
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
 import { parseReportDocument } from "@/schema/reportValidator";
@@ -1828,19 +1830,22 @@ function onPresetMockUpdate(): void {
         <div class="app__panel-head">
           <h2>实时渲染</h2>
         </div>
+        <!-- 预览内容区：Preview Shell 统一容器，内部分支仅切换渲染器 -->
         <div class="app__preview-body">
-          <ReportRenderer
-            v-if="renderArtifact === 'business-report' && activeReportDocument"
-            :document="activeReportDocument"
-          />
-          <p
-            v-else-if="renderArtifact === 'business-report'"
-            class="app__empty app__err"
-          >
-            {{ reportValidationSummary.message }}
-          </p>
-          <SchemaRenderer v-else-if="activeSchema" :schema="activeSchema" />
-          <p v-else class="app__empty">请输入合法 Schema 后点击「重新校验并渲染」</p>
+          <PreviewShell>
+            <ReportRenderer
+              v-if="renderArtifact === 'business-report' && activeReportDocument"
+              :document="activeReportDocument"
+            />
+            <p
+              v-else-if="renderArtifact === 'business-report'"
+              class="app__empty app__err"
+            >
+              {{ reportValidationSummary.message }}
+            </p>
+            <SchemaRenderer v-else-if="activeSchema" :schema="activeSchema" />
+            <p v-else class="app__empty">请输入合法 Schema 后点击「重新校验并渲染」</p>
+          </PreviewShell>
         </div>
       </section>
     </div>
@@ -2249,7 +2254,10 @@ code {
 
 .app__preview-body {
   flex: 1;
-  overflow: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .app__empty {
