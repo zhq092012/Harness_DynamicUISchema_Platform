@@ -203,12 +203,13 @@ const renderBundle = computed(() => {
   margin: 0 0 4px;
   font-size: 18px;
   font-weight: 600;
+  color: var(--color-text-primary);
 }
 
 .schema-renderer__meta {
   margin: 0 0 16px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-muted);
 }
 
 .schema-renderer__grid {
@@ -226,17 +227,17 @@ const renderBundle = computed(() => {
 .schema-renderer__layout-hint {
   margin-bottom: 8px;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-size: 12px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #92400e;
+  background: var(--color-warning-surface);
+  border: 1px solid var(--color-warning);
+  color: var(--color-warning);
 }
 
 .schema-renderer__layout-hint--error {
-  background: #fef2f2;
-  border-color: #fecaca;
-  color: #991b1b;
+  background: var(--color-danger-surface);
+  border-color: var(--color-danger);
+  color: var(--color-danger);
 }
 
 .schema-renderer__warn-list {
@@ -247,10 +248,10 @@ const renderBundle = computed(() => {
 
 .schema-renderer__error {
   padding: 14px 16px;
-  border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  border-radius: var(--radius-lg);
+  background: var(--color-danger-surface);
+  border: 1px solid var(--color-danger);
+  color: var(--color-danger);
   font-size: 13px;
 }
 
@@ -267,8 +268,8 @@ const renderBundle = computed(() => {
 
 .schema-renderer__error code {
   font-size: 12px;
-  background: #fee2e2;
+  background: var(--color-danger-surface);
   padding: 1px 4px;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
 }
 </style>

@@ -64,6 +64,8 @@ import {
   type WorldLayerStyleProps,
 } from "@/services/mapWorldAdminLayers";
 import { useFullscreenPanel } from "@/composables/useFullscreenPanel";
+import { useTheme } from "@/composables/useTheme";
+import { readThemeCssVar } from "@/theme/readThemeCssVar";
 
 setWorkerUrl(maplibreWorkerUrl);
 
@@ -132,9 +134,7 @@ const props = withDefaults(defineProps<Map2DProps>(), {
   tileScheme: "xyz",
   showWorldBoundary: true,
   showWorldFill: true,
-  worldBoundaryColor: "#64748b",
   worldBoundaryWidth: 0.8,
-  worldFillColor: "#4F83CC",
   worldFillOpacity: 0.08,
   geojson: () => EMPTY_FEATURE_COLLECTION,
   tracks: () => EMPTY_TRACK_COLLECTION,
@@ -166,6 +166,9 @@ const emit = defineEmits<{
     },
   ];
 }>();
+
+/** 主题变更时刷新世界国界配色与地图衬底 */
+const { themeRevision } = useTheme();
 
 /** 组件根节点（全屏目标） */
 const panelRoot = ref<HTMLElement | null>(null);
@@ -253,14 +256,20 @@ const headerStatusText = computed(() => {
 let resizeObserver: ResizeObserver | null = null;
 
 /** 世界图层样式 Props（集中供 layer 同步使用） */
-const worldLayerStyle = computed<WorldLayerStyleProps>(() => ({
-  showWorldBoundary: props.showWorldBoundary,
-  showWorldFill: props.showWorldFill,
-  worldBoundaryColor: props.worldBoundaryColor,
-  worldBoundaryWidth: props.worldBoundaryWidth,
-  worldFillColor: props.worldFillColor,
-  worldFillOpacity: props.worldFillOpacity,
-}));
+const worldLayerStyle = computed<WorldLayerStyleProps>(() => {
+  void themeRevision.value;
+  return {
+    showWorldBoundary: props.showWorldBoundary,
+    showWorldFill: props.showWorldFill,
+    worldBoundaryColor:
+      props.worldBoundaryColor ??
+      readThemeCssVar("--map-world-boundary", "#64748b"),
+    worldBoundaryWidth: props.worldBoundaryWidth,
+    worldFillColor:
+      props.worldFillColor ?? readThemeCssVar("--map-world-fill", "#3b82f6"),
+    worldFillOpacity: props.worldFillOpacity,
+  };
+});
 
 const businessPointStyle = computed<BusinessPointStyleProps>(() => ({
   showBusinessPoints: props.showBusinessPoints,
@@ -872,13 +881,13 @@ watch(
 .map-2d {
   width: 100%;
   min-width: 0;
-  background: #fff;
-  border-radius: 8px;
-  padding: 12px 12px 8px;
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.06),
-    0 4px 12px rgba(15, 23, 42, 0.04);
+  background: var(--color-surface);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  box-shadow: var(--shadow-sm);
   box-sizing: border-box;
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-primary);
 }
 
 .map-2d--fullscreen {
@@ -909,34 +918,35 @@ watch(
   height: 24px;
   padding: 0 8px;
   border-radius: 6px;
-  border: 1px solid #d9d9d9;
-  background: #fff;
-  color: rgba(0, 0, 0, 0.88);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
   cursor: pointer;
 }
 
 .map-2d__fullscreen-btn:hover {
-  border-color: #1677ff;
-  color: #1677ff;
+  border-color: var(--color-primary);
+  color: var(--color-primary);
 }
 
 .map-2d__title {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--color-text-primary);
 }
 
 .map-2d__status {
   margin: 0;
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-muted);
 }
 
 .map-2d__canvas {
   width: 100%;
   min-height: 200px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   overflow: hidden;
+  background: var(--map-canvas-bg);
 }
 </style>

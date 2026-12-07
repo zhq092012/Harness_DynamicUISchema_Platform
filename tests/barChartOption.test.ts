@@ -5,6 +5,7 @@ import {
   normalizeBarOrientation,
   readBarClick,
 } from "../src/components/barChartOption.ts";
+import { DARK_CHART_TOKENS } from "../src/theme/chartTokens.ts";
 import { validateUISchemaSemantics } from "../src/schema/schemaValidator.ts";
 import type { UISchema } from "../src/schema/uiSchema.ts";
 
@@ -33,6 +34,16 @@ function barSchema(orientation?: string): UISchema {
     ],
   };
 }
+
+test("dark tokens 注入时 Tooltip 使用深色背景", () => {
+  const option = buildBarChartOption({
+    title: "类型",
+    points,
+    tokens: DARK_CHART_TOKENS,
+  });
+  const tooltip = option.tooltip;
+  assert.equal(tooltip && !Array.isArray(tooltip) && tooltip.backgroundColor, DARK_CHART_TOKENS.tooltipBg);
+});
 
 test("不设置 orientation 时按纵向生成坐标轴", () => {
   const option = buildBarChartOption({ title: "类型", points });

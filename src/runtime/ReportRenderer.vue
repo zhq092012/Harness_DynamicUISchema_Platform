@@ -193,9 +193,9 @@ function metricStatusClass(status?: string): string {
 .report-renderer {
   max-width: 1080px;
   margin: 0 auto;
-  padding: 24px 28px 32px;
-  background: #fff;
-  color: rgba(0, 0, 0, 0.88);
+  padding: var(--space-6) 28px var(--space-8);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
   font-size: 14px;
   line-height: 1.65;
   box-sizing: border-box;
@@ -204,13 +204,13 @@ function metricStatusClass(status?: string): string {
 .report-renderer__header {
   margin-bottom: 28px;
   padding-bottom: 20px;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .report-renderer__report-no {
   margin: 0 0 4px;
   font-size: 12px;
-  color: rgba(0, 0, 0, 0.45);
+  color: var(--color-text-muted);
   letter-spacing: 0.02em;
 }
 
@@ -224,7 +224,7 @@ function metricStatusClass(status?: string): string {
 .report-renderer__subtitle {
   margin: 0 0 16px;
   font-size: 16px;
-  color: rgba(0, 0, 0, 0.65);
+  color: var(--color-text-secondary);
 }
 
 .report-renderer__meta-grid {
@@ -237,7 +237,7 @@ function metricStatusClass(status?: string): string {
 
 .report-renderer__meta-grid dt {
   margin: 0;
-  color: rgba(0, 0, 0, 0.45);
+  color: var(--color-text-muted);
 }
 
 .report-renderer__meta-grid dd {
@@ -247,9 +247,9 @@ function metricStatusClass(status?: string): string {
 .report-renderer__summary {
   margin-bottom: 32px;
   padding: 20px 22px;
-  border-radius: 8px;
-  background: #f6f8fa;
-  border: 1px solid #e8eaed;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
 }
 
 .report-renderer__summary-title {
@@ -281,7 +281,7 @@ function metricStatusClass(status?: string): string {
 
 .report-renderer__section-desc {
   margin: 0 0 16px;
-  color: rgba(0, 0, 0, 0.55);
+  color: var(--color-text-secondary);
   font-size: 13px;
 }
 
@@ -308,29 +308,30 @@ function metricStatusClass(status?: string): string {
 .report-renderer__callout {
   margin: 0;
   padding: 12px 14px 12px 16px;
-  border-radius: 6px;
-  border-left: 4px solid #1677ff;
-  background: #e6f4ff;
+  border-radius: var(--radius-md);
+  border-left: 4px solid var(--color-info);
+  background: var(--color-info-surface);
+  color: var(--color-text-primary);
 }
 
 .report-renderer__callout--success {
-  border-left-color: #52c41a;
-  background: #f6ffed;
+  border-left-color: var(--color-success);
+  background: var(--color-success-surface);
 }
 
 .report-renderer__callout--warning {
-  border-left-color: #faad14;
-  background: #fffbe6;
+  border-left-color: var(--color-warning);
+  background: var(--color-warning-surface);
 }
 
 .report-renderer__callout--danger {
-  border-left-color: #ff4d4f;
-  background: #fff2f0;
+  border-left-color: var(--color-danger);
+  background: var(--color-danger-surface);
 }
 
 .report-renderer__callout--info {
-  border-left-color: #1677ff;
-  background: #e6f4ff;
+  border-left-color: var(--color-info);
+  background: var(--color-info-surface);
 }
 
 .report-renderer__callout-title {
@@ -359,30 +360,30 @@ function metricStatusClass(status?: string): string {
 .report-renderer__metric {
   margin: 0;
   padding: 12px 14px;
-  border-radius: 8px;
-  border: 1px solid #f0f0f0;
-  background: #fafafa;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-muted);
 }
 
 .report-renderer__metric--success {
-  border-color: #b7eb8f;
-  background: #f6ffed;
+  border-color: var(--color-success);
+  background: var(--color-success-surface);
 }
 
 .report-renderer__metric--warning {
-  border-color: #ffe58f;
-  background: #fffbe6;
+  border-color: var(--color-warning);
+  background: var(--color-warning-surface);
 }
 
 .report-renderer__metric--danger {
-  border-color: #ffa39e;
-  background: #fff2f0;
+  border-color: var(--color-danger);
+  background: var(--color-danger-surface);
 }
 
 .report-renderer__metric-label {
   margin: 0;
   font-size: 12px;
-  color: rgba(0, 0, 0, 0.45);
+  color: var(--color-text-muted);
 }
 
 .report-renderer__metric-value {
@@ -395,7 +396,7 @@ function metricStatusClass(status?: string): string {
 .report-renderer__metric-desc {
   margin: 6px 0 0;
   font-size: 12px;
-  color: rgba(0, 0, 0, 0.55);
+  color: var(--color-text-secondary);
 }
 
 .report-renderer__component {
@@ -406,7 +407,7 @@ function metricStatusClass(status?: string): string {
 .report-renderer__divider {
   margin: 4px 0;
   border: none;
-  border-top: 1px solid #e8e8e8;
+  border-top: 1px solid var(--color-border);
 }
 
 .report-renderer__footer {
@@ -415,8 +416,8 @@ function metricStatusClass(status?: string): string {
   gap: 12px 20px;
   margin-top: 24px;
   padding-top: 16px;
-  border-top: 1px solid #f0f0f0;
+  border-top: 1px solid var(--color-border);
   font-size: 12px;
-  color: rgba(0, 0, 0, 0.45);
+  color: var(--color-text-muted);
 }
 </style>

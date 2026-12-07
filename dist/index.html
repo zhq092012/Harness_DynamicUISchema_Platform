@@ -4,8 +4,31 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Harness 组件 — MetricCard</title>
-    <script type="module" crossorigin src="/assets/index-DWIiVptw.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DPWKkn1K.css">
+    <!-- 与 src/theme/themeState.ts 中 resolveTheme 逻辑保持一致，减轻首屏主题闪烁 -->
+    <script>
+      (function () {
+        try {
+          var key = "harness-theme-preference";
+          var pref = localStorage.getItem(key);
+          var resolved = "light";
+          if (pref === "dark") {
+            resolved = "dark";
+          } else if (pref === "light") {
+            resolved = "light";
+          } else {
+            resolved = window.matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
+          }
+          document.documentElement.setAttribute("data-theme", resolved);
+          document.documentElement.style.colorScheme = resolved;
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-DzekGRDl.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CxSkxAG_.css">
   </head>
   <body>
     <div id="app"></div>

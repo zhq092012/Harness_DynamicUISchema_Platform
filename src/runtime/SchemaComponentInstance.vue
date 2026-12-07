@@ -90,10 +90,10 @@ const renderState = computed(() => {
 
 .schema-component-instance__error {
   padding: 12px 14px;
-  border-radius: 6px;
-  background: #fff2f0;
-  border: 1px solid #ffccc7;
-  color: #cf1322;
+  border-radius: var(--radius-md);
+  background: var(--color-danger-surface);
+  border: 1px solid var(--color-danger);
+  color: var(--color-danger);
   font-size: 13px;
 }
 
@@ -107,8 +107,8 @@ const renderState = computed(() => {
 }
 
 .schema-component-instance__error code {
-  background: #fff1f0;
+  background: var(--color-danger-surface);
   padding: 1px 4px;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
 }
 </style>

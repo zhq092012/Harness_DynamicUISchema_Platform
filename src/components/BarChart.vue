@@ -15,6 +15,11 @@ import {
   readBarClick,
   type BarChartOrientation,
 } from "@/components/barChartOption";
+import { useTheme } from "@/composables/useTheme";
+import {
+  chartTokensForResolvedTheme,
+  readChartTokensFromDocument,
+} from "@/theme/chartTokens";
 
 /**
  * 柱状图数据行：字段名由 categoryField / valueField 指定。
@@ -60,6 +65,9 @@ const emit = defineEmits<{
   "category-click": [payload: BarChartCategoryClickPayload];
 }>();
 
+/** 主题变更代次，仅用于触发图表 option 重绘 */
+const { themeRevision } = useTheme();
+
 /** 图表 DOM 容器 */
 const chartRoot = ref<HTMLDivElement | null>(null);
 
@@ -86,11 +94,16 @@ const chartSeriesData = computed(() => {
  * 构建 ECharts option。
  */
 function buildOption() {
+  const tokens =
+    typeof document !== "undefined"
+      ? readChartTokensFromDocument(document)
+      : chartTokensForResolvedTheme("light");
   return buildBarChartOption({
     title: props.title,
     points: chartSeriesData.value,
     selectedCategory: props.selectedCategory,
     orientation: normalizeBarOrientation(props.orientation),
+    tokens,
   });
 }
 
@@ -159,6 +172,15 @@ watch(
     renderChart();
   },
 );
+
+/**
+ * 监听主题变更代次。
+ * 回调不返回清理函数。
+ * 作用：主题切换后刷新 ECharts 轴、网格与 Tooltip 配色，不销毁实例。
+ */
+watch(themeRevision, () => {
+  renderChart();
+});
 </script>
 
 <template>
@@ -171,13 +193,12 @@ watch(
 .bar-chart {
   width: 100%;
   min-width: 0;
-  background: #fff;
-  border-radius: 8px;
-  padding: 12px 12px 8px;
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.06),
-    0 4px 12px rgba(15, 23, 42, 0.04);
+  background: var(--color-surface);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  box-shadow: var(--shadow-sm);
   box-sizing: border-box;
+  border: 1px solid var(--color-border-subtle);
 }
 
 .bar-chart__canvas {

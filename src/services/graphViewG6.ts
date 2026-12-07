@@ -1,9 +1,12 @@
+/**
+ * GraphView G6 服务
+ */
 import type { GraphData, EdgeData, NodeData } from "@antv/g6";
 import {
   buildG6LayoutOptions,
   resolveGraphNodeFill,
 } from "@/services/graphViewData";
-import { GRAPH_VIEW_THEME } from "@/services/graphViewTheme";
+import { getGraphViewThemeTokens } from "@/services/graphViewTheme";
 import type {
   GraphViewData,
   GraphViewLayout,
@@ -26,23 +29,36 @@ export interface GraphViewDisplayOptions {
  * @param display - 标签显隐
  */
 function toG6Node(node: GraphViewNode, display: GraphViewDisplayOptions): NodeData {
+  /**
+   * 获取主题 token
+   */
+  const theme = getGraphViewThemeTokens();
+  /**
+   * 获取节点填充颜色
+   */
   const fill = node.style?.fill ?? resolveGraphNodeFill(node.type);
-  const size = node.style?.size ?? GRAPH_VIEW_THEME.nodeSize;
+  /**
+   * 获取节点大小
+   */
+  const size = node.style?.size ?? theme.nodeSize;
+  /**
+   * 返回 G6 NodeData
+   */
   return {
     id: node.id,
     type: "circle",
     style: {
       size,
       fill,
-      stroke: node.style?.stroke ?? GRAPH_VIEW_THEME.nodeStroke,
-      lineWidth: node.style?.stroke ? 1 : GRAPH_VIEW_THEME.nodeLineWidth,
+      stroke: node.style?.stroke ?? theme.nodeStroke,
+      lineWidth: node.style?.stroke ? 1 : theme.nodeLineWidth,
       labelText: display.showNodeLabels ? node.label : "",
-      labelFill: GRAPH_VIEW_THEME.nodeLabelFill,
-      labelFontSize: GRAPH_VIEW_THEME.nodeLabelFontSize,
-      labelFontFamily: GRAPH_VIEW_THEME.fontFamily,
+      labelFill: theme.nodeLabelFill,
+      labelFontSize: theme.nodeLabelFontSize,
+      labelFontFamily: theme.fontFamily,
       labelPlacement: "bottom",
-      labelOffsetY: GRAPH_VIEW_THEME.nodeLabelOffsetY,
-      labelMaxWidth: GRAPH_VIEW_THEME.nodeLabelMaxWidth,
+      labelOffsetY: theme.nodeLabelOffsetY,
+      labelMaxWidth: theme.nodeLabelMaxWidth,
       labelWordWrap: true,
       labelBackground: false,
     },
@@ -61,8 +77,9 @@ function toG6Node(node: GraphViewNode, display: GraphViewDisplayOptions): NodeDa
  * @param display - 标签显隐
  */
 function toG6Edge(edge: GraphViewEdge, display: GraphViewDisplayOptions): EdgeData {
-  const stroke = edge.style?.stroke ?? GRAPH_VIEW_THEME.edgeStroke;
-  const lineWidth = edge.style?.lineWidth ?? GRAPH_VIEW_THEME.edgeLineWidth;
+  const theme = getGraphViewThemeTokens();
+  const stroke = edge.style?.stroke ?? theme.edgeStroke;
+  const lineWidth = edge.style?.lineWidth ?? theme.edgeLineWidth;
   return {
     id: edge.id,
     source: edge.source,
@@ -73,15 +90,15 @@ function toG6Edge(edge: GraphViewEdge, display: GraphViewDisplayOptions): EdgeDa
       halo: false,
       endArrow: edge.directed !== false,
       labelText: display.showEdgeLabels && edge.label ? edge.label : "",
-      labelFill: GRAPH_VIEW_THEME.edgeLabelFill,
-      labelFontSize: GRAPH_VIEW_THEME.edgeLabelFontSize,
-      labelFontFamily: GRAPH_VIEW_THEME.fontFamily,
+      labelFill: theme.edgeLabelFill,
+      labelFontSize: theme.edgeLabelFontSize,
+      labelFontFamily: theme.fontFamily,
       labelPlacement: "center",
       labelAutoRotate: true,
       labelOffsetX: 0,
-      labelOffsetY: GRAPH_VIEW_THEME.edgeLabelOffsetY,
+      labelOffsetY: theme.edgeLabelOffsetY,
       labelBackground: true,
-      labelBackgroundFill: "#ffffff",
+      labelBackgroundFill: theme.edgeLabelBackgroundFill,
       labelBackgroundOpacity: 0.92,
       labelBackgroundPadding: [2, 4, 2, 4] as [number, number, number, number],
       labelBackgroundLineWidth: 0,
@@ -117,23 +134,25 @@ export function graphViewG6ElementOptions(): {
   node: Record<string, unknown>;
   edge: Record<string, unknown>;
 } {
+  const theme = getGraphViewThemeTokens();
   return {
     node: {
       state: {
         selected: {
-          stroke: GRAPH_VIEW_THEME.selectedStroke,
-          lineWidth: GRAPH_VIEW_THEME.selectedLineWidth,
+          stroke: theme.selectedStroke,
+          lineWidth: theme.selectedLineWidth,
           halo: true,
-          haloStroke: GRAPH_VIEW_THEME.selectedStroke,
+          haloStroke: theme.selectedStroke,
           haloLineWidth: 12,
           haloStrokeOpacity: 0.15,
-          labelFontSize: GRAPH_VIEW_THEME.nodeLabelFontSize,
+          labelFontSize: theme.nodeLabelFontSize,
           labelFontWeight: 600,
         },
         inactive: {
-          fillOpacity: GRAPH_VIEW_THEME.inactiveNodeOpacity,
-          strokeOpacity: GRAPH_VIEW_THEME.inactiveNodeOpacity,
-          labelFillOpacity: GRAPH_VIEW_THEME.inactiveNodeOpacity,
+          fillOpacity: theme.inactiveNodeOpacity,
+          strokeOpacity: theme.inactiveNodeOpacity,
+          labelFill: theme.nodeLabelFill,
+          labelFillOpacity: theme.inactiveNodeLabelOpacity,
         },
       },
     },
@@ -144,13 +163,16 @@ export function graphViewG6ElementOptions(): {
       state: {
         selected: {
           halo: false,
-          stroke: GRAPH_VIEW_THEME.selectedStroke,
-          lineWidth: GRAPH_VIEW_THEME.edgeSelectedLineWidth,
+          stroke: theme.selectedStroke,
+          lineWidth: theme.edgeSelectedLineWidth,
         },
         inactive: {
           halo: false,
-          strokeOpacity: 0.12,
-          labelFillOpacity: 0.25,
+          strokeOpacity: theme.inactiveEdgeStrokeOpacity,
+          labelFill: theme.edgeLabelFill,
+          labelFillOpacity: theme.inactiveEdgeLabelOpacity,
+          labelBackgroundFill: theme.edgeLabelBackgroundFill,
+          labelBackgroundOpacity: 0.92,
         },
       },
     },

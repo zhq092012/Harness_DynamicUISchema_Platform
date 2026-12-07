@@ -43,6 +43,8 @@ import {
 import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { resolveAction } from "@/runtime/ActionRegistry";
 import HarnessSessionsPanel from "@/components/HarnessSessionsPanel.vue";
+/** 全局主题偏好切换（浅色 / 深色 / 跟随系统） */
+import ThemePreferenceControl from "@/components/ThemePreferenceControl.vue";
 /** 右侧实时渲染区：宽度档位与全屏，内嵌 Schema / Report 渲染器 */
 import PreviewShell from "@/components/preview/PreviewShell.vue";
 import ReportRenderer from "@/runtime/ReportRenderer.vue";
@@ -1446,6 +1448,7 @@ function onPresetMockUpdate(): void {
     <header class="app__top">
       <div class="app__top-row">
         <h1 class="app__title">Harness Agent · 态势页面与业务报告</h1>
+        <ThemePreferenceControl />
       </div>
       <p class="app__hint">
         同一 Agent 可生成 <strong>UI Schema 页面</strong>（地图/图表/大屏）或 <strong>ReportDocument 报告</strong>；
@@ -1896,15 +1899,16 @@ body {
     "Helvetica Neue",
     Arial,
     sans-serif;
-  background: #e8eef4;
-  color: #0f172a;
+  background: var(--color-page);
+  color: var(--color-text-primary);
 }
 
 code {
   font-size: 0.88em;
   padding: 2px 6px;
-  background: #e2e8f0;
-  border-radius: 4px;
+  background: var(--color-surface-active);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
 }
 </style>
 
@@ -1924,11 +1928,12 @@ code {
 }
 
 .app__nl {
-  background: #fff;
-  border-radius: 10px;
+  background: var(--color-surface);
+  border-radius: var(--radius-xl);
   padding: 14px 16px;
   margin-bottom: 14px;
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  box-shadow: var(--shadow-md);
+  color: var(--color-text-primary);
 }
 
 .app__nl-label {
@@ -1942,7 +1947,7 @@ code {
   width: 100%;
   margin-bottom: 8px;
   padding: 8px 12px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--color-border-strong);
   border-radius: 8px;
   box-sizing: border-box;
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
@@ -1952,7 +1957,7 @@ code {
 .app__session {
   margin-bottom: 14px;
   padding-bottom: 12px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .app__session-title {
@@ -1984,15 +1989,15 @@ code {
   width: 100%;
   text-align: left;
   padding: 8px 10px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--color-border);
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--color-surface-muted);
   cursor: pointer;
 }
 
 .app__conv-btn--active {
-  border-color: #2563eb;
-  background: #eff6ff;
+  border-color: var(--color-primary);
+  background: var(--color-primary-subtle);
 }
 
 .app__conv-title {
@@ -2005,7 +2010,7 @@ code {
   display: block;
   margin-top: 2px;
   font-size: 11px;
-  color: #64748b;
+  color: var(--color-text-muted);
   font-family: ui-monospace, Consolas, monospace;
 }
 
@@ -2013,7 +2018,7 @@ code {
   margin: 8px 0 0;
   padding-left: 18px;
   font-size: 12px;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .app__rounds {
@@ -2028,14 +2033,14 @@ code {
 .app__meta {
   margin-top: 10px;
   font-size: 12px;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .app__meta pre {
   max-height: 220px;
   overflow: auto;
   padding: 8px 10px;
-  background: #f8fafc;
+  background: var(--color-surface-muted);
   border-radius: 8px;
   white-space: pre-wrap;
   word-break: break-word;
@@ -2048,7 +2053,7 @@ code {
   font-size: 14px;
   line-height: 1.5;
   padding: 10px 12px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--color-border-strong);
   border-radius: 8px;
   box-sizing: border-box;
   font-family: inherit;
@@ -2057,7 +2062,7 @@ code {
 .app__agent-status {
   margin: 10px 0 0;
   font-size: 12px;
-  color: #475569;
+  color: var(--color-text-secondary);
   line-height: 1.45;
 }
 
@@ -2075,7 +2080,7 @@ code {
 
 .app__switch {
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-muted);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2084,8 +2089,8 @@ code {
 }
 
 .app__textarea[readonly] {
-  background: #f8fafc;
-  color: #334155;
+  background: var(--color-surface-muted);
+  color: var(--color-text-secondary);
 }
 
 .app__top-row {
@@ -2110,7 +2115,7 @@ code {
 .app__hint {
   margin: 0;
   font-size: 13px;
-  color: #475569;
+  color: var(--color-text-secondary);
   line-height: 1.5;
 }
 
@@ -2129,9 +2134,9 @@ code {
 }
 
 .app__panel {
-  background: #fff;
-  border-radius: 10px;
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  background: var(--color-surface);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-md);
   padding: 14px 16px 16px;
   display: flex;
   flex-direction: column;
@@ -2152,20 +2157,20 @@ code {
   font-size: 12px;
   line-height: 1.45;
   padding: 10px 12px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--color-border-strong);
   border-radius: 8px;
   box-sizing: border-box;
 }
 
 .app__textarea:focus {
-  outline: 2px solid #2563eb44;
-  border-color: #2563eb;
+  outline: 2px solid var(--color-focus-ring);
+  border-color: var(--color-primary);
 }
 
 .app__mock {
   margin-top: 14px;
   padding-top: 14px;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--color-border);
 }
 
 .app__mock-title {
@@ -2177,14 +2182,14 @@ code {
 .app__mock-map {
   margin-bottom: 14px;
   padding-bottom: 12px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .app__mock-subtitle {
   margin: 0 0 8px;
   font-size: 13px;
   font-weight: 600;
-  color: #334155;
+  color: var(--color-text-secondary);
 }
 
 .app__mock-grid {
@@ -2198,12 +2203,12 @@ code {
   flex-direction: column;
   gap: 4px;
   font-size: 12px;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .app__field input {
   padding: 6px 8px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--color-border-strong);
   border-radius: 6px;
   font-size: 13px;
 }
@@ -2219,36 +2224,36 @@ code {
   padding: 8px 14px;
   font-size: 13px;
   border-radius: 6px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface-muted);
   cursor: pointer;
 }
 
 .app__btn:hover {
-  background: #f1f5f9;
+  background: var(--color-surface-hover);
 }
 
 .app__btn--primary {
-  background: #2563eb;
-  border-color: #2563eb;
-  color: #fff;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-text-inverse);
 }
 
 .app__btn--primary:hover {
-  background: #1d4ed8;
+  background: var(--color-primary-hover);
 }
 
 .app__data-error {
   margin: 8px 0 0;
   font-size: 12px;
-  color: #b91c1c;
+  color: var(--color-danger);
   line-height: 1.45;
 }
 
 .app__patch-note {
   margin: 10px 0 0;
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-muted);
   line-height: 1.45;
 }
 
@@ -2261,20 +2266,21 @@ code {
 }
 
 .app__empty {
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 14px;
 }
 
 .app__status {
   margin-top: 14px;
   padding: 12px 16px;
-  background: #fff;
-  border-radius: 10px;
+  background: var(--color-surface);
+  border-radius: var(--radius-xl);
   display: flex;
   flex-wrap: wrap;
   gap: 20px 32px;
   font-size: 13px;
-  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.05);
+  box-shadow: var(--shadow-sm);
+  color: var(--color-text-primary);
 }
 
 .app__status-label {
@@ -2282,24 +2288,24 @@ code {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #94a3b8;
+  color: var(--color-text-disabled);
   margin-bottom: 2px;
 }
 
 .app__ok {
-  color: #15803d;
+  color: var(--color-success);
   font-weight: 500;
 }
 
 .app__schema-hint {
   margin: 8px 0 0;
   font-size: 12px;
-  color: #b45309;
+  color: var(--color-warning);
   line-height: 1.4;
 }
 
 .app__err {
-  color: #b91c1c;
+  color: var(--color-danger);
   font-weight: 500;
 }
 </style>

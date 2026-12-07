@@ -29,12 +29,25 @@ export function traceMapMockPipeline(
   }
 }
 
+/** 从 FeatureCollection 中提取的 SAT-001 摘要，用于 Mock 与地图侧数据对比 */
+export interface Sat001Summary {
+  /** 固定为业务卫星标识 SAT-001 */
+  id: "SAT-001";
+  /** 经纬度对；几何缺失时为 null */
+  coordinates: [number, number] | null;
+  /** 卫星状态字段原值 */
+  status: unknown;
+  /** 卫星名称字段原值 */
+  name: unknown;
+}
+
 /**
  * 从 FeatureCollection 提取 SAT-001 摘要，便于对比 Mock 与地图。
  *
  * @param fc - GeoJSON 集合
+ * @returns SAT-001 摘要；集合中无该要素时返回 null
  */
-export function summarizeSat001(fc: unknown): Record<string, unknown> | null {
+export function summarizeSat001(fc: unknown): Sat001Summary | null {
   if (fc === null || typeof fc !== "object") return null;
   const record = fc as {
     features?: Array<{
@@ -50,9 +63,11 @@ export function summarizeSat001(fc: unknown): Record<string, unknown> | null {
   );
   if (!f) return null;
   const c = f.geometry?.coordinates;
+  const coordinates: [number, number] | null =
+    c !== undefined && c.length >= 2 ? [c[0], c[1]] : null;
   return {
     id: "SAT-001",
-    coordinates: c ? [c[0], c[1]] : null,
+    coordinates,
     status: f.properties?.status,
     name: f.properties?.name,
   };

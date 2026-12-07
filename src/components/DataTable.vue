@@ -169,13 +169,12 @@ function onClearFilterClick(): void {
 .data-table {
   width: 100%;
   min-width: 0;
-  background: #fff;
-  border-radius: 8px;
-  padding: 12px 12px 8px;
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.06),
-    0 4px 12px rgba(15, 23, 42, 0.04);
+  background: var(--color-surface);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  box-shadow: var(--shadow-sm);
   box-sizing: border-box;
+  border: 1px solid var(--color-border-subtle);
 }
 
 .data-table__header {
@@ -190,11 +189,11 @@ function onClearFilterClick(): void {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--color-text-primary);
 }
 
 .data-table__el :deep(.data-table__row--selected > td) {
-  background-color: #eff6ff !important;
+  background-color: var(--color-primary-subtle) !important;
 }
 
 .data-table__el :deep(.el-table__row) {

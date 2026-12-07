@@ -1,0 +1,179 @@
+/**
+ * Harness Platform semantic design tokens.
+ * Components consume var(--color-*), not raw theme-specific hex.
+ */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  --color-page: #e8eef4;
+  --color-surface: #ffffff;
+  --color-surface-raised: #ffffff;
+  --color-surface-muted: #f8fafc;
+  --color-surface-overlay: #ffffff;
+  --color-surface-hover: #f1f5f9;
+  --color-surface-active: #e2e8f0;
+
+  --color-text-primary: #0f172a;
+  --color-text-secondary: #475569;
+  --color-text-muted: #64748b;
+  --color-text-disabled: #94a3b8;
+  --color-text-inverse: #f8fafc;
+
+  --color-border: #e2e8f0;
+  --color-border-subtle: #f1f5f9;
+  --color-border-strong: #cbd5e1;
+  --color-border-focus: #2563eb;
+
+  --color-primary: #2563eb;
+  --color-primary-hover: #1d4ed8;
+  --color-primary-active: #1e40af;
+  --color-primary-subtle: #eff6ff;
+  --color-link: #2563eb;
+  --color-focus-ring: #2563eb66;
+
+  --color-success: #16a34a;
+  --color-success-surface: #f0fdf4;
+  --color-warning: #d97706;
+  --color-warning-surface: #fffbeb;
+  --color-danger: #dc2626;
+  --color-danger-surface: #fef2f2;
+  --color-info: #2563eb;
+  --color-info-surface: #eff6ff;
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 2px 10px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 8px 24px rgba(15, 23, 42, 0.12);
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --chart-color-1: #3b82f6;
+  --chart-color-2: #10b981;
+  --chart-color-3: #f59e0b;
+  --chart-color-4: #8b5cf6;
+  --chart-color-5: #ec4899;
+  --chart-grid: #f1f5f9;
+  --chart-axis: #e2e8f0;
+  --chart-axis-label: #64748b;
+  --chart-title: #0f172a;
+  --chart-tooltip-bg: #ffffff;
+  --chart-tooltip-text: #0f172a;
+  --chart-tooltip-border: #e2e8f0;
+  --chart-legend-text: #64748b;
+  --chart-bar-selected: #f59e0b;
+  --chart-bar-dim: #94a3b8;
+
+  --el-bg-color: var(--color-surface);
+  --el-fill-color-blank: var(--color-surface);
+  --el-text-color-primary: var(--color-text-primary);
+  --el-text-color-regular: var(--color-text-secondary);
+  --el-border-color-lighter: var(--color-border);
+  --el-border-color: var(--color-border);
+
+  --map-world-boundary: #64748b;
+  --map-world-fill: #3b82f6;
+  --map-canvas-bg: #e8eef4;
+
+  --graph-canvas-bg: var(--color-surface-muted);
+  --graph-node-label: var(--color-text-secondary);
+  --graph-node-stroke: #000000;
+  --graph-edge-stroke: #99add1;
+  --graph-edge-label: var(--color-text-muted);
+  --graph-edge-label-bg: var(--color-surface);
+  --graph-selected-stroke: var(--color-primary);
+  --graph-inactive-edge-stroke-opacity: 0.2;
+  --graph-inactive-edge-label-opacity: 0.65;
+  --graph-inactive-node-label-opacity: 0.55;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-page: #0b1220;
+  --color-surface: #111827;
+  --color-surface-raised: #1a2332;
+  --color-surface-muted: #0f172a;
+  --color-surface-overlay: #1e293b;
+  --color-surface-hover: #1e293b;
+  --color-surface-active: #334155;
+
+  --color-text-primary: #e2e8f0;
+  --color-text-secondary: #94a3b8;
+  --color-text-muted: #64748b;
+  --color-text-disabled: #475569;
+  --color-text-inverse: #0f172a;
+
+  --color-border: #334155;
+  --color-border-subtle: #1e293b;
+  --color-border-strong: #475569;
+  --color-border-focus: #60a5fa;
+
+  --color-primary: #3b82f6;
+  --color-primary-hover: #60a5fa;
+  --color-primary-active: #2563eb;
+  --color-primary-subtle: #172554;
+  --color-link: #60a5fa;
+  --color-focus-ring: #60a5fa80;
+
+  --color-success: #4ade80;
+  --color-success-surface: #14532d44;
+  --color-warning: #fbbf24;
+  --color-warning-surface: #78350f44;
+  --color-danger: #f87171;
+  --color-danger-surface: #7f1d1d44;
+  --color-info: #60a5fa;
+  --color-info-surface: #172554;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 2px 12px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 8px 28px rgba(0, 0, 0, 0.55);
+
+  --chart-color-1: #60a5fa;
+  --chart-color-2: #34d399;
+  --chart-color-3: #fbbf24;
+  --chart-color-4: #a78bfa;
+  --chart-color-5: #f472b6;
+  --chart-grid: #1e293b;
+  --chart-axis: #334155;
+  --chart-axis-label: #94a3b8;
+  --chart-title: #e2e8f0;
+  --chart-tooltip-bg: #1e293b;
+  --chart-tooltip-text: #e2e8f0;
+  --chart-tooltip-border: #475569;
+  --chart-legend-text: #94a3b8;
+  --chart-bar-selected: #fbbf24;
+  --chart-bar-dim: #64748b;
+
+  --el-bg-color: var(--color-surface);
+  --el-fill-color-blank: var(--color-surface);
+  --el-text-color-primary: var(--color-text-primary);
+  --el-text-color-regular: var(--color-text-secondary);
+  --el-border-color-lighter: var(--color-border);
+  --el-border-color: var(--color-border);
+
+  --map-world-boundary: #94a3b8;
+  --map-world-fill: #60a5fa;
+  --map-canvas-bg: #0f172a;
+
+  --graph-canvas-bg: var(--color-surface-muted);
+  --graph-node-label: var(--color-text-secondary);
+  --graph-node-stroke: var(--color-text-muted);
+  --graph-edge-stroke: #64748b;
+  --graph-edge-label: var(--color-text-muted);
+  --graph-edge-label-bg: var(--color-surface-raised);
+  --graph-selected-stroke: var(--color-primary);
+  --graph-inactive-edge-stroke-opacity: 0.28;
+  --graph-inactive-edge-label-opacity: 0.92;
+  --graph-inactive-node-label-opacity: 0.78;
+}

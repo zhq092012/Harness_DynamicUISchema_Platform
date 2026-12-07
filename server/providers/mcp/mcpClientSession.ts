@@ -1,3 +1,6 @@
+/**
+ * MCP 客户端会话
+ */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -22,6 +25,27 @@ export interface McpSession {
 }
 
 /**
+ * SDK Client 是否仍绑定可用 Transport（子进程退出后 client 可能残留但 transport 已清空）。
+ *
+ * @param client - MCP Client
+ */
+export function isMcpClientTransportActive(client: Client | null | undefined): boolean {
+  return Boolean(client?.transport);
+}
+
+/**
+ * 是否为 SDK 在 transport 缺失时抛出的断连错误。
+ *
+ * @param error - 捕获的异常
+ */
+export function isMcpNotConnectedError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  return error.message === "Not connected" || /connection closed/i.test(error.message);
+}
+
+/**
  * 基于官方 SDK 的 MCP 会话实现。
  */
 class SdkMcpSession implements McpSession {
@@ -34,12 +58,30 @@ class SdkMcpSession implements McpSession {
   }
 
   /**
+   * 释放 Client / Transport 引用，便于 stdio 子进程退出后重建连接。
+   */
+  private async teardown(): Promise<void> {
+    if (this.client) {
+      try {
+        await this.client.close();
+      } catch (error) {
+        if (!isMcpNotConnectedError(error)) {
+          throw error;
+        }
+      }
+      this.client = null;
+    }
+    this.transport = null;
+  }
+
+  /**
    * 建立连接并完成 initialize 握手。
    */
   async connect(): Promise<void> {
-    if (this.client) {
+    if (isMcpClientTransportActive(this.client)) {
       return;
     }
+    await this.teardown();
 
     const { mcp } = this.config;
     if (mcp.transport === "stdio") {
@@ -62,38 +104,57 @@ class SdkMcpSession implements McpSession {
       });
     }
 
-    this.client = new Client(
+    const client = new Client(
       { name: "harness-component-demo", version: "1.0.0" },
       { capabilities: {} },
     );
+    client.onclose = () => {
+      this.client = null;
+      this.transport = null;
+    };
 
-    await this.client.connect(this.transport);
+    await client.connect(this.transport);
+    this.client = client;
+  }
+
+  /**
+   * 执行 MCP 调用；遇 Not connected 时自动 teardown 并重连一次。
+   *
+   * @param operation - 已 connect 后的 SDK 调用
+   */
+  private async withReconnect<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      await this.connect();
+      return await operation();
+    } catch (error) {
+      if (!isMcpNotConnectedError(error)) {
+        throw error;
+      }
+      await this.teardown();
+      await this.connect();
+      return await operation();
+    }
   }
 
   async listTools(): Promise<McpToolDefinition[]> {
-    await this.connect();
-    const response = await this.client!.listTools();
-    return (response.tools ?? []).map((tool) => ({
-      name: tool.name,
-      inputSchema: tool.inputSchema,
-    }));
+    return this.withReconnect(async () => {
+      const response = await this.client!.listTools();
+      return (response.tools ?? []).map((tool) => ({
+        name: tool.name,
+        inputSchema: tool.inputSchema,
+      }));
+    });
   }
 
   async callTool(name: string, args: Record<string, unknown>): Promise<McpCallToolResultShape> {
-    await this.connect();
-    const result = await this.client!.callTool({ name, arguments: args });
-    return result as McpCallToolResultShape;
+    return this.withReconnect(async () => {
+      const result = await this.client!.callTool({ name, arguments: args });
+      return result as McpCallToolResultShape;
+    });
   }
 
   async close(): Promise<void> {
-    if (this.client) {
-      await this.client.close();
-      this.client = null;
-    }
-    if (this.transport) {
-      await this.transport.close();
-      this.transport = null;
-    }
+    await this.teardown();
   }
 }
 

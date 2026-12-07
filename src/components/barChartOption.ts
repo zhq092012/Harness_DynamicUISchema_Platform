@@ -1,4 +1,8 @@
 import type { EChartsOption } from "echarts";
+import {
+  LIGHT_CHART_TOKENS,
+  type ChartThemeTokens,
+} from "@/theme/chartTokens";
 
 /** 柱状图方向。未配置时按纵向处理。 */
 export type BarChartOrientation = "vertical" | "horizontal";
@@ -8,11 +12,6 @@ export interface BarChartPoint {
   category: string;
   value: number;
 }
-
-/** 默认柱色、选中柱色、其余变淡色 */
-const BAR_COLOR = "#3b82f6";
-const BAR_COLOR_SELECTED = "#f59e0b";
-const BAR_COLOR_DIM = "#94a3b8";
 
 /**
  * 把未知方向收成合法值。空值使用纵向。
@@ -58,30 +57,39 @@ export function buildBarChartOption(input: {
   points: BarChartPoint[];
   selectedCategory?: string;
   orientation?: BarChartOrientation;
+  /** 主题 Token；默认 Light，浏览器中由组件从 CSS 变量注入 */
+  tokens?: ChartThemeTokens;
 }): EChartsOption {
+  const tokens = input.tokens ?? LIGHT_CHART_TOKENS;
   const horizontal = normalizeBarOrientation(input.orientation) === "horizontal";
   const categories = input.points.map((point) => point.category);
   const selected = input.selectedCategory;
   const categoryAxis = {
     type: "category" as const,
     data: categories,
-    axisLabel: { color: "#64748b", fontSize: 11 },
-    axisLine: { lineStyle: { color: "#e2e8f0" } },
+    axisLabel: { color: tokens.axisLabel, fontSize: 11 },
+    axisLine: { lineStyle: { color: tokens.axisLine } },
   };
   const valueAxis = {
     type: "value" as const,
-    axisLabel: { color: "#64748b", fontSize: 11 },
-    splitLine: { lineStyle: { color: "#f1f5f9" } },
+    axisLabel: { color: tokens.axisLabel, fontSize: 11 },
+    splitLine: { lineStyle: { color: tokens.gridLine } },
   };
 
   return {
     title: {
       text: input.title,
       left: "left",
-      textStyle: { fontSize: 14, fontWeight: 600, color: "#0f172a" },
+      textStyle: { fontSize: 14, fontWeight: 600, color: tokens.title },
     },
     grid: { left: horizontal ? 88 : 48, right: 16, top: 48, bottom: 32 },
-    tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "shadow" },
+      backgroundColor: tokens.tooltipBg,
+      borderColor: tokens.tooltipBorder,
+      textStyle: { color: tokens.tooltipText },
+    },
     xAxis: horizontal ? valueAxis : categoryAxis,
     yAxis: horizontal ? categoryAxis : valueAxis,
     series: [
@@ -90,9 +98,9 @@ export function buildBarChartOption(input: {
         data: input.points.map((point) => {
           const isSelected = selected !== undefined && point.category === selected;
           const hasSelection = selected !== undefined && selected !== "";
-          let color = BAR_COLOR;
-          if (isSelected) color = BAR_COLOR_SELECTED;
-          else if (hasSelection) color = BAR_COLOR_DIM;
+          let color = tokens.seriesPrimary;
+          if (isSelected) color = tokens.barSelected;
+          else if (hasSelection) color = tokens.barDim;
           return {
             value: point.value,
             itemStyle: {

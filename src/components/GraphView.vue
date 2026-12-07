@@ -28,6 +28,7 @@ import {
   toG6GraphData,
 } from "@/services/graphViewG6";
 import { GRAPH_NODE_TYPE_LABELS } from "@/services/graphViewTheme";
+import { useTheme } from "@/composables/useTheme";
 import type { GraphViewData, GraphViewLayout } from "@/types/graphViewData";
 
 /**
@@ -89,6 +90,9 @@ const emit = defineEmits<{
   "node-click": [payload: GraphViewNodeClickPayload];
   "edge-click": [payload: GraphViewEdgeClickPayload];
 }>();
+
+/** 主题变更：仅重绘 G6 数据样式，不调用 setNode 以免 refreshData 清空画布 */
+const { themeRevision } = useTheme();
 
 const panelRoot = ref<HTMLElement | null>(null);
 const graphRoot = ref<HTMLDivElement | null>(null);
@@ -226,7 +230,7 @@ async function renderGraphView(force = false): Promise<void> {
   });
 
   graph.setData(g6Data);
-  graph.setOptions({ layout });
+  graph.setLayout(layout);
   await graph.render();
   lastRenderSignature = signature;
   await applyViewportFit();
@@ -253,7 +257,24 @@ function scheduleCanvasResize(): void {
 /**
  * 创建 G6 实例（仅一次）。
  */
+/**
+ * 等待图谱容器完成布局，避免 clientWidth 为 0 时初始化。
+ */
+async function waitForGraphContainerReady(): Promise<void> {
+  for (let attempt = 0; attempt < 24; attempt += 1) {
+    await nextTick();
+    const el = graphRoot.value;
+    if (el && el.clientWidth > 0) {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+  }
+}
+
 async function createGraph(): Promise<void> {
+  await waitForGraphContainerReady();
   const container = graphRoot.value;
   if (!container || graphInstance.value) return;
 
@@ -264,6 +285,7 @@ async function createGraph(): Promise<void> {
     container,
     width,
     height,
+    /* G6 内置 dark 会覆盖节点填色；外观由 toG6GraphData + CSS Token 控制 */
     theme: "light",
     padding: 24,
     autoFit: "view",
@@ -425,7 +447,7 @@ watch(
   () => {
     const graph = graphInstance.value;
     if (!graph) return;
-    graph.setOptions({ behaviors: buildBehaviorOptions() });
+    graph.setBehaviors(buildBehaviorOptions());
     void renderGraphView(true);
   },
 );
@@ -441,6 +463,34 @@ watch(
     const graph = graphInstance.value;
     if (!graph) return;
     void applySelectionHighlight(graph, selectedNodeId ?? null);
+  },
+);
+
+/**
+ * 将当前主题的节点/边 state 样式写入 G6 options（不调用 setNode，避免 refreshData 清空画布）。
+ *
+ * @param graph - G6 实例
+ */
+function syncGraphElementStateFromTheme(graph: G6Graph): void {
+  const elementOpts = graphViewG6ElementOptions();
+  const options = graph.getOptions();
+  options.node = { ...(options.node as object), ...elementOpts.node };
+  options.edge = { ...(options.edge as object), ...elementOpts.edge };
+}
+
+/**
+ * 监听主题变更代次。
+ * 回调不返回清理函数。
+ * 作用：刷新 G6 节点/边标签与画布配色，保留选中与布局状态。
+ */
+watch(
+  () => themeRevision.value,
+  () => {
+    const graph = graphInstance.value;
+    if (!graph) return;
+    syncGraphElementStateFromTheme(graph);
+    lastRenderSignature = "";
+    void renderGraphView(true);
   },
 );
 
@@ -511,13 +561,13 @@ watch(
 .graph-view {
   width: 100%;
   min-width: 0;
-  background: #fff;
-  border-radius: 8px;
-  padding: 12px 12px 8px;
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.06),
-    0 4px 12px rgba(15, 23, 42, 0.04);
+  background: var(--color-surface);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  box-shadow: var(--shadow-sm);
   box-sizing: border-box;
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-primary);
 }
 
 .graph-view--fullscreen {
@@ -526,7 +576,7 @@ watch(
   height: 100%;
   padding: 16px;
   box-sizing: border-box;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .graph-view--fullscreen .graph-view__body {
@@ -560,15 +610,15 @@ watch(
   height: 24px;
   padding: 0 8px;
   border-radius: 6px;
-  border: 1px solid #d9d9d9;
-  background: #fff;
-  color: rgba(0, 0, 0, 0.88);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
   cursor: pointer;
 }
 
 .graph-view__fullscreen-btn:hover {
-  border-color: #1677ff;
-  color: #1677ff;
+  border-color: var(--color-primary);
+  color: var(--color-primary);
 }
 
 .graph-view__title {
@@ -576,14 +626,14 @@ watch(
   font-size: 14px;
   font-weight: 600;
   line-height: 22px;
-  color: rgba(0, 0, 0, 0.88);
+  color: var(--color-text-primary);
 }
 
 .graph-view__status {
   margin: 0;
   font-size: 12px;
   line-height: 20px;
-  color: rgba(0, 0, 0, 0.45);
+  color: var(--color-text-muted);
 }
 
 .graph-view__body {
@@ -597,11 +647,12 @@ watch(
   margin: 0;
   padding: 8px 10px;
   min-width: 92px;
-  border: 1px solid #d9d9d9;
-  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   font-size: 12px;
   line-height: 20px;
-  color: rgba(0, 0, 0, 0.65);
+  color: var(--color-text-secondary);
+  background: var(--color-surface-muted);
   align-self: flex-start;
 }
 
@@ -627,10 +678,10 @@ watch(
   position: relative;
   flex: 1;
   min-width: 0;
-  border: 1px solid #d9d9d9;
-  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   overflow: hidden;
-  background: #fff;
+  background: var(--graph-canvas-bg);
 }
 
 .graph-view__canvas {
@@ -651,15 +702,15 @@ watch(
   padding: 0 7px;
   height: 24px;
   border-radius: 6px;
-  border: 1px solid #d9d9d9;
-  background: #fff;
-  color: rgba(0, 0, 0, 0.88);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
   cursor: pointer;
-  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.02);
+  box-shadow: var(--shadow-sm);
 }
 
 .graph-view__tool-btn:hover {
-  border-color: #1677ff;
-  color: #1677ff;
+  border-color: var(--color-primary);
+  color: var(--color-primary);
 }
 </style>

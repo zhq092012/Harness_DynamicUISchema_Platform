@@ -26,12 +26,12 @@ const props = withDefaults(defineProps<MetricCardProps>(), {
   status: "normal",
 });
 
-/** 各 status 对应的强调色（数值与左边条） */
+/** 各 status 对应的强调色（数值与左边条），消费主题语义 Token */
 const statusColorMap: Record<MetricCardStatus, string> = {
-  normal: "#2563eb",
-  success: "#16a34a",
-  warning: "#d97706",
-  danger: "#dc2626",
+  normal: "var(--color-primary)",
+  success: "var(--color-success)",
+  warning: "var(--color-warning)",
+  danger: "var(--color-danger)",
 };
 
 const accentColor = computed(() => statusColorMap[props.status ?? "normal"]);
@@ -67,26 +67,25 @@ onUnmounted(() => {
   width: 100%;
   min-width: 0;
   padding: 16px 20px 18px 20px;
-  background: #ffffff;
-  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  border-radius: var(--radius-lg);
   border-left: 4px solid var(--accent);
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.06),
-    0 4px 12px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-sm);
   transition: box-shadow 0.2s ease;
+  border: 1px solid var(--color-border-subtle);
+  border-left-width: 4px;
 }
 
 .metric-card:hover {
-  box-shadow:
-    0 2px 4px rgba(15, 23, 42, 0.08),
-    0 8px 20px rgba(15, 23, 42, 0.06);
+  box-shadow: var(--shadow-md);
 }
 
 .metric-card__title {
   margin: 0 0 10px;
   font-size: 13px;
   font-weight: 500;
-  color: #64748b;
+  color: var(--color-text-muted);
   letter-spacing: 0.02em;
 }
 

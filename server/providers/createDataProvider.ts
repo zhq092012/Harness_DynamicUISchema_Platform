@@ -1,6 +1,7 @@
 import type { DataProvider } from "../../shared/data/satelliteProviderTypes.ts";
 import { MockDataProvider } from "./mockDataProvider.ts";
 import { McpDataProvider } from "./mcp/mcpDataProvider.ts";
+import { closeDefaultMcpSession } from "./mcp/mcpClientSession.ts";
 import { loadProviderRuntimeConfig, type ProviderRuntimeConfig } from "./providerConfig.ts";
 
 let cachedProvider: DataProvider | null = null;
@@ -37,6 +38,7 @@ export function createDataProvider(configOverride?: ProviderRuntimeConfig): Data
  */
 export function resetDataProviderCache(): void {
   void cachedProvider?.close?.();
+  void closeDefaultMcpSession();
   cachedProvider = null;
   cachedConfigKey = null;
 }

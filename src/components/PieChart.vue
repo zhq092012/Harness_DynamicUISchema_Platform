@@ -9,6 +9,11 @@ import {
   shallowRef,
   watch,
 } from "vue";
+import { useTheme } from "@/composables/useTheme";
+import {
+  chartTokensForResolvedTheme,
+  readChartTokensFromDocument,
+} from "@/theme/chartTokens";
 
 /**
  * 饼图数据行：字段名由 categoryField / valueField 指定。
@@ -65,6 +70,9 @@ const emit = defineEmits<{
   /** 用户点击扇区时触发 */
   "segment-click": [payload: PieChartSegmentClickPayload];
 }>();
+
+/** 主题变更代次，仅用于触发图表 option 重绘 */
+const { themeRevision } = useTheme();
 
 /** 图表 DOM 容器 */
 const chartRoot = ref<HTMLDivElement | null>(null);
@@ -128,19 +136,31 @@ function buildLabelFormatter():
 /**
  * 构建 ECharts option。
  */
+function currentChartTokens() {
+  if (typeof document !== "undefined") {
+    return readChartTokensFromDocument(document);
+  }
+  return chartTokensForResolvedTheme("light");
+}
+
 function buildOption(): EChartsOption {
+  const tokens = currentChartTokens();
   const inner = normalizeInnerRadius(props.innerRadius);
   const outer = "70%";
   const radius: [string, string] | string = inner === "0%" ? outer : [inner, outer];
 
   return {
+    color: [...tokens.seriesPalette],
     title: {
       text: props.title,
       left: "left",
-      textStyle: { fontSize: 14, fontWeight: 600, color: "#0f172a" },
+      textStyle: { fontSize: 14, fontWeight: 600, color: tokens.title },
     },
     tooltip: {
       trigger: "item",
+      backgroundColor: tokens.tooltipBg,
+      borderColor: tokens.tooltipBorder,
+      textStyle: { color: tokens.tooltipText },
       formatter: (p) => {
         const item = p as { name?: string; value?: number; percent?: number };
         const percent =
@@ -152,7 +172,7 @@ function buildOption(): EChartsOption {
       ? {
           orient: "horizontal",
           bottom: 0,
-          textStyle: { fontSize: 11, color: "#64748b" },
+          textStyle: { fontSize: 11, color: tokens.legendText },
         }
       : { show: false },
     series: [
@@ -163,7 +183,7 @@ function buildOption(): EChartsOption {
         avoidLabelOverlap: true,
         itemStyle: {
           borderRadius: 4,
-          borderColor: "#fff",
+          borderColor: tokens.pieSliceBorder,
           borderWidth: 2,
         },
         label: {
@@ -256,6 +276,15 @@ watch(
   },
 );
 
+/**
+ * 监听主题变更代次。
+ * 回调不返回清理函数。
+ * 作用：主题切换后刷新饼图 Tooltip、图例与扇区描边色。
+ */
+watch(themeRevision, () => {
+  renderChart();
+});
+
 /** 画布高度样式 */
 const canvasStyle = computed(() => ({
   height: `${props.height}px`,
@@ -278,13 +307,12 @@ const canvasStyle = computed(() => ({
 .pie-chart {
   width: 100%;
   min-width: 0;
-  background: #fff;
-  border-radius: 8px;
-  padding: 12px 12px 8px;
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.06),
-    0 4px 12px rgba(15, 23, 42, 0.04);
+  background: var(--color-surface);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  box-shadow: var(--shadow-sm);
   box-sizing: border-box;
+  border: 1px solid var(--color-border-subtle);
 }
 
 .pie-chart__canvas {
