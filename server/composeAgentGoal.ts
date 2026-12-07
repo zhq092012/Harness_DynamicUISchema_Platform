@@ -56,6 +56,8 @@ function buildForcedBusinessReportGoalHints(): string[] {
     "component.bindings.source 只能使用已注册 DataSource。",
     `已注册 DataSource：${REGISTERED_DATA_SOURCE_IDS.join(", ")}。`,
     "最终只输出一份完整 ReportDocument，放在一对闭合的 ```json 代码块内，JSON 前后勿追加说明文字。",
+    "禁止在 ```json 代码块前写长段说明；若篇幅紧张，优先 paragraph/callout + 少量 component，确保 JSON 完整闭合而非中途截断。",
+    "metric-group 中禁止编造具体数值（如 120、108）；无对话依据时 value 必须为 null。",
   ];
 }
 

@@ -51,6 +51,13 @@ export function resolveHarnessArtifactJsonText(
   error: string;
   isolateError?: string;
 } {
+  if (prefer === "business-report" && typeof record.final_answer === "string") {
+    const reportFromFinal = tryExtractReportTextFromContent(record.final_answer);
+    if (reportFromFinal) {
+      return { ok: true, jsonText: reportFromFinal, source: "final_answer" };
+    }
+  }
+
   const tryFinalAnswer = (): string | undefined => {
     const fa = record.final_answer;
     if (typeof fa === "string" && fa.trim()) {
@@ -158,9 +165,18 @@ export function resolveHarnessArtifactJsonText(
     }
   }
 
+  const truncatedHint =
+    prefer === "business-report" &&
+    typeof record.final_answer === "string" &&
+    record.final_answer.includes("```json") &&
+    !record.final_answer.trimEnd().endsWith("```")
+      ? "；检测到 final_answer 中 ```json 代码块可能未闭合（输出被截断），请缩短报告或减少嵌入 component 后重试"
+      : "";
+
   return {
     ok: false,
-    error: isolateError ?? "final_answer 与本轮 assistant 消息均未解析出可识别产物",
+    error:
+      (isolateError ?? "final_answer 与本轮 assistant 消息均未解析出可识别产物") + truncatedHint,
     isolateError,
   };
 }

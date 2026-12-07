@@ -128,6 +128,31 @@ test("turns[].fullContent 可提取 ReportDocument", () => {
   assert.equal(extracted.source, "turns");
 });
 
+test("报告模式优先从 final_answer 字符串解析（说明文字 + 围栏）", () => {
+  const wrapped = "说明段落。\n```json\n" + SATELLITE_OPERATIONS_REPORT_JSON + "\n```";
+  const extracted = extractAgentArtifact(
+    { status: "done", final_answer: wrapped, messages: [] },
+    { preferBusinessReport: true },
+  );
+  assert.equal(extracted.ok, true);
+  if (!extracted.ok) return;
+  assert.equal(extracted.artifactType, "business-report");
+});
+
+test("未闭合的 json 围栏在报告模式下给出截断提示", () => {
+  const extracted = extractAgentArtifact(
+    {
+      status: "done",
+      final_answer: "说明。\n```json\n{\"version\":\"1.0\",\"type\":\"business-report\"",
+      messages: [],
+    },
+    { preferBusinessReport: true },
+  );
+  assert.equal(extracted.ok, false);
+  if (extracted.ok) return;
+  assert.match(extracted.error, /未闭合|截断/);
+});
+
 test("turns[] 多个 turn 时取最新已完成 assistant", () => {
   const extracted = extractAgentArtifact(buildHarnessReportTurnsStaleTrapResponse(), {
     preferBusinessReport: true,

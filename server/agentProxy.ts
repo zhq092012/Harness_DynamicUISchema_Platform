@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { isHarnessConversationId } from "../src/agent/conversationId.js";
+import { enrichHarnessBodyForArtifactExtract } from "../src/agent/enrichHarnessExtractBody.js";
 import { extractAgentArtifact } from "../src/agent/extractAgentArtifact.js";
 import { listCurrentTurnAssistantContentsFromRecord } from "../src/agent/harnessChatEnvelope.js";
 import {
@@ -187,6 +188,64 @@ async function handleGetConversation(req: Request, res: Response): Promise<void>
 }
 
 /**
+ * GET 会话详情，用于从 messages/fullContent 恢复完整 assistant 正文。
+ *
+ * @param harnessBase - Harness 源站基址
+ * @param conversationId - 会话 id
+ */
+async function fetchConversationDetailRecord(
+  harnessBase: string,
+  conversationId: string,
+): Promise<Record<string, unknown> | undefined> {
+  const url = `${harnessBase}/api/conversations/${encodeURIComponent(conversationId)}`;
+  const fetched = await fetchHarness(url, { method: "GET", timeoutMs: chatTimeoutMs() });
+  if (!fetched.ok || !fetched.response.ok) {
+    return undefined;
+  }
+  const parsed = await readUpstreamJson(fetched.response);
+  if (!parsed.ok || !parsed.body || typeof parsed.body !== "object" || Array.isArray(parsed.body)) {
+    return undefined;
+  }
+  return parsed.body as Record<string, unknown>;
+}
+
+/**
+ * 从 chat 响应提取产物；报告模式或首次失败时合并会话详情中的 messages/turns。
+ *
+ * @param harnessBase - Harness 源站
+ * @param conversationId - 会话 id
+ * @param chatBody - chat 原始 JSON
+ * @param preferBusinessReport - 是否优先 ReportDocument
+ */
+async function extractArtifactWithConversationFallback(
+  harnessBase: string,
+  conversationId: string,
+  chatBody: unknown,
+  preferBusinessReport: boolean,
+) {
+  const baseRecord =
+    chatBody && typeof chatBody === "object" && !Array.isArray(chatBody)
+      ? (chatBody as Record<string, unknown>)
+      : {};
+
+  let record = baseRecord;
+  if (preferBusinessReport) {
+    const detail = await fetchConversationDetailRecord(harnessBase, conversationId);
+    record = enrichHarnessBodyForArtifactExtract(baseRecord, detail);
+  }
+
+  let extracted = extractAgentArtifact(record, { preferBusinessReport });
+  if (!extracted.ok) {
+    const detail = await fetchConversationDetailRecord(harnessBase, conversationId);
+    if (detail) {
+      const merged = enrichHarnessBodyForArtifactExtract(baseRecord, detail);
+      extracted = extractAgentArtifact(merged, { preferBusinessReport });
+    }
+  }
+  return extracted;
+}
+
+/**
  * POST chat 代理：只向 Harness 发送 goal。
  */
 async function handleAgentChat(req: Request, res: Response): Promise<void> {
@@ -293,7 +352,12 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
   const traceTools = readToolNamesFromHarnessTrace(upstreamMeta?.trace);
   const calledBusinessReportTool = traceTools.includes("get_business_report_definition");
 
-  const extracted = extractAgentArtifact(parsed.body, { preferBusinessReport });
+  const extracted = await extractArtifactWithConversationFallback(
+    baseUrl.base,
+    conversationId,
+    parsed.body,
+    preferBusinessReport,
+  );
   if (!extracted.ok) {
     console.log(
       `[agent-proxy] extract-fail conversation=${conversationId} preferReport=${preferBusinessReport} reportGoalHints=${reportGoalHints} ${formatToolCallDiagnostic(upstreamMeta)} traceTools=${traceTools.join(",") || "-"} businessReportToolInTrace=${calledBusinessReportTool} turnAssistants=${turnAssistants.length} error=${extracted.error}`,

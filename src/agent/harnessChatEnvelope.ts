@@ -97,6 +97,16 @@ export function listCurrentTurnAssistantContentsFromRecord(
     }
   }
 
+  if (lastUserIndex === -1) {
+    for (let index = turns.length - 1; index >= 0; index -= 1) {
+      const text = readHarnessTurnAssistantText(turns[index]);
+      if (text) {
+        return [text];
+      }
+    }
+    return [];
+  }
+
   const contents: string[] = [];
   for (let index = lastUserIndex + 1; index < turns.length; index += 1) {
     const text = readHarnessTurnAssistantText(turns[index]);
