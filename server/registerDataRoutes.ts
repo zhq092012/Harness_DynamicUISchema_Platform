@@ -2,7 +2,12 @@ import type { Express, Request, Response } from "express";
 import { createDataProvider, resetDataProviderCache } from "./providers/createDataProvider.ts";
 import { McpDataProvider } from "./providers/mcp/mcpDataProvider.ts";
 import { loadRegistryWithProvider } from "./providers/loadRegistryWithProvider.ts";
-import { loadProviderRuntimeConfig } from "./providers/providerConfig.ts";
+import {
+  getDataProviderRuntimeOverride,
+  loadProviderRuntimeConfig,
+  resolveDataProviderKind,
+  setDataProviderRuntimeOverride,
+} from "./providers/providerConfig.ts";
 import { closeDefaultMcpSession } from "./providers/mcp/mcpClientSession.ts";
 import { buildStaticDataSourceCatalog } from "../shared/agent/buildStaticDataSourceCatalog.ts";
 import { dataSourceManifest } from "./dataSourceManifest.ts";
@@ -23,6 +28,12 @@ export function registerDataRoutes(app: Express): void {
       const config = loadProviderRuntimeConfig();
       res.status(200).json({
         provider: config.dataProvider,
+        envProvider: resolveDataProviderKind(),
+        providerOverride: getDataProviderRuntimeOverride(),
+        capabilities: {
+          /** 是否支持 POST /api/data/provider 进程内切换 */
+          runtimeProviderSwitch: true,
+        },
         mcpTransport: config.mcp.transport,
         mcpFallbackToMock: config.mcpFallbackToMock,
         toolMapping: config.mcp.tools,
@@ -48,6 +59,33 @@ export function registerDataRoutes(app: Express): void {
     resetDataProviderCache();
     await closeDefaultMcpSession();
     res.status(200).json({ ok: true });
+  });
+
+  app.post("/api/data/provider", async (req: Request, res: Response) => {
+    try {
+      const raw = (req.body as { provider?: unknown } | null)?.provider;
+      if (raw === null || raw === undefined || raw === "") {
+        setDataProviderRuntimeOverride(null);
+      } else if (raw === "mock" || raw === "mcp") {
+        setDataProviderRuntimeOverride(raw);
+      } else {
+        res.status(400).json({
+          error: "provider 必须为 mock、mcp，或 null 以恢复环境变量默认",
+        });
+        return;
+      }
+      resetDataProviderCache();
+      await closeDefaultMcpSession();
+      const config = loadProviderRuntimeConfig();
+      res.status(200).json({
+        provider: config.dataProvider,
+        envProvider: resolveDataProviderKind(),
+        providerOverride: getDataProviderRuntimeOverride(),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      res.status(500).json({ error: message });
+    }
   });
 
   app.get("/api/data/tools", async (_req: Request, res: Response) => {

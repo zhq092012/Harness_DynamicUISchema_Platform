@@ -1,4 +1,5 @@
 import type {
+  DataProviderKind,
   DataRefreshMeta,
   SatelliteRegistrySnapshot,
 } from "../../shared/data/satelliteProviderTypes.ts";
@@ -9,7 +10,17 @@ import { notifyDataSourcesChanged } from "@/data/dataSources";
  * GET /api/data/status 响应形状。
  */
 export interface DataServiceStatus {
+  /** 当前服务端配置的 Provider（含进程内覆盖） */
   provider: string;
+  /** 环境变量 DATA_PROVIDER（未覆盖时的默认值） */
+  envProvider?: string;
+  /** 进程内覆盖 mock | mcp；null 表示跟随环境变量 */
+  providerOverride?: DataProviderKind | null;
+  /** 服务端能力（旧进程可能缺失） */
+  capabilities?: {
+    /** 是否支持 POST /api/data/provider */
+    runtimeProviderSwitch?: boolean;
+  };
   mcpTransport?: string;
   mcpFallbackToMock?: boolean;
   toolMapping?: Record<string, string>;
@@ -36,6 +47,64 @@ export async function fetchDataServiceStatus(): Promise<DataServiceStatus> {
     throw new Error(body.error ?? `数据服务状态失败: HTTP ${response.status}`);
   }
   return body;
+}
+
+/** POST /api/data/provider 成功响应 */
+export interface DataProviderSelectionResponse {
+  provider: DataProviderKind;
+  envProvider: DataProviderKind;
+  providerOverride: DataProviderKind | null;
+  error?: string;
+}
+
+/**
+ * 切换或恢复服务端业务 Provider（mock / mcp）。
+ * 仅影响当前 Node 进程；重启后覆盖失效。
+ *
+ * @param provider - mock | mcp；null 恢复环境变量默认
+ */
+export async function setDataProviderSelection(
+  provider: DataProviderKind | null,
+): Promise<DataProviderSelectionResponse> {
+  const response = await fetch("/api/data/provider", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider }),
+  });
+  const body = (await response.json()) as DataProviderSelectionResponse & {
+    hint?: string;
+  };
+  if (!response.ok) {
+    const hint = body.hint ? ` ${body.hint}` : "";
+    throw new Error(
+      body.error ? `${body.error}${hint}` : `切换数据源失败: HTTP ${response.status}${hint}`,
+    );
+  }
+  return body;
+}
+
+/**
+ * 将 GET /api/data/status 与 POST /api/data/provider 的字段合并进已有状态。
+ *
+ * @param previous - 当前缓存的状态
+ * @param patch - 服务端返回的增量字段
+ */
+export function mergeDataServiceStatus(
+  previous: DataServiceStatus | null,
+  patch: Partial<DataServiceStatus> & DataProviderSelectionResponse,
+): DataServiceStatus {
+  return {
+    provider: patch.provider,
+    envProvider: patch.envProvider,
+    providerOverride: patch.providerOverride,
+    mcpTransport: previous?.mcpTransport,
+    mcpFallbackToMock: previous?.mcpFallbackToMock,
+    toolMapping: previous?.toolMapping,
+    lastRefreshAt: previous?.lastRefreshAt,
+    lastEffectiveProvider: previous?.lastEffectiveProvider,
+    lastError: previous?.lastError,
+    capabilities: previous?.capabilities,
+  };
 }
 
 /**

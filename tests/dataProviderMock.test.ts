@@ -4,7 +4,12 @@ import { MockDataProvider } from "../server/providers/mockDataProvider.ts";
 import { INITIAL_SATELLITE_REGISTRY_SNAPSHOT } from "../shared/data/initialSatelliteRegistrySnapshot.ts";
 import { createDataProvider, resetDataProviderCache } from "../server/providers/createDataProvider.ts";
 import { loadRegistryWithProvider } from "../server/providers/loadRegistryWithProvider.ts";
-import { resolveDataProviderKind } from "../server/providers/providerConfig.ts";
+import {
+  loadProviderRuntimeConfig,
+  resolveActiveDataProviderKind,
+  resolveDataProviderKind,
+  setDataProviderRuntimeOverride,
+} from "../server/providers/providerConfig.ts";
 
 describe("Mock DataProvider", () => {
   it("读取列表与指标与初始快照一致", async () => {
@@ -25,12 +30,24 @@ describe("Mock DataProvider", () => {
 describe("DATA_PROVIDER 切换", () => {
   beforeEach(() => {
     resetDataProviderCache();
+    setDataProviderRuntimeOverride(null);
   });
 
   it("DATA_PROVIDER=mock 时使用 MockProvider", () => {
     process.env.DATA_PROVIDER = "mock";
     const provider = createDataProvider();
     assert.equal(provider.kind, "mock");
+  });
+
+  it("进程内 Provider 覆盖优先于环境变量", () => {
+    process.env.DATA_PROVIDER = "mcp";
+    setDataProviderRuntimeOverride("mock");
+    assert.equal(resolveActiveDataProviderKind(), "mock");
+    assert.equal(loadProviderRuntimeConfig().dataProvider, "mock");
+    const provider = createDataProvider();
+    assert.equal(provider.kind, "mock");
+    setDataProviderRuntimeOverride(null);
+    assert.equal(loadProviderRuntimeConfig().dataProvider, "mcp");
   });
 
   it("未配置时默认 mcp", () => {

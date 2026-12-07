@@ -28,9 +28,18 @@ const fullscreenMessage = ref<string | null>(null);
  */
 const viewportLayout = computed(() => resolvePreviewViewportLayout(widthMode.value));
 
-const viewportStyle = computed(() => ({
-  width: viewportLayout.value.cssWidth,
-}));
+/**
+ * 计算 Viewport 内联样式。
+ * 固定档位使用 max-width:100%，避免中间列出现横向滚动条。
+ */
+const viewportStyle = computed(() => {
+  const layout = viewportLayout.value;
+  return {
+    width: layout.cssWidth,
+    maxWidth: "100%",
+    boxSizing: "border-box" as const,
+  };
+});
 
 /**
  * 切换预览宽度档位；仅更新本地 UI，不影响 Schema / 数据源 / Agent。
@@ -134,7 +143,7 @@ onBeforeUnmount(() => {
       {{ fullscreenMessage }}
     </p>
 
-    <!-- 画布区：固定宽度超出父级时横向滚动，viewport 居中 -->
+    <!-- 画布区：限定高度内纵向滚动；viewport 宽度不超过父级，不横向滚动 -->
     <div class="preview-shell__canvas">
       <div
         class="preview-shell__viewport"
@@ -156,7 +165,9 @@ onBeforeUnmount(() => {
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  max-height: 100%;
   min-width: 0;
+  overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface-muted);
@@ -248,7 +259,8 @@ onBeforeUnmount(() => {
 .preview-shell__canvas {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: var(--space-3);
   display: flex;
   justify-content: center;
@@ -256,7 +268,6 @@ onBeforeUnmount(() => {
 }
 
 .preview-shell__viewport {
-  box-sizing: border-box;
   min-height: min(100%, 240px);
   background: var(--color-surface);
   border-radius: var(--radius-md);
@@ -264,10 +275,7 @@ onBeforeUnmount(() => {
   padding: var(--space-3);
   flex-shrink: 0;
   color: var(--color-text-primary);
-}
-
-.preview-shell__viewport--fixed {
-  max-width: none;
+  overflow-x: hidden;
 }
 
 .preview-shell__viewport:not(.preview-shell__viewport--fixed) {

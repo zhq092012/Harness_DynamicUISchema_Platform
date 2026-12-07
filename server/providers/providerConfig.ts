@@ -81,11 +81,40 @@ export function resolveDataProviderKind(): DataProviderKind {
   throw new Error(`未知的 DATA_PROVIDER: ${raw}（支持 mock | mcp）`);
 }
 
+/** 开发/演示：进程内覆盖环境变量 DATA_PROVIDER，重启后失效 */
+let runtimeDataProviderOverride: DataProviderKind | null = null;
+
+/**
+ * @returns 当前进程内 Provider 覆盖值；未覆盖时为 null
+ */
+export function getDataProviderRuntimeOverride(): DataProviderKind | null {
+  return runtimeDataProviderOverride;
+}
+
+/**
+ * 设置或清除运行时 Provider 覆盖。
+ *
+ * @param kind - mock | mcp；null 表示恢复仅跟随环境变量
+ */
+export function setDataProviderRuntimeOverride(kind: DataProviderKind | null): void {
+  if (kind !== null && kind !== "mock" && kind !== "mcp") {
+    throw new Error(`无效的 provider 覆盖: ${String(kind)}`);
+  }
+  runtimeDataProviderOverride = kind;
+}
+
+/**
+ * 当前生效的配置 Provider：进程内覆盖优先于 DATA_PROVIDER 环境变量。
+ */
+export function resolveActiveDataProviderKind(): DataProviderKind {
+  return runtimeDataProviderOverride ?? resolveDataProviderKind();
+}
+
 /**
  * 加载 Provider 配置；无效组合在启动或首次连接时抛出明确错误。
  */
 export function loadProviderRuntimeConfig(): ProviderRuntimeConfig {
-  const dataProvider = resolveDataProviderKind();
+  const dataProvider = resolveActiveDataProviderKind();
   const transportRaw = (process.env.MCP_TRANSPORT?.trim() || "stdio").toLowerCase();
   const transport: McpTransportKind =
     transportRaw === "streamable-http" || transportRaw === "http"

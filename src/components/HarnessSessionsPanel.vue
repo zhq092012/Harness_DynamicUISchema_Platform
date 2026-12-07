@@ -14,6 +14,8 @@ const props = defineProps<{
   conversationId?: string;
   /** 当前会话标题（展示用） */
   conversationTitle?: string;
+  /** 在抽屉内平铺展示：隐藏 summary、默认展开 */
+  flat?: boolean;
 }>();
 
 /** 模式：对话 trace（推荐）或平台 sessions */
@@ -171,8 +173,13 @@ async function onLoadSessionDetail(sessionId: string): Promise<void> {
 </script>
 
 <template>
-  <details class="harness-sessions">
-    <summary>Harness 完整运行日志（调试）</summary>
+  <details
+    class="harness-sessions"
+    :class="{ 'harness-sessions--flat': flat }"
+    :open="flat || undefined"
+  >
+    <summary v-if="!flat">Harness 完整运行日志（调试）</summary>
+    <h3 v-else class="harness-sessions__heading">Harness 完整运行日志（调试）</h3>
     <p class="harness-sessions__hint">
       <strong>对话建站</strong>的逐步 trace 在
       <code>GET /api/conversations/{id}</code> 的 <code>messages[].meta.trace</code>，不在
@@ -304,27 +311,67 @@ async function onLoadSessionDetail(sessionId: string): Promise<void> {
 .harness-sessions {
   margin-top: 0.75rem;
   font-size: 0.875rem;
+  color: var(--color-text-primary);
 }
+
+.harness-sessions--flat {
+  margin-top: 0;
+  border: none;
+}
+
+.harness-sessions--flat > summary {
+  display: none;
+}
+
+.harness-sessions > summary {
+  cursor: pointer;
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+.harness-sessions__heading {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
 .harness-sessions__hint {
   margin: 0.5rem 0;
-  color: var(--app-muted, #666);
+  color: var(--color-text-secondary);
 }
+
+.harness-sessions__hint code {
+  background: var(--color-code-bg);
+  color: var(--color-code-text);
+}
+
 .harness-sessions__tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.35rem;
   margin-bottom: 0.5rem;
 }
+
 .harness-sessions__tab {
   cursor: pointer;
-  padding: 0.2rem 0.55rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  background: #fff;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  color: var(--color-text-primary);
+  font-size: 0.8125rem;
 }
+
+.harness-sessions__tab:hover {
+  background: var(--color-surface-hover);
+}
+
 .harness-sessions__tab--active {
-  background: #e8f0fe;
-  border-color: #6b8fc7;
+  background: var(--color-primary-muted, var(--color-surface-active));
+  border-color: var(--color-primary);
+  color: var(--color-text-primary);
 }
+
 .harness-sessions__toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -332,55 +379,73 @@ async function onLoadSessionDetail(sessionId: string): Promise<void> {
   align-items: center;
   margin-bottom: 0.5rem;
 }
+
 .harness-sessions__filter {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  color: var(--color-text-secondary);
 }
+
 .harness-sessions__btn {
   cursor: pointer;
-  padding: 0.25rem 0.6rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  background: #f8f8f8;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  color: var(--color-text-primary);
+  font-size: 0.8125rem;
 }
+
+.harness-sessions__btn:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+}
+
 .harness-sessions__btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
+
 .harness-sessions__btn--small {
   font-size: 0.8rem;
   padding: 0.15rem 0.45rem;
 }
+
 .harness-sessions__table {
   width: 100%;
   border-collapse: collapse;
   margin-bottom: 0.75rem;
 }
+
 .harness-sessions__table th,
 .harness-sessions__table td {
-  border: 1px solid #ddd;
+  border: 1px solid var(--color-border);
   padding: 0.25rem 0.4rem;
   text-align: left;
   vertical-align: top;
 }
+
 .harness-sessions__mono {
   font-family: ui-monospace, monospace;
   font-size: 0.75rem;
 }
+
 .harness-sessions__err {
-  color: #b00020;
+  color: var(--color-danger, #b00020);
 }
+
 .harness-sessions__muted {
-  color: var(--app-muted, #888);
+  color: var(--color-text-muted);
 }
+
 .harness-sessions__pre {
   max-height: 28rem;
   overflow: auto;
   font-size: 0.75rem;
-  background: #1e1e1e;
-  color: #d4d4d4;
+  background: var(--color-debug-bg);
+  color: var(--color-debug-text);
   padding: 0.75rem;
-  border-radius: 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
 }
 </style>

@@ -95,6 +95,11 @@
   --graph-inactive-edge-stroke-opacity: 0.2;
   --graph-inactive-edge-label-opacity: 0.65;
   --graph-inactive-node-label-opacity: 0.55;
+
+  --color-code-bg: #f1f5f9;
+  --color-code-text: #0f172a;
+  --color-debug-bg: #1e1e1e;
+  --color-debug-text: #e2e8f0;
 }
 
 [data-theme="dark"] {
@@ -176,4 +181,9 @@
   --graph-inactive-edge-stroke-opacity: 0.28;
   --graph-inactive-edge-label-opacity: 0.92;
   --graph-inactive-node-label-opacity: 0.78;
+
+  --color-code-bg: #0b1220;
+  --color-code-text: #e2e8f0;
+  --color-debug-bg: #000000;
+  --color-debug-text: #f1f5f9;
 }

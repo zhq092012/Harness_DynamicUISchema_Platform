@@ -42,7 +42,7 @@ export function resolvePreviewViewportLayout(mode: PreviewWidthMode): {
   cssWidth: string;
   /** 固定档位像素；Responsive 为 null */
   presetPx: number | null;
-  /** 是否为固定模拟宽度（窄于父级时可横向滚动） */
+  /** 是否为固定模拟宽度（实际渲染宽度为 min(父级, presetPx)） */
   isFixedPreset: boolean;
 } {
   if (mode === "responsive") {
