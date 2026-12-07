@@ -8,6 +8,9 @@ import Map2D from "@/components/Map2D.vue";
 import GraphView from "@/components/GraphView.vue";
 import SimulationTimeline from "@/components/SimulationTimeline.vue";
 import { componentCatalog } from "@/manifests/componentCatalog";
+import { fullWidthComponentTypes } from "@/registry/fullWidthComponentTypes";
+
+export { fullWidthComponentTypes };
 
 /**
  * 已注册 Harness 组件条目的元信息（前端本地使用）。
@@ -72,18 +75,6 @@ export const componentRegistry: Record<string, HarnessComponentRegistration> = {
     component: SimulationTimeline,
   },
 };
-
-/** 需要整行宽度的 Schema 组件 type */
-export const fullWidthComponentTypes = new Set([
-  "bar-chart",
-  "pie-chart",
-  "line-chart",
-  "data-table",
-  "map-2d",
-  "graph-view",
-  "simulation-timeline",
-  "time-slider",
-]);
 
 /**
  * 按类型解析已注册的 Vue 组件。

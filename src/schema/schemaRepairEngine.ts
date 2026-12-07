@@ -12,6 +12,7 @@ import {
   type SchemaRepairDiagnostics,
 } from "@/schema/schemaRepairDiagnostics";
 import { isBarOrientationRequest, validateIncrementalEdit } from "@/schema/schemaDiff";
+import { validateUILayoutSemantics } from "@/runtime/layoutValidation";
 import { collectSemanticsErrorsByComponent } from "@/schema/schemaValidator";
 import type { UISchema } from "@/schema/uiSchema";
 
@@ -95,6 +96,8 @@ export function repairAgentSchema(input: RepairAgentSchemaInput): RepairAgentSch
   }
 
   if (hasAuthorizedPlan && agentDiff.ok && agentSemantics.blocking.length === 0) {
+    const layoutBlock = layoutSemanticsOrFail(agentSchema, diagnostics);
+    if (layoutBlock) return layoutBlock;
     diagnostics.agentOutputAcceptedAsIs = true;
     const buckets = bucketSemanticErrors(agentSemantics.preExistingErrors);
     diagnostics.preExistingErrors = agentSemantics.preExistingErrors;
@@ -120,6 +123,8 @@ export function repairAgentSchema(input: RepairAgentSchemaInput): RepairAgentSch
       applySemanticDiagnostics(diagnostics, agentSemantics);
       return fail(diagnostics, agentSemantics.blocking);
     }
+    const layoutBlock = layoutSemanticsOrFail(agentSchema, diagnostics);
+    if (layoutBlock) return layoutBlock;
     diagnostics.agentOutputAcceptedAsIs = true;
     return {
       success: true,
@@ -167,6 +172,9 @@ export function repairAgentSchema(input: RepairAgentSchemaInput): RepairAgentSch
   diagnostics.removedComponentIds = idDiff.removed;
   diagnostics.changedComponentIds = idDiff.changed;
 
+  const layoutBlock = layoutSemanticsOrFail(repaired, diagnostics);
+  if (layoutBlock) return layoutBlock;
+
   return {
     success: true,
     schema: repaired,
@@ -174,6 +182,17 @@ export function repairAgentSchema(input: RepairAgentSchemaInput): RepairAgentSch
     warnings: buildWarnings(diagnostics, userMessage, toolCalls, repairWarnings),
     diagnostics,
   };
+}
+
+function layoutSemanticsOrFail(
+  schema: UISchema,
+  diagnostics: SchemaRepairDiagnostics,
+): RepairAgentSchemaResult | null {
+  const layoutErrors = validateUILayoutSemantics(schema);
+  if (layoutErrors.length === 0) {
+    return null;
+  }
+  return fail(diagnostics, layoutErrors);
 }
 
 function applySemanticDiagnostics(
@@ -265,7 +284,7 @@ function fail(
  */
 export function validateFullPageSemantics(schema: UISchema): string[] {
   const byComponent = collectSemanticsErrorsByComponent(schema);
-  return Object.values(byComponent).flat();
+  return [...Object.values(byComponent).flat(), ...validateUILayoutSemantics(schema)];
 }
 
 /**

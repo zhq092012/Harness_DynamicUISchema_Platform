@@ -56,6 +56,7 @@ import {
   buildGraphViewOnlyPageSchema,
   shouldPreferGraphViewIntent,
 } from "@/schema/schemaGraphViewRepair";
+import { validateUILayoutSemantics } from "@/runtime/layoutValidation";
 import { collectSemanticsErrorsByComponent } from "@/schema/schemaValidator";
 import {
   DEFAULT_UI_SCHEMA_JSON,
@@ -282,8 +283,11 @@ function applySchemaFromText(applyToView = true): ParseUiSchemaResult {
     const structured = parseUiSchemaStructure(schemaText.value);
     if (structured.success) {
       const legacy = Object.values(collectSemanticsErrorsByComponent(structured.data)).flat();
-      schemaLegacyWarnings.value = legacy;
-      commitSchema(structured.data);
+      const layoutErrs = validateUILayoutSemantics(structured.data);
+      schemaLegacyWarnings.value = [...legacy, ...layoutErrs];
+      if (layoutErrs.length === 0) {
+        commitSchema(structured.data);
+      }
     }
   }
   return result;

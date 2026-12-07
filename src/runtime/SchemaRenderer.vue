@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { dataSourceBindRevision } from "@/data/dataSources";
 import { traceMapMockPipeline } from "@/dev/mapMockDataTrace";
 import { buildSchemaEventListeners } from "@/runtime/EventEngine";
 import { mergeBoundProps } from "@/runtime/BindingEngine";
-import { fullWidthComponentTypes, resolveComponent } from "@/registry";
+import { resolveSchemaLayout } from "@/runtime/layoutEngine";
+import { resolveComponent } from "@/registry";
 import type { UISchema } from "@/schema/uiSchema";
 
 /**
- * SchemaRenderer：ComponentRegistry 动态挂载 + BindingEngine + EventEngine。
+ * SchemaRenderer：ComponentRegistry 动态挂载 + Layout Resolver + BindingEngine + EventEngine。
  */
 
 const props = defineProps<{
@@ -16,10 +17,47 @@ const props = defineProps<{
   schema: UISchema;
 }>();
 
-const renderedList = computed(() => {
+/** 预览区栅格容器，用于 ResizeObserver 读取宽度（不依赖 window） */
+const gridRef = ref<HTMLElement | null>(null);
+/** 容器内容宽度（px）；0 表示尚未测量 */
+const containerWidthPx = shallowRef(0);
+let resizeObserver: ResizeObserver | undefined;
+
+onMounted(() => {
+  const el = gridRef.value;
+  if (!el || typeof ResizeObserver === "undefined") {
+    containerWidthPx.value = el?.clientWidth ?? 0;
+    return;
+  }
+  resizeObserver = new ResizeObserver((entries) => {
+    const entry = entries[0];
+    if (!entry) return;
+    const nextWidth = Math.round(entry.contentRect.width);
+    if (nextWidth !== containerWidthPx.value) {
+      containerWidthPx.value = nextWidth;
+    }
+  });
+  resizeObserver.observe(el);
+  containerWidthPx.value = Math.round(el.clientWidth);
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  resizeObserver = undefined;
+});
+
+/**
+ * 计算当前 Schema 的布局模型与组件绑定列表。
+ * 监听 dataSourceBindRevision 以保持 Mock 数据源变更后 BindingEngine 重算。
+ */
+const renderBundle = computed(() => {
   const revision = dataSourceBindRevision.value;
   void revision;
-  return props.schema.components.map((instance) => {
+  const width =
+    containerWidthPx.value > 0 ? containerWidthPx.value : undefined;
+  const resolvedLayout = resolveSchemaLayout(props.schema, width);
+
+  const items = props.schema.components.map((instance) => {
     const registration = resolveComponent(instance.type);
     const bound = mergeBoundProps(
       instance.type,
@@ -48,14 +86,29 @@ const renderedList = computed(() => {
       delete boundProps.selectedRowId;
     }
 
+    const layoutItem = resolvedLayout.itemsById[instance.id];
+
     return {
       instance,
       registration,
       boundProps,
       bindingErrors: bound.errors,
       eventListeners: buildSchemaEventListeners(props.schema, instance.id),
+      layoutStyle: layoutItem?.style ?? {},
+      layoutErrors: layoutItem?.layoutErrors ?? [],
+      layoutWarnings: layoutItem?.layoutWarnings ?? [],
     };
   });
+
+  return {
+    pageStyle: {
+      display: "grid",
+      gridTemplateColumns: resolvedLayout.page.gridTemplateColumns,
+      gap: resolvedLayout.page.gapCss,
+    },
+    pageErrors: resolvedLayout.pageErrors,
+    items,
+  };
 });
 </script>
 
@@ -64,16 +117,62 @@ const renderedList = computed(() => {
     <h2 class="schema-renderer__title">{{ schema.title }}</h2>
     <p class="schema-renderer__meta">Schema v{{ schema.version }}</p>
 
-    <div class="schema-renderer__grid" role="list">
+  <!-- 页面级布局配置错误：展示横幅，仍渲染各组件 -->
+    <div
+      v-if="renderBundle.pageErrors.length > 0"
+      class="schema-renderer__error schema-renderer__error--page"
+      role="alert"
+    >
+      <strong>页面布局配置错误</strong>
+      <ul class="schema-renderer__error-list">
+        <li v-for="(msg, idx) in renderBundle.pageErrors" :key="`page-${idx}`">{{ msg }}</li>
+      </ul>
+    </div>
+
+  <!-- 组件栅格：宽度由父级预览区决定，供 Layout Resolver 断点计算 -->
+    <div
+      ref="gridRef"
+      class="schema-renderer__grid"
+      role="list"
+      :style="renderBundle.pageStyle"
+    >
       <template
-        v-for="{ instance, registration, boundProps, bindingErrors, eventListeners } in renderedList"
+        v-for="{
+          instance,
+          registration,
+          boundProps,
+          bindingErrors,
+          eventListeners,
+          layoutStyle,
+          layoutErrors,
+          layoutWarnings,
+        } in renderBundle.items"
         :key="instance.id"
       >
         <div
           class="schema-renderer__item"
-          :class="{ 'schema-renderer__item--full': fullWidthComponentTypes.has(instance.type) }"
           role="listitem"
+          :style="layoutStyle"
         >
+          <div
+            v-if="layoutErrors.length > 0 || layoutWarnings.length > 0"
+            class="schema-renderer__layout-hint"
+            :class="{ 'schema-renderer__layout-hint--error': layoutErrors.length > 0 }"
+            role="status"
+          >
+            <template v-if="layoutErrors.length > 0">
+              <strong>布局错误</strong>
+              <ul class="schema-renderer__error-list">
+                <li v-for="(msg, idx) in layoutErrors" :key="`le-${idx}`">{{ msg }}</li>
+              </ul>
+            </template>
+            <ul
+              v-if="layoutWarnings.length > 0"
+              class="schema-renderer__warn-list"
+            >
+              <li v-for="(msg, idx) in layoutWarnings" :key="`lw-${idx}`">{{ msg }}</li>
+            </ul>
+          </div>
           <component
             v-if="registration && bindingErrors.length === 0"
             :is="registration.component"
@@ -113,13 +212,37 @@ const renderedList = computed(() => {
 }
 
 .schema-renderer__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 14px;
+  min-width: 0;
 }
 
-.schema-renderer__item--full {
-  grid-column: 1 / -1;
+.schema-renderer__item {
+  min-width: 0;
+}
+
+.schema-renderer__error--page {
+  margin-bottom: 12px;
+}
+
+.schema-renderer__layout-hint {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+}
+
+.schema-renderer__layout-hint--error {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+
+.schema-renderer__warn-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  line-height: 1.45;
 }
 
 .schema-renderer__error {

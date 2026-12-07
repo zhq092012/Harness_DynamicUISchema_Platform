@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { componentLayoutSchema, pageLayoutSchema } from "@/schema/layoutSchema";
 import { normalizeAgentUiSchema } from "@/schema/normalizeAgentSchema";
+import { validateUILayoutSemantics } from "@/runtime/layoutValidation";
 import { validateUISchemaSemantics } from "@/schema/schemaValidator";
 
 /**
@@ -38,6 +40,8 @@ export const uiSchemaComponentSchema = z
     bindings: z.record(z.string(), bindingReferenceSchema).optional(),
     /** 组件事件与 Action 的映射，可选 */
     events: z.record(z.string(), schemaEventBindingSchema).optional(),
+    /** 组件在页面栅格中的占位（可选；缺省沿用 1.0 自动布局） */
+    layout: componentLayoutSchema.optional(),
   })
   .superRefine((comp, ctx) => {
     if (!comp.bindings) return;
@@ -58,6 +62,8 @@ export const uiSchemaComponentSchema = z
 export const uiSchemaSchema = z.object({
   version: z.literal("1.0"),
   title: z.string(),
+  /** 页面级栅格布局（可选） */
+  layout: pageLayoutSchema.optional(),
   components: z.array(uiSchemaComponentSchema).min(1, "至少包含一个组件"),
 });
 
@@ -158,6 +164,11 @@ export function parseUiSchema(raw: string): ParseUiSchemaResult {
   const semantic = validateUISchemaSemantics(result.data);
   if (!semantic.success) {
     return { success: false, errors: semantic.errors };
+  }
+
+  const layoutErrors = validateUILayoutSemantics(result.data);
+  if (layoutErrors.length > 0) {
+    return { success: false, errors: layoutErrors };
   }
 
   return { success: true, data: result.data };
