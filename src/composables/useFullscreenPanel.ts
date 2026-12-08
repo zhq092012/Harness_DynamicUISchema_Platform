@@ -14,10 +14,43 @@ export function useFullscreenPanel(
   const isFullscreen = ref(false);
 
   /**
+   * 最近一次由本 composable 请求全屏的节点。
+   * onUnmounted 时 rootRef 可能已为 null，仍据此判断是否要 exitFullscreen。
+   */
+  let ownedFullscreenEl: HTMLElement | null = null;
+
+  /**
+   * 若本面板正占全屏则退出。标签页未激活时 exitFullscreen 会 reject，须捕获以免 Uncaught (in promise)。
+ */
+  async function exitFullscreenIfOwned(): Promise<void> {
+    const fs = document.fullscreenElement;
+    if (!fs) {
+      return;
+    }
+    const owned = ownedFullscreenEl ?? rootRef.value;
+    if (owned && fs !== owned) {
+      return;
+    }
+    if (!owned) {
+      return;
+    }
+    try {
+      await document.exitFullscreen();
+    } catch {
+      // Document not active、非用户手势等：卸载或切 tab 时常见，忽略即可
+    }
+  }
+
+  /**
    * 同步全屏状态并触发外部布局刷新。
    */
   function syncFullscreenState(): void {
-    isFullscreen.value = document.fullscreenElement === rootRef.value;
+    const el = rootRef.value;
+    const fs = document.fullscreenElement;
+    isFullscreen.value = Boolean(el && fs === el);
+    if (!fs) {
+      ownedFullscreenEl = null;
+    }
     onChange?.();
   }
 
@@ -32,6 +65,7 @@ export function useFullscreenPanel(
         await document.exitFullscreen();
       } else {
         await el.requestFullscreen();
+        ownedFullscreenEl = el;
       }
     } catch {
       // 用户拒绝或环境不支持时忽略
@@ -44,9 +78,7 @@ export function useFullscreenPanel(
 
   onUnmounted(() => {
     document.removeEventListener("fullscreenchange", syncFullscreenState);
-    if (document.fullscreenElement === rootRef.value) {
-      void document.exitFullscreen();
-    }
+    void exitFullscreenIfOwned();
   });
 
   return { isFullscreen, toggleFullscreen };
