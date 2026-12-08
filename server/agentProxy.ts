@@ -1,3 +1,6 @@
+/**
+ * 注册 Harness 会话与聊天代理。浏览器只访问 /api/harness/*。
+ */
 import type { Express, Request, Response } from "express";
 import { isHarnessConversationId } from "../src/agent/conversationId.js";
 import { enrichHarnessBodyForArtifactExtract } from "../src/agent/enrichHarnessExtractBody.js";
@@ -36,36 +39,38 @@ interface AgentChatBody {
 }
 
 /**
- * 注册 Harness 会话与聊天代理。浏览器只访问 /api/harness/*。
+ * 注册代理路由
  *
  * @param app - Express 应用
  */
 export function registerAgentProxy(app: Express): void {
-  app.post("/api/harness/conversations", handleCreateConversation);
-  app.get("/api/harness/conversations", handleListConversations);
-  app.get("/api/harness/conversations/:conversationId", handleGetConversation);
-  app.post("/api/harness/agent/chat", handleAgentChat);
+  app.post("/api/harness/conversations", handleCreateConversation);// 创建会话
+  app.get("/api/harness/conversations", handleListConversations);// 列表会话
+  app.get("/api/harness/conversations/:conversationId", handleGetConversation);// 获取会话
+  app.post("/api/harness/agent/chat", handleAgentChat);// 聊天
 }
 
 /**
  * POST /api/conversations 代理：创建真实 Harness 会话。
  */
 async function handleCreateConversation(req: Request, res: Response): Promise<void> {
-  const baseUrl = resolveHarnessBaseUrl();
+
+  const baseUrl = resolveHarnessBaseUrl();// 解析 Harness 基址
   if (!baseUrl.ok) {
     res.status(503).json({ success: false, error: baseUrl.error });
     return;
   }
 
-  const agentId = readHarnessAgentId();
+  const agentId = readHarnessAgentId();// 读取 Harness Agent ID
   if (!agentId) {
     res.status(503).json({ success: false, error: "HARNESS_AGENT_ID 未配置" });
     return;
   }
 
-  const body = asRecord(req.body) ?? {};
+  const body = asRecord(req.body) ?? {};// 解析请求体
   const title = typeof body.title === "string" && body.title.trim() ? body.title.trim() : "新会话";
-  const url = `${baseUrl.base}/api/conversations`;
+  const url = `${baseUrl.base}/api/conversations`;// 构建请求 URL
+  // 发送请求
   const fetched = await fetchHarness(url, {
     method: "POST",
     body: JSON.stringify({ agent_id: agentId, title }),
@@ -75,12 +80,13 @@ async function handleCreateConversation(req: Request, res: Response): Promise<vo
     return;
   }
 
-  const parsed = await readUpstreamJson(fetched.response);
+  const parsed = await readUpstreamJson(fetched.response);// 解析响应
   if (!parsed.ok) {
     res.status(502).json({ success: false, error: parsed.error });
     return;
   }
 
+  // 判断响应是否成功
   if (fetched.response.status !== 201 && !fetched.response.ok) {
     res.status(normalizeUpstreamStatus(fetched.response.status)).json({
       success: false,
@@ -89,14 +95,17 @@ async function handleCreateConversation(req: Request, res: Response): Promise<vo
     return;
   }
 
-  const record = asRecord(parsed.body);
+  const record = asRecord(parsed.body);// 解析响应体
   const conversationId = record && typeof record.id === "string" ? record.id : undefined;
+  // 判断 conversationId 是否合法
   if (!isHarnessConversationId(conversationId)) {
+    // 返回错误
     res.status(502).json({ success: false, error: "Harness 创建会话未返回合法 id" });
     return;
   }
 
-  console.log(`[agent-proxy] create conversation=${conversationId} title=${title}`);
+  console.log(`[agent-proxy] create conversation=${conversationId} title=${title}`);// 记录创建会话日志
+  // 返回创建会话结果
   res.status(201).json({
     success: true,
     conversationId,
@@ -249,26 +258,26 @@ async function extractArtifactWithConversationFallback(
  * POST chat 代理：只向 Harness 发送 goal。
  */
 async function handleAgentChat(req: Request, res: Response): Promise<void> {
-  const baseUrl = resolveHarnessBaseUrl();
+  const baseUrl = resolveHarnessBaseUrl();// 解析 Harness 基址
   if (!baseUrl.ok) {
     res.status(503).json({ error: baseUrl.error, currentSchemaForwarded: false });
     return;
   }
 
-  const body = (req.body ?? {}) as AgentChatBody;
-  const idCheck = requireConversationId(body.conversationId);
-  if (!idCheck.ok) {
+  const body = (req.body ?? {}) as AgentChatBody;// 解析请求体
+  const idCheck = requireConversationId(body.conversationId);// 验证 conversationId
+  if (!idCheck.ok) {// 判断 conversationId 是否合法
     res.status(400).json({ error: idCheck.error, currentSchemaForwarded: false });
     return;
   }
-  const conversationId = idCheck.id;
+  const conversationId = idCheck.id;// 获取 conversationId
 
-  if (typeof body.message !== "string" || !body.message.trim()) {
+  if (typeof body.message !== "string" || !body.message.trim()) {// 判断 message 是否合法
     res.status(400).json({ conversationId, error: "message 不能为空", currentSchemaForwarded: false });
     return;
   }
 
-  const owned = await verifyConversationOwnership(baseUrl.base, conversationId);
+  const owned = await verifyConversationOwnership(baseUrl.base, conversationId);// 验证会话所有权
   if (!owned.ok) {
     res.status(owned.status).json({
       conversationId,
@@ -278,7 +287,8 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const generationMode = parseGenerationMode(body.generationMode);
+  // 解析生成模式
+  const generationMode = parseGenerationMode(body.generationMode);// 解析生成模式
   if (
     body.generationMode !== undefined &&
     body.generationMode !== null &&
@@ -295,21 +305,22 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
   }
 
   const messageText = body.message.trim();
-  const preferBusinessReport = resolvePreferBusinessReport({
+  const preferBusinessReport = resolvePreferBusinessReport({// 解析是否优先报告
     generationMode,
     message: messageText,
   });
-  const goal = composeHarnessGoal(messageText, body.currentSchema, {
+  const goal = composeHarnessGoal(messageText, body.currentSchema, {// 组装目标
     generationMode,
   });
-  const schemaEmbedded = goal !== body.message.trim();
-  const reportGoalHints = goal.includes("get_business_report_definition");
+  const schemaEmbedded = goal !== body.message.trim();// 判断是否包含 Schema  
+  const reportGoalHints = goal.includes("get_business_report_definition");// 判断是否包含业务报告目标
 
   const chatUrl = `${baseUrl.base}/api/conversations/${encodeURIComponent(conversationId)}/chat`;
   console.log(
     `[agent-proxy] chat conversation=${conversationId} generationMode=${generationMode ?? "-"} preferReport=${preferBusinessReport} reportGoalHints=${reportGoalHints} currentSchemaEmbeddedInGoal=${schemaEmbedded} goalLength=${goal.length}`,
   );
 
+  // 发送聊天请求
   const fetched = await fetchHarness(chatUrl, {
     method: "POST",
     body: JSON.stringify({ goal }),
@@ -324,13 +335,13 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const parsed = await readUpstreamJson(fetched.response);
+  const parsed = await readUpstreamJson(fetched.response);// 解析响应
   if (!parsed.ok) {
     res.status(502).json({ conversationId, error: parsed.error, currentSchemaForwarded: false });
     return;
   }
 
-  if (!fetched.response.ok) {
+  if (!fetched.response.ok) {// 判断响应是否成功
     res.status(normalizeUpstreamStatus(fetched.response.status)).json({
       conversationId,
       status: readStatus(parsed.body),
@@ -341,6 +352,7 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  // 解析上游记录
   const upstreamRecord =
     parsed.body && typeof parsed.body === "object" && !Array.isArray(parsed.body)
       ? (parsed.body as Record<string, unknown>)
@@ -348,10 +360,11 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
   const turnAssistants = upstreamRecord
     ? listCurrentTurnAssistantContentsFromRecord(upstreamRecord)
     : [];
-  const upstreamMeta = readHarnessDiagnostics(parsed.body);
-  const traceTools = readToolNamesFromHarnessTrace(upstreamMeta?.trace);
-  const calledBusinessReportTool = traceTools.includes("get_business_report_definition");
+  const upstreamMeta = readHarnessDiagnostics(parsed.body);// 读取上游诊断
+  const traceTools = readToolNamesFromHarnessTrace(upstreamMeta?.trace);// 读取工具名称
+  const calledBusinessReportTool = traceTools.includes("get_business_report_definition");// 判断是否包含业务报告工具
 
+  // 提取产物
   const extracted = await extractArtifactWithConversationFallback(
     baseUrl.base,
     conversationId,
@@ -381,6 +394,7 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     `[agent-proxy] extracted conversation=${conversationId} artifactType=${extracted.artifactType} source=${extracted.source} preferReport=${preferBusinessReport} ${formatToolCallDiagnostic(upstreamMeta)} traceTools=${traceTools.join(",") || "-"} businessReportToolInTrace=${calledBusinessReportTool}`,
   );
 
+  // 如果提取的产物类型为业务报告，则提交业务报告
   if (extracted.artifactType === "business-report") {
     const committed = commitAgentReportDocument(extracted.artifactText);
     if (!committed.ok || !committed.data) {
@@ -401,6 +415,7 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
       `[agent-proxy] report done conversation=${conversationId} sections=${committed.data.sections.length} repairRounds=${committed.diagnostics.repairRounds}`,
     );
 
+    // 返回业务报告结果
     res.status(200).json({
       conversationId,
       artifactType: "business-report",
@@ -415,7 +430,7 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  if (extracted.artifactType === "ui-schema" && preferBusinessReport) {
+  if (extracted.artifactType === "ui-schema" && preferBusinessReport) {// 如果提取的产物类型为 UI Schema 且优先报告，则返回错误
     res.status(422).json({
       conversationId,
       artifactType: "ui-schema",
@@ -429,11 +444,12 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const componentTypes = readComponentTypes(extracted.artifact);
+  const componentTypes = readComponentTypes(extracted.artifact);// 读取组件类型
   console.log(
     `[agent-proxy] done conversation=${conversationId} steps=${extracted.metadata.steps ?? "-"} toolCalls=${extracted.metadata.toolCalls ?? "-"} elapsed=${extracted.metadata.elapsed ?? "-"} components=${componentTypes.join(",") || "-"}`,
   );
 
+  // 返回 UI Schema 结果
   res.status(200).json({
     conversationId,
     artifactType: "ui-schema",

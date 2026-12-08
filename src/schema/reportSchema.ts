@@ -1,3 +1,6 @@
+/**
+ * 报告 Schema。
+ */
 import { z } from "zod";
 import { uiSchemaComponentSchema } from "@/schema/uiSchema";
 

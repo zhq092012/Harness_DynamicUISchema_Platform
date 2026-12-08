@@ -1,19 +1,24 @@
 <script setup lang="ts">
+/**
+ * 报告渲染器。
+ */
 import { computed } from "vue";
 import SchemaComponentInstance from "@/runtime/SchemaComponentInstance.vue";
 import type {
-  ReportBlock,
-  ReportDocument,
-  ReportMetricItem,
+  ReportBlock,// 报告块
+  ReportDocument,// 报告文档
+  ReportMetricItem,// 报告指标项
 } from "@/schema/reportSchema";
 
+/** 报告渲染器属性类型 */
 const props = defineProps<{
   /** 已通过 parseReportDocument 校验的报告 */
   document: ReportDocument;
 }>();
-
+/** 报告元数据 */
 const metadata = computed(() => props.document.metadata);
 
+/** 可选的元数据行 */
 const optionalMetaRows = computed(() => {
   const rows: { label: string; value: string }[] = [];
   const meta = metadata.value;
@@ -75,21 +80,14 @@ function metricStatusClass(status?: string): string {
       </dl>
     </header>
 
-    <section
-      v-if="document.summary"
-      class="report-renderer__summary"
-      aria-labelledby="report-summary-heading"
-    >
+    <section v-if="document.summary" class="report-renderer__summary" aria-labelledby="report-summary-heading">
       <h2 id="report-summary-heading" class="report-renderer__summary-title">
         {{ document.summary.title || "执行摘要" }}
       </h2>
       <p v-if="document.summary.content" class="report-renderer__paragraph">
         {{ document.summary.content }}
       </p>
-      <div
-        v-if="document.summary.keyFindings?.length"
-        class="report-renderer__findings"
-      >
+      <div v-if="document.summary.keyFindings?.length" class="report-renderer__findings">
         <h3 class="report-renderer__findings-title">关键发现</h3>
         <ul class="report-renderer__list">
           <li v-for="(item, index) in document.summary.keyFindings" :key="index">
@@ -102,12 +100,8 @@ function metricStatusClass(status?: string): string {
       </p>
     </section>
 
-    <section
-      v-for="section in document.sections"
-      :key="section.id"
-      class="report-renderer__section"
-      :aria-labelledby="`section-${section.id}`"
-    >
+    <section v-for="section in document.sections" :key="section.id" class="report-renderer__section"
+      :aria-labelledby="`section-${section.id}`">
       <h2 :id="`section-${section.id}`" class="report-renderer__section-title">
         {{ section.title }}
       </h2>
@@ -117,29 +111,18 @@ function metricStatusClass(status?: string): string {
 
       <div class="report-renderer__blocks">
         <template v-for="block in section.blocks" :key="block.id">
-          <p
-            v-if="block.type === 'paragraph'"
-            class="report-renderer__paragraph"
-          >
+          <p v-if="block.type === 'paragraph'" class="report-renderer__paragraph">
             {{ block.content }}
           </p>
 
-          <component
-            :is="block.ordered ? 'ol' : 'ul'"
-            v-else-if="block.type === 'list'"
-            class="report-renderer__list"
-          >
+          <component :is="block.ordered ? 'ol' : 'ul'" v-else-if="block.type === 'list'" class="report-renderer__list">
             <li v-for="(item, index) in block.items" :key="`${block.id}-${index}`">
               {{ item }}
             </li>
           </component>
 
-          <aside
-            v-else-if="block.type === 'callout'"
-            class="report-renderer__callout"
-            :class="calloutClass(block)"
-            role="note"
-          >
+          <aside v-else-if="block.type === 'callout'" class="report-renderer__callout" :class="calloutClass(block)"
+            role="note">
             <h3 v-if="block.title" class="report-renderer__callout-title">
               {{ block.title }}
             </h3>
@@ -151,12 +134,8 @@ function metricStatusClass(status?: string): string {
               {{ block.title }}
             </h3>
             <dl class="report-renderer__metric-grid">
-              <div
-                v-for="(item, index) in block.items"
-                :key="`${block.id}-metric-${index}`"
-                class="report-renderer__metric"
-                :class="metricStatusClass(item.status)"
-              >
+              <div v-for="(item, index) in block.items" :key="`${block.id}-metric-${index}`"
+                class="report-renderer__metric" :class="metricStatusClass(item.status)">
                 <dt class="report-renderer__metric-label">{{ item.label }}</dt>
                 <dd class="report-renderer__metric-value">{{ formatMetricValue(item) }}</dd>
                 <p v-if="item.description" class="report-renderer__metric-desc">
@@ -166,17 +145,12 @@ function metricStatusClass(status?: string): string {
             </dl>
           </div>
 
-          <div
-            v-else-if="block.type === 'component'"
-            class="report-renderer__component"
-          >
+          <div v-else-if="block.type === 'component'" class="report-renderer__component">
+            <!-- 渲染 Schema 组件 -->
             <SchemaComponentInstance :instance="block.component" />
           </div>
 
-          <hr
-            v-else-if="block.type === 'divider'"
-            class="report-renderer__divider"
-          />
+          <hr v-else-if="block.type === 'divider'" class="report-renderer__divider" />
         </template>
       </div>
     </section>
@@ -301,7 +275,7 @@ function metricStatusClass(status?: string): string {
   padding-left: 22px;
 }
 
-.report-renderer__list li + li {
+.report-renderer__list li+li {
   margin-top: 4px;
 }
 

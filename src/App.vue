@@ -1,116 +1,90 @@
 <script setup lang="ts">
+/**
+ * App 根壳：三栏工作区（对话 | 预览 | Schema/工具）。
+ * - 主路径：Harness 会话、Agent 生成、Schema/报告渲染（本文件保留）。
+ * - 联调/示例：见 composables/app（Mock 面板、数据源切换、本地示例 Schema）。
+ */
 import { computed, onMounted, ref, watch } from "vue";
+/** Agent 客户端 */
 import { createAgentClient, describeAgentClientMode } from "@/agent/createAgentClient";
+/** 会话 ID 验证 */
 import { isHarnessConversationId } from "@/agent/conversationId";
+/** 会话状态管理 */
 import {
-  appendSchemaVersion,
-  ensureConversationState,
-  getPreviousSchemaText,
-  loadSessionSchemaStore,
-  resetConversationPageState,
-  saveSessionSchemaStore,
-  setActiveConversation,
-  type SchemaVersionRecord,
-  type SessionSchemaStore,
+  appendSchemaVersion,// 追加 Schema 版本
+  ensureConversationState,// 确保会话状态
+  getPreviousSchemaText,// 获取前一个 Schema 文本
+  loadSessionSchemaStore,// 加载会话 Schema 存储
+  resetConversationPageState,// 重置会话页面状态
+  saveSessionSchemaStore,// 保存会话 Schema 存储
+  setActiveConversation,// 设置活动会话
+  type SchemaVersionRecord,// Schema 版本记录
+  type SessionSchemaStore,// 会话 Schema 存储
 } from "@/agent/sessionSchemaStore";
+
+/** 提取最新 Schema 消息 */
 import { findLatestSchemaInMessages } from "@/agent/tryExtractSchemaFromMessage";
+/** 生成模式 */
 import {
-  type GenerationMode,
-  GENERATION_MODES,
+  type GenerationMode,// 生成模式
+  GENERATION_MODES,// 生成模式列表
 } from "@/agent/generationMode";
+
+/** Agent 类型 */
 import type {
-  AgentTurnMetadata,
-  HarnessConversationDetail,
-  HarnessConversationMessage,
-  HarnessConversationSummary,
+  AgentTurnMetadata,// Agent 回合元数据
+  HarnessConversationDetail,// Harness 会话详情
+  HarnessConversationMessage,// Harness 会话消息
+  HarnessConversationSummary,// Harness 会话摘要
 } from "@/agent/types";
-import {
-  satelliteInventory,
-  satelliteMapData,
-  satelliteOverview,
-  satelliteTrend,
-  satelliteTypeStats,
-} from "@/data/mockData";
-import { notifyDataSourcesChanged } from "@/data/dataSources";
-import {
-  fetchDataServiceStatus,
-  fetchDataSourceCatalog,
-  fetchMcpToolNames,
-  refreshBusinessDataFromServer,
-  setDataProviderSelection,
-  mergeDataServiceStatus,
-  type DataRegistryResponse,
-  type DataServiceStatus,
-} from "@/data/dataServiceClient";
-import { summarizeSat001, traceMapMockPipeline } from "@/dev/mapMockDataTrace";
-import { resolveAction } from "@/runtime/ActionRegistry";
+
+import { satelliteMapData } from "@/data/mockData";
+import { useAppDataProviderLab } from "@/composables/app/useAppDataProviderLab";
+import { useAppLocalExampleSchemas } from "@/composables/app/useAppLocalExampleSchemas";
+import { useAppMockLab } from "@/composables/app/useAppMockLab";
+
+/** 会话管理面板 */
 import HarnessSessionsPanel from "@/components/HarnessSessionsPanel.vue";
 /** 左侧工作区：对话栏竖向 Tab + 可收缩内容 */
 import AppWorkspaceLeftRail from "@/components/AppWorkspaceLeftRail.vue";
-/** 右侧工作区：五宫格可收缩面板 */
+/** 右侧工作区：五宫格可收缩面板（Schema、会话、示例、Mock、日志） */
 import AppWorkspaceRightRail, {
-  type RightWorkspacePanelId,
+  type RightWorkspacePanelId,// 右侧工作区面板 ID
 } from "@/components/AppWorkspaceRightRail.vue";
 /** 全局主题偏好切换（浅色 / 深色 / 跟随系统） */
 import ThemePreferenceControl from "@/components/ThemePreferenceControl.vue";
 /** 右侧实时渲染区：宽度档位与全屏，内嵌 Schema / Report 渲染器 */
 import PreviewShell from "@/components/preview/PreviewShell.vue";
+/** 报告渲染器 */
 import ReportRenderer from "@/runtime/ReportRenderer.vue";
+/** Schema 渲染器 */
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
+/** 报告解析器 */
 import { parseReportDocument } from "@/schema/reportValidator";
+/** 增量提交 */
 import {
-  commitAgentSchemaIncrementally,
-  resolveBaselineSchema,
-  type AgentSchemaCommitDiagnostics,
+  commitAgentSchemaIncrementally,// 增量提交 Agent Schema
+  resolveBaselineSchema,// 解析基准 Schema
+  type AgentSchemaCommitDiagnostics,// Agent Schema 提交诊断
 } from "@/schema/schemaIncrementalCommit";
+/** 修复引擎 */
 import { repairFromBaselineIntentOnly } from "@/schema/schemaRepairEngine";
+/** 图表修复引擎 */
 import {
-  buildGraphViewOnlyPageSchema,
-  shouldPreferGraphViewIntent,
+  buildGraphViewOnlyPageSchema,// 构建仅图表视图页面 Schema
+  shouldPreferGraphViewIntent,// 偏好图表视图意图
 } from "@/schema/schemaGraphViewRepair";
+/** 布局语义验证 */
 import { validateUILayoutSemantics } from "@/runtime/layoutValidation";
+/** 语义错误收集 */
 import { collectSemanticsErrorsByComponent } from "@/schema/schemaValidator";
 import {
   DEFAULT_UI_SCHEMA_JSON,
-  DEFAULT_WITH_PIE_UI_SCHEMA_JSON,
-  LINE_CHART_DUAL_UI_SCHEMA_JSON,
-  LINE_CHART_SINGLE_UI_SCHEMA_JSON,
-  MAP_2D_CHINA_UI_SCHEMA_JSON,
-  MAP_2D_DEFAULT_UI_SCHEMA_JSON,
-  MAP_2D_TMS_UI_SCHEMA_JSON,
-  MAP_2D_WORLD_BOUNDARY_UI_SCHEMA_JSON,
-  MAP_2D_WORLD_FULL_UI_SCHEMA_JSON,
-  MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA_JSON,
-  MAP_2D_SATELLITE_UI_SCHEMA_JSON,
-  MAP_2D_LINKAGE_UI_SCHEMA_JSON,
-  GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA_JSON,
-  PIE_CHART_DONUT_UI_SCHEMA_JSON,
-  PIE_CHART_TEST_UI_SCHEMA_JSON,
   parseUiSchema,
   parseUiSchemaStructure,
   type ParseUiSchemaResult,
   type UISchema,
 } from "@/schema/uiSchema";
-
-/** 服务端 Data Provider 状态 */
-const dataServiceStatus = ref<DataServiceStatus | null>(null);
-const dataRefreshBusy = ref(false);
-const dataRefreshError = ref("");
-const lastDataRefreshMeta = ref<DataRegistryResponse["meta"] | null>(null);
-/** 切换 Mock / MCP Provider 进行中 */
-const providerSwitchBusy = ref(false);
-/** 切换数据源后的可读提示 */
-const providerSwitchMessage = ref("");
-/** 当前服务端是否支持页面内 Mock/MCP 切换（旧 server 进程为 false） */
-const runtimeProviderSwitchSupported = ref(false);
-/** MCP tools/list 缓存（Dev 联调） */
-const mcpToolNames = ref<string[]>([]);
-const mcpToolsBusy = ref(false);
-const mcpToolsError = ref("");
-/** DataSource catalog 拉取状态（Dev） */
-const catalogOrigin = ref("");
-const catalogBusy = ref(false);
-const catalogError = ref("");
 
 /** 实时渲染区当前产物：UI 页面或业务报告 */
 const renderArtifact = ref<"ui-schema" | "business-report">("ui-schema");
@@ -251,6 +225,7 @@ function commitSchema(next: UISchema): void {
         c.type === next.components[i]?.type,
     );
 
+  /** 如果结构相同且当前存在，则更新标题和组件 props、bindings、events */
   if (sameStructure && current) {
     current.title = next.title;
     for (let i = 0; i < next.components.length; i++) {
@@ -278,6 +253,7 @@ function commitSchema(next: UISchema): void {
     return;
   }
 
+  /** 否则创建新 Schema 实例 */
   activeSchema.value = JSON.parse(JSON.stringify(next)) as UISchema;
 }
 
@@ -292,11 +268,13 @@ function applySchemaFromText(applyToView = true): ParseUiSchemaResult {
   lastParseResult.value = result;
   schemaLegacyWarnings.value = [];
 
+  /** 如果解析成功且需要应用，则提交 Schema */
   if (result.success && applyToView) {
     commitSchema(result.data);
     return result;
   }
 
+  /** 如果解析失败且需要应用，则解析 Schema 结构 */
   if (!result.success && applyToView && schemaText.value.trim()) {
     const structured = parseUiSchemaStructure(schemaText.value);
     if (structured.success) {
@@ -308,6 +286,7 @@ function applySchemaFromText(applyToView = true): ParseUiSchemaResult {
       }
     }
   }
+  /** 返回解析结果 */
   return result;
 }
 
@@ -321,17 +300,24 @@ function tryRenderFullAgentSchema(
   agentSchemaText: string,
   commitErrors: string[],
 ): boolean {
+  /** 解析 Agent Schema */
   const full = parseUiSchema(agentSchemaText);
   lastParseResult.value = full;
+  /** 如果解析失败，则返回 false */
   if (!full.success) {
     return false;
   }
+  /** 设置 Schema 文本 */
   schemaText.value = agentSchemaText;
+  /** 设置 Schema 编辑模式为普通模式 */
   schemaAdvancedEdit.value = false;
+  /** 设置最近一次好的 Schema 文本 */
   lastGoodSchemaText.value = agentSchemaText;
   schemaLegacyWarnings.value = commitErrors;
   commitSchema(full.data);
+  /** 设置生成状态为成功 */
   generateStatus.value = "success";
+  /** 设置 Agent 状态消息 */
   agentStatusMessage.value = [
     "增量提交未通过，但 Agent Schema 整页校验通过，已渲染。",
     commitErrors.length ? `原因：${commitErrors.join("；")}` : "",
@@ -343,614 +329,142 @@ function tryRenderFullAgentSchema(
 
 /** 用户点击「渲染」 */
 function onRenderClick(): void {
+  /** 如果渲染产物为业务报告，则应用报告 */
   if (renderArtifact.value === "business-report") {
     applyReportFromText();
     return;
   }
+  /** 应用 Schema */
   applySchemaFromText(true);
 }
 
-/** 加载含 BarChart / DataTable 的默认 Schema（本地演示，不经 Agent） */
-function onLoadDefaultSchema(): void {
-  schemaText.value = DEFAULT_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = DEFAULT_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  agentStatusMessage.value = "已加载本地默认 Schema（未调用 Agent）";
-}
+/** 左侧聊天区是否展开 */
+const leftRailExpanded = ref(true);
+/** 右侧工具区是否展开内容 */
+const rightRailExpanded = ref(true);
+/** 右侧当前面板 */
+const activeRightPanel = ref<RightWorkspacePanelId>("schema");
 
-/** 加载仅饼图测试 Schema */
-function onLoadPieChartTestSchema(): void {
-  schemaText.value = PIE_CHART_TEST_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = PIE_CHART_TEST_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  agentStatusMessage.value = "已加载饼图测试 Schema（satelliteTypeStats.rows）";
-}
+/** 右侧五个竖向 Tab 的配置（顺序固定） */
+const RIGHT_WORKSPACE_PANELS = [
+  { id: "schema" as const, label: "Agent 返回的 UI Schema", short: "Schema" },
+  { id: "session" as const, label: "会话管理", short: "会话" },
+  { id: "tools" as const, label: "本地示例 Schema", short: "示例" },
+  { id: "mock" as const, label: "Mock / 数据源", short: "Mock" },
+  { id: "debug" as const, label: "运行日志（调试）", short: "日志" },
+];
 
-/** 加载环形图测试 Schema */
-function onLoadPieDonutTestSchema(): void {
-  schemaText.value = PIE_CHART_DONUT_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = PIE_CHART_DONUT_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  agentStatusMessage.value = "已加载环形图测试 Schema";
-}
-
-/** 默认页 + 饼图（保留原有指标/柱图/表格） */
-function onLoadDefaultWithPieSchema(): void {
-  schemaText.value = DEFAULT_WITH_PIE_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = DEFAULT_WITH_PIE_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  agentStatusMessage.value = "已加载默认页 + PieChart";
-}
-
-/** 加载双系列折线图测试 Schema */
-function onLoadLineChartDualSchema(): void {
-  schemaText.value = LINE_CHART_DUAL_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = LINE_CHART_DUAL_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  agentStatusMessage.value = "已加载双系列折线图（satelliteTrend.rows）";
-}
-
-/** 加载单系列折线图测试 Schema */
-function onLoadLineChartSingleSchema(): void {
-  schemaText.value = LINE_CHART_SINGLE_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = LINE_CHART_SINGLE_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  agentStatusMessage.value = "已加载单系列折线图";
-}
-
-/** 地图测试：离线底图 XYZ */
-function onLoadMap2dDefaultSchema(): void {
-  schemaText.value = MAP_2D_DEFAULT_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = MAP_2D_DEFAULT_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  syncMapFormFromSchema();
-  agentStatusMessage.value = "已加载离线地图（scheme: xyz）";
-}
-
-/** 地图测试：中国区域高缩放 */
-function onLoadMap2dChinaSchema(): void {
-  schemaText.value = MAP_2D_CHINA_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = MAP_2D_CHINA_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  syncMapFormFromSchema();
-  agentStatusMessage.value = "已加载中国视角 zoom 7";
-}
-
-/** 地图测试：TMS scheme 对比 */
-function onLoadMap2dTmsSchema(): void {
-  schemaText.value = MAP_2D_TMS_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = MAP_2D_TMS_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  syncMapFormFromSchema();
-  agentStatusMessage.value = "已加载 TMS scheme 对比（待人工确认方向）";
-}
-
-function onLoadMapWorldFullSchema(): void {
-  schemaText.value = MAP_2D_WORLD_FULL_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = MAP_2D_WORLD_FULL_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  syncMapFormFromSchema();
-  agentStatusMessage.value = "场景A：底图+国界+填充";
-}
-
-function onLoadMapWorldBoundarySchema(): void {
-  schemaText.value = MAP_2D_WORLD_BOUNDARY_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = MAP_2D_WORLD_BOUNDARY_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  syncMapFormFromSchema();
-  agentStatusMessage.value = "场景B：仅国界";
-}
-
-function onLoadMapWorldRasterOnlySchema(): void {
-  schemaText.value = MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  syncMapFormFromSchema();
-  agentStatusMessage.value = "场景C：纯离线底图";
-}
-
-/** 卫星/地面站业务点地图 Schema */
-function onLoadMapSatelliteSchema(): void {
-  schemaText.value = MAP_2D_SATELLITE_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = MAP_2D_SATELLITE_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  syncMapFormFromSchema();
-  syncMapGeoFormFromMock();
-  agentStatusMessage.value = "已加载卫星态势地图（bindings.geojson）";
-}
-
-/** 地图与表格共用 selectedSatelliteId 的联动页 */
-function onLoadMapLinkageSchema(): void {
-  schemaText.value = MAP_2D_LINKAGE_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = MAP_2D_LINKAGE_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  syncMapFormFromSchema();
-  syncMapGeoFormFromMock();
-  agentStatusMessage.value = "已加载地图与表格联动 Schema";
-}
-
-/** graph-view 卫星通信拓扑 Schema */
-function onLoadGraphViewSchema(): void {
-  schemaText.value = GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA_JSON;
-  lastGoodSchemaText.value = GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA_JSON;
-  applySchemaFromText(true);
-  agentStatusMessage.value = "已加载卫星通信关系图谱（graph-view）";
-}
-
-/**
- * 通过 clearSatelliteSelection Action 清空选中，不直接写 uiState。
- */
-function onClearSatelliteSelection(): void {
-  const action = resolveAction("clearSatelliteSelection");
-  if (!action) {
-    agentStatusMessage.value = "未注册 clearSatelliteSelection";
-    return;
-  }
-  const parsed = action.schema.safeParse({});
-  if (!parsed.success) {
-    agentStatusMessage.value = "clearSatelliteSelection 参数无效";
-    return;
-  }
-  action.execute(parsed.data);
-  agentStatusMessage.value = "已清除卫星选中（uiState.selectedSatelliteId = null）";
-}
-
-/** 地图视角表单（修改 center/zoom 后点「应用」触发 Map2D watch，不强制 remount） */
-const mapViewForm = ref({
-  centerLon: 116.4,
-  centerLat: 39.9,
-  zoom: 5,
-  showSatelliteTracks: true,
+/** Mock 联调（指标 / 地图 / 轨迹） */
+const mockLab = useAppMockLab({
+  activeSchema,
+  schemaText,
+  lastGoodSchemaText,
+  agentStatusMessage,
+  applySchemaFromText,
 });
 
-/** 当前 Schema 是否包含 map-2d */
-const hasMap2dInActiveSchema = computed(() =>
-  Boolean(activeSchema.value?.components.some((c) => c.type === "map-2d")),
-);
-
-/** 当前 Schema 是否包含绑定 geojson 的 map-2d */
-const hasSatelliteMapBinding = computed(() =>
-  Boolean(
-    activeSchema.value?.components.some(
-      (c) =>
-        c.type === "map-2d" &&
-        c.bindings &&
-        "geojson" in c.bindings,
-    ),
-  ),
-);
-
-/** 当前 Schema 是否绑定卫星轨迹 tracks */
-const hasSatelliteTrackBinding = computed(() =>
-  Boolean(
-    activeSchema.value?.components.some(
-      (c) =>
-        c.type === "map-2d" &&
-        c.bindings &&
-        "tracks" in c.bindings,
-    ),
-  ),
-);
-
-type MapTrackFeature = {
-  id?: string;
-  type: string;
-  geometry: { type: string; coordinates: number[][] };
-  properties: Record<string, unknown>;
-};
-
-/** 轨迹 Mock：平移轨迹首点以观察线条变化 */
-const mapTrackMockForm = ref({
-  satelliteId: "SAT-001",
-  lng: 115.6,
-  lat: 39.5,
+/** 数据源 Mock/MCP 切换与 Registry 刷新 */
+const dataProviderLab = useAppDataProviderLab({
+  syncMockFormFromDataSources: mockLab.syncMockFormFromDataSources,
 });
 
-type MapGeoFeature = {
-  id?: string;
-  type: string;
-  geometry: { type: string; coordinates: number[] };
-  properties: Record<string, unknown>;
-};
-
-/** 地图业务点 Mock 编辑表单 */
-const mapGeoMockForm = ref({
-  featureId: "SAT-001",
-  lng: 116.4,
-  lat: 39.9,
-  status: "normal",
-  name: "曙光一号",
+/** 本地内置示例 Schema 加载与高亮 */
+const localExamples = useAppLocalExampleSchemas({
+  schemaText,
+  lastGoodSchemaText,
+  agentStatusMessage,
+  renderArtifact,
+  schemaHistory,
+  applySchemaFromText,
+  syncMapFormFromSchema: mockLab.syncMapFormFromSchema,
+  syncMapGeoFormFromMock: mockLab.syncMapGeoFormFromMock,
 });
-
-/** Mock 联调区操作反馈（抽屉内） */
-const mockLabMessage = ref("");
+/**
+ * Mock 面板：指标表单、地图点/轨迹、视角、新增卫星、watch 同步
+ */
+const {
+  mockLabMessage,
+  mockForm,
+  mapViewForm,
+  mapTrackMockForm,
+  mapGeoMockForm,
+  hasMap2dInActiveSchema,
+  hasSatelliteMapBinding,
+  hasSatelliteTrackBinding,
+  mapGeoFeaturePickerOptions,
+  onApplyMapGeoMockOnly,
+  onAddMockSatellite,
+  onApplyMetricsMockOnly,
+  onApplyMapMockBundle,
+  onRemoveMockMapFeature,
+  onPresetMockUpdate,
+} = mockLab;
 
 /**
- * 计算已有地图业务点选项。
- * 返回 { id, label } 列表，供卫星 id 输入框 datalist 使用。
- * 作用：支持选择已有卫星或输入新 id。
+ * 数据源提供者实验室：Mock/MCP 切换、Registry 刷新、MCP tools/list、catalog
  */
-const mapGeoFeaturePickerOptions = computed(() => {
-  const features = satelliteMapData.featureCollection
-    .features as MapGeoFeature[];
-  return features.map((f) => {
-    const id = String(f.id ?? f.properties?.id ?? "");
-    const name = String(f.properties?.name ?? id);
-    return { id, label: `${id} · ${name}` };
-  });
+const {
+  dataServiceStatus,
+  dataRefreshBusy,
+  dataRefreshError,
+  providerSwitchBusy,
+  providerSwitchMessage,
+  runtimeProviderSwitchSupported,
+  mcpToolNames,
+  mcpToolsBusy,
+  mcpToolsError,
+  catalogOrigin,
+  catalogBusy,
+  catalogError,
+  configuredDataProvider,
+  lastEffectiveDataProvider,
+  businessDataEffectPreview,
+  isDataProviderDegraded,
+  loadDataServiceStatus,
+  onSelectDataProvider,
+  onResetDataProviderToEnv,
+  isConfiguredProviderActive,
+  isEffectiveProviderActive,
+  onListMcpTools,
+  onFetchDataCatalog,
+  onRefreshBusinessData,
+} = dataProviderLab;
+
+/**
+ * 右侧「示例」面板：一键加载 Schema、示例/版本高亮、clearSatelliteSelection
+ */
+const {
+  onLoadDefaultSchema,
+  onLoadPieChartTestSchema,
+  onLoadPieDonutTestSchema,
+  onLoadDefaultWithPieSchema,
+  onLoadLineChartDualSchema,
+  onLoadLineChartSingleSchema,
+  onLoadMap2dDefaultSchema,
+  onLoadMap2dChinaSchema,
+  onLoadMap2dTmsSchema,
+  onLoadMapWorldFullSchema,
+  onLoadMapWorldBoundarySchema,
+  onLoadMapWorldRasterOnlySchema,
+  onLoadMapSatelliteSchema,
+  onLoadMapLinkageSchema,
+  onLoadGraphViewSchema,
+  onClearSatelliteSelection,
+  isLocalExampleActive,
+  isSchemaVersionActive,
+} = localExamples;
+
+/**
+ * 监听右侧 Mock 面板激活。
+ * 回调不返回清理函数。
+ * 作用：切到 Mock 时刷新 Provider 状态供切换与高亮展示。
+ */
+watch(activeRightPanel, (panel) => {
+  if (panel === "mock") {
+    /** 如果激活的是 Mock 面板，则加载数据源状态 */
+    void loadDataServiceStatus();
+  }
 });
-
-/**
- * 下拉若未设置 option value，v-model 可能为 `SAT-001 · 曙光一号`，需还原为 id。
- *
- * @param raw - 表单中的 Feature id
- */
-function normalizeMapFeatureId(raw: string): string {
-  const trimmed = String(raw).trim();
-  const sep = trimmed.indexOf(" · ");
-  if (sep > 0) return trimmed.slice(0, sep).trim();
-  return trimmed;
-}
-
-function findMapGeoFeature(id: string): MapGeoFeature | undefined {
-  const featureId = normalizeMapFeatureId(id);
-  const features = satelliteMapData.featureCollection
-    .features as MapGeoFeature[];
-  return features.find(
-    (f) =>
-      String(f.id) === featureId || String(f.properties?.id) === featureId,
-  );
-}
-
-/**
- * 在现有 SAT-*** 编号中取下一个未占用的卫星 id。
- *
- * @param features - 当前 featureCollection
- */
-function allocateNextMapSatelliteId(features: MapGeoFeature[]): string {
-  let max = 0;
-  const used = new Set<string>();
-  for (const f of features) {
-    const raw = String(f.id ?? f.properties?.id ?? "").trim();
-    if (raw) {
-      used.add(raw);
-    }
-    const matched = /^SAT-(\d+)$/i.exec(raw);
-    if (matched) {
-      max = Math.max(max, Number(matched[1]));
-    }
-  }
-  for (let n = max + 1; n < max + 1000; n += 1) {
-    const candidate = `SAT-${String(n).padStart(3, "0")}`;
-    if (!used.has(candidate)) {
-      return candidate;
-    }
-  }
-  throw new Error("无法分配新的 SAT 编号：编号区间已满");
-}
-
-/** 从 Mock 同步地图点编辑表单 */
-function syncMapGeoFormFromMock(): void {
-  const f = findMapGeoFeature(mapGeoMockForm.value.featureId);
-  if (!f || f.geometry.type !== "Point") return;
-  mapGeoMockForm.value.lng = Number(f.geometry.coordinates[0] ?? 116.4);
-  mapGeoMockForm.value.lat = Number(f.geometry.coordinates[1] ?? 39.9);
-  mapGeoMockForm.value.status = String(f.properties.status ?? "normal");
-  mapGeoMockForm.value.name = String(f.properties.name ?? "");
-}
-
-/**
- * 写回后拷贝 features 数组，确保 BindingEngine / Map2D 捕获列表级变更。
- */
-function findMapTrackFeature(satelliteId: string): MapTrackFeature | undefined {
-  const features = satelliteMapData.trackCollection.features as MapTrackFeature[];
-  return features.find((f) => String(f.properties?.id) === satelliteId);
-}
-
-function syncMapTrackFormFromMock(): void {
-  const f = findMapTrackFeature(mapTrackMockForm.value.satelliteId);
-  if (!f || f.geometry.type !== "LineString") return;
-  const first = f.geometry.coordinates[0];
-  if (!first) return;
-  mapTrackMockForm.value.lng = Number(first[0]);
-  mapTrackMockForm.value.lat = Number(first[1]);
-}
-
-function publishTrackCollection(): void {
-  const next = JSON.parse(
-    JSON.stringify(satelliteMapData.trackCollection),
-  ) as typeof satelliteMapData.trackCollection;
-  satelliteMapData.trackCollection = next;
-  notifyDataSourcesChanged();
-}
-
-function applyMapTrackMockFromForm(): void {
-  const satId = mapTrackMockForm.value.satelliteId;
-  const features = satelliteMapData.trackCollection.features as MapTrackFeature[];
-  const idx = features.findIndex((f) => String(f.properties?.id) === satId);
-  if (idx < 0) return;
-  const prev = features[idx];
-  if (!prev || prev.geometry.type !== "LineString") return;
-  const coords = prev.geometry.coordinates.map((c) => [...c]);
-  if (coords[0]) {
-    coords[0] = [
-      Number(mapTrackMockForm.value.lng),
-      Number(mapTrackMockForm.value.lat),
-    ];
-  }
-  features[idx] = {
-    ...prev,
-    geometry: { type: "LineString", coordinates: coords },
-  };
-  publishTrackCollection();
-}
-
-function publishMapFeatureCollection(): void {
-  const next = JSON.parse(
-    JSON.stringify(satelliteMapData.featureCollection),
-  ) as typeof satelliteMapData.featureCollection;
-  satelliteMapData.featureCollection = next;
-  traceMapMockPipeline(1, "Mock featureCollection 已写入", {
-    sat001: summarizeSat001(next),
-    featureCount: next.features.length,
-  });
-  notifyDataSourcesChanged();
-}
-
-/**
- * 将地图点表单写回 satelliteMapData（Schema 不变，地图 setData 刷新）。
- */
-function applyMapGeoMockFromForm(): void {
-  const id = normalizeMapFeatureId(mapGeoMockForm.value.featureId);
-  mapGeoMockForm.value.featureId = id;
-  const features = satelliteMapData.featureCollection
-    .features as MapGeoFeature[];
-  const idx = features.findIndex(
-    (f) => String(f.id) === id || String(f.properties?.id) === id,
-  );
-  if (idx < 0) return;
-  const prev = features[idx];
-  if (!prev || prev.geometry.type !== "Point") return;
-  const lng = Number(mapGeoMockForm.value.lng);
-  const lat = Number(mapGeoMockForm.value.lat);
-  features[idx] = {
-    ...prev,
-    geometry: { type: "Point", coordinates: [lng, lat] },
-    properties: {
-      ...prev.properties,
-      status: mapGeoMockForm.value.status,
-      name: mapGeoMockForm.value.name,
-    },
-  };
-  publishMapFeatureCollection();
-}
-
-/** 仅应用地图业务点 Mock（不改动 Metric/Chart 表单） */
-function onApplyMapGeoMockOnly(): void {
-  if (!hasSatelliteMapBinding.value) {
-    agentStatusMessage.value = "当前 Schema 未绑定 geojson，请先加载「卫星态势地图」";
-    return;
-  }
-  applyMapGeoMockFromForm();
-  const id = normalizeMapFeatureId(mapGeoMockForm.value.featureId);
-  const applied = findMapGeoFeature(id);
-  const c = applied?.geometry?.coordinates;
-  const msg = c
-    ? `已应用 ${id} → Mock 数据 [${c[0]}, ${c[1]}] status=${String(applied?.properties?.status ?? "")}`
-    : `应用失败：未找到 Feature id「${id}」（可从列表选择或新增卫星）`;
-  agentStatusMessage.value = msg;
-  mockLabMessage.value = msg;
-}
-
-/**
- * 新增一颗演示卫星：使用表单中的名称与经纬度，立即刷新地图图层。
- * 同步追加 satelliteInventory 行，便于表格联动 Schema。
- */
-function onAddMockSatellite(): void {
-  mockLabMessage.value = "";
-  if (!hasSatelliteMapBinding.value) {
-    mockLabMessage.value = "当前 Schema 未绑定 geojson，请先加载「卫星态势地图」等含地图绑定的示例。";
-    return;
-  }
-  const nameTrimmed = mapGeoMockForm.value.name.trim();
-  if (!nameTrimmed) {
-    mockLabMessage.value = "请先填写卫星名称，再点「新增卫星并显示」。";
-    return;
-  }
-  const lng = Number(mapGeoMockForm.value.lng);
-  const lat = Number(mapGeoMockForm.value.lat);
-  if (!Number.isFinite(lng) || !Number.isFinite(lat)) {
-    mockLabMessage.value = "经度、纬度必须是有效数字。";
-    return;
-  }
-
-  const features = satelliteMapData.featureCollection
-    .features as MapGeoFeature[];
-  let id = normalizeMapFeatureId(mapGeoMockForm.value.featureId);
-  const idLooksLikeExisting = Boolean(findMapGeoFeature(id));
-  const idLooksLikeSat = /^SAT-\d+$/i.test(id);
-  if (!id || idLooksLikeExisting || !idLooksLikeSat) {
-    id = allocateNextMapSatelliteId(features);
-  }
-  if (findMapGeoFeature(id)) {
-    mockLabMessage.value = `id「${id}」已存在，请换用其他 id 或清空 id 以自动分配。`;
-    return;
-  }
-
-  const status = mapGeoMockForm.value.status === "abnormal" ? "abnormal" : "normal";
-  features.push({
-    type: "Feature",
-    id,
-    geometry: { type: "Point", coordinates: [lng, lat] },
-    properties: {
-      id,
-      name: nameTrimmed,
-      kind: "satellite",
-      satelliteType: "通信卫星",
-      status,
-    },
-  });
-
-  const inventoryHas = satelliteInventory.rows.some((row) => String(row.id) === id);
-  if (!inventoryHas) {
-    satelliteInventory.rows.push({
-      id,
-      name: nameTrimmed,
-      type: "通信",
-      status: status === "abnormal" ? "异常" : "正常",
-    });
-  }
-
-  if (hasSatelliteTrackBinding.value) {
-    const trackFeatures = satelliteMapData.trackCollection.features as MapTrackFeature[];
-    const hasTrack = trackFeatures.some((f) => String(f.properties?.id) === id);
-    if (!hasTrack) {
-      trackFeatures.push({
-        type: "Feature",
-        id: `${id}-track`,
-        geometry: {
-          type: "LineString",
-          coordinates: [
-            [lng, lat],
-            [lng + 0.25, lat + 0.12],
-            [lng + 0.45, lat + 0.05],
-          ],
-        },
-        properties: { id, name: `${nameTrimmed}轨迹` },
-      });
-      publishTrackCollection();
-    }
-  }
-
-  publishMapFeatureCollection();
-  mapGeoMockForm.value.featureId = id;
-  mapGeoMockForm.value.name = nameTrimmed;
-  mapGeoMockForm.value.status = status;
-  mockLabMessage.value = `已新增 ${id}（${nameTrimmed}）→ [${lng}, ${lat}]，地图已刷新。`;
-  agentStatusMessage.value = mockLabMessage.value;
-}
-
-/**
- * 一次应用指标/图表/表格 Mock（不含地图点位）。
- */
-function onApplyMetricsMockOnly(): void {
-  mockLabMessage.value = "";
-  applyMockDataFromForm();
-  if (hasSatelliteMapBinding.value) {
-    mockLabMessage.value = "已应用指标与表格 Mock。";
-  } else {
-    mockLabMessage.value = "已应用指标与表格 Mock（未改动地图点位）。";
-  }
-  agentStatusMessage.value = mockLabMessage.value;
-}
-
-/**
- * 一次应用地图业务点、轨迹首点与 map-2d 视角（按 Schema 能力启用）。
- */
-function onApplyMapMockBundle(): void {
-  mockLabMessage.value = "";
-  const parts: string[] = [];
-  if (hasSatelliteMapBinding.value) {
-    applyMapGeoMockFromForm();
-    parts.push("业务点");
-  }
-  if (hasSatelliteTrackBinding.value) {
-    applyMapTrackMockFromForm();
-    parts.push("轨迹");
-  }
-  if (hasMap2dInActiveSchema.value) {
-    onApplyMapViewFromForm();
-    parts.push("视角");
-  }
-  if (parts.length === 0) {
-    mockLabMessage.value = "当前 Schema 无 map-2d，无法应用地图 Mock。";
-    return;
-  }
-  mockLabMessage.value = `已应用地图 Mock：${parts.join("、")}。`;
-  agentStatusMessage.value = mockLabMessage.value;
-}
-
-/** 删除当前选中 Feature（Mock） */
-function onRemoveMockMapFeature(): void {
-  const id = mapGeoMockForm.value.featureId;
-  const features = satelliteMapData.featureCollection
-    .features as MapGeoFeature[];
-  const idx = features.findIndex(
-    (f) => String(f.id) === id || String(f.properties?.id) === id,
-  );
-  if (idx >= 0) {
-    features.splice(idx, 1);
-    publishMapFeatureCollection();
-    const first = features[0];
-    if (first) {
-      mapGeoMockForm.value.featureId = String(
-        first.id ?? first.properties?.id ?? "SAT-001",
-      );
-    }
-    syncMapGeoFormFromMock();
-  }
-}
-
-watch(
-  () => mapGeoMockForm.value.featureId,
-  () => {
-    syncMapGeoFormFromMock();
-  },
-);
-
-watch(
-  () => mapTrackMockForm.value.satelliteId,
-  () => {
-    syncMapTrackFormFromMock();
-  },
-);
-
-/**
- * 从当前 Schema 文本同步地图表单。
- */
-function syncMapFormFromSchema(): void {
-  const result = parseUiSchema(schemaText.value);
-  if (!result.success) return;
-  const mapComp = result.data.components.find((c) => c.type === "map-2d");
-  if (!mapComp) return;
-  const center = mapComp.props.center;
-  if (Array.isArray(center) && center.length >= 2) {
-    mapViewForm.value.centerLon = Number(center[0]);
-    mapViewForm.value.centerLat = Number(center[1]);
-  }
-  if (typeof mapComp.props.zoom === "number") {
-    mapViewForm.value.zoom = mapComp.props.zoom;
-  }
-  if (typeof mapComp.props.showSatelliteTracks === "boolean") {
-    mapViewForm.value.showSatelliteTracks = mapComp.props.showSatelliteTracks;
-  }
-}
-
-/**
- * 将表单中的 center/zoom 写回 Schema 并重新渲染（同一 component id，验证地图不重复创建）。
- */
-function onApplyMapViewFromForm(): void {
-  let parsed: UISchema | null = null;
-  try {
-    const json = JSON.parse(schemaText.value) as UISchema;
-    parsed = json;
-  } catch {
-    agentStatusMessage.value = "Schema JSON 无效，无法应用地图视角";
-    return;
-  }
-  const mapComp = parsed.components.find((c) => c.type === "map-2d");
-  if (!mapComp) {
-    agentStatusMessage.value = "当前 Schema 无 map-2d 组件";
-    return;
-  }
-  mapComp.props.center = [mapViewForm.value.centerLon, mapViewForm.value.centerLat];
-  mapComp.props.zoom = mapViewForm.value.zoom;
-  mapComp.props.showSatelliteTracks = mapViewForm.value.showSatelliteTracks;
-  schemaText.value = JSON.stringify(parsed, null, 2);
-  lastGoodSchemaText.value = schemaText.value;
-  applySchemaFromText(true);
-  agentStatusMessage.value = `已应用地图视角 [${mapViewForm.value.centerLon}, ${mapViewForm.value.centerLat}] zoom ${mapViewForm.value.zoom}`;
-}
 
 /**
  * 清空页面 Schema 与渲染状态（新建 Harness 会话后调用）。
@@ -973,13 +487,20 @@ function clearPageSchemaState(): void {
  */
 function applyLocalConversationState(conversationId: string, title: string): void {
   const bucket = ensureConversationState(sessionStore.value, conversationId, title);
+  /** 设置 Schema 历史 */
   schemaHistory.value = [...bucket.schemaHistory];
+  /** 如果当前有 Schema 文本，则应用 */
   if (bucket.currentSchemaText) {
+    /** 设置 Schema 文本 */
     schemaText.value = bucket.currentSchemaText;
+    /** 设置最近一次好的 Schema 文本 */
     lastGoodSchemaText.value = bucket.currentSchemaText;
+    /** 应用 Schema */
     applySchemaFromText(true);
+    /** 返回 */
     return;
   }
+  /** 否则清空页面 Schema 状态 */
   clearPageSchemaState();
 }
 
@@ -987,12 +508,15 @@ function applyLocalConversationState(conversationId: string, title: string): voi
  * 拉取 Harness 历史会话列表。
  */
 async function refreshConversationList(): Promise<void> {
+  /** 拉取 Harness 历史会话列表 */
   const result = await agentClient.listConversations();
+  /** 如果拉取失败，则设置 Agent 状态消息为错误信息 */
   if (!result.success) {
     agentStatusMessage.value = result.error ?? "无法加载会话列表";
     generateStatus.value = "error";
     return;
   }
+  /** 设置会话列表 */
   conversationList.value = result.conversations.sort((a, b) =>
     (b.updated_at ?? "").localeCompare(a.updated_at ?? ""),
   );
@@ -1002,7 +526,9 @@ async function refreshConversationList(): Promise<void> {
  * 新建真实 Harness 会话并清空页面。
  */
 async function onCreateHarnessConversation(): Promise<void> {
+  /** 设置会话忙碌状态 */
   sessionBusy.value = true;
+  /** 设置生成状态为加载中 */
   generateStatus.value = "loading";
   agentStatusMessage.value = "正在创建 Harness 会话…";
   const created = await agentClient.createConversation("新会话");
@@ -1012,13 +538,21 @@ async function onCreateHarnessConversation(): Promise<void> {
     agentStatusMessage.value = created.error ?? "创建会话失败";
     return;
   }
+  /** 重置会话页面状态 */
   resetConversationPageState(sessionStore.value, created.conversationId, created.title ?? "新会话");
+  /** 设置 Harness 会话 id */
   harnessConversationId.value = created.conversationId;
+  /** 设置当前会话标题 */
   currentConversationTitle.value = created.title ?? "新会话";
+  /** 清空自然语言输入 */
   naturalLanguageInput.value = "";
+  /** 清空页面 Schema 状态 */
   clearPageSchemaState();
+  /** 刷新会话列表 */
   await refreshConversationList();
+  /** 设置生成状态为空闲 */
   generateStatus.value = "idle";
+  /** 设置 Agent 状态消息 */
   agentStatusMessage.value = `已创建会话 ${created.conversationId}`;
 }
 
@@ -1028,19 +562,25 @@ async function onCreateHarnessConversation(): Promise<void> {
  * @param conversationId - 目标 id
  */
 async function loadConversationDetail(conversationId: string): Promise<HarnessConversationDetail | null> {
+  /** 拉取会话详情 */
   const detail = await agentClient.getConversation(conversationId);
+  /** 如果拉取失败，则设置 Agent 状态消息为错误信息 */
   if (!detail.success || !detail.conversation) {
     agentStatusMessage.value = detail.error ?? "无法加载会话详情";
     generateStatus.value = "error";
     return null;
   }
+  /** 设置会话消息 */
   harnessMessages.value = detail.conversation.messages ?? [];
   currentConversationTitle.value = detail.conversation.title ?? currentConversationTitle.value;
+  /** 确保会话状态 */
   ensureConversationState(
     sessionStore.value,
     conversationId,
+    /** 设置当前会话标题 */
     detail.conversation.title ?? "新会话",
   );
+  /** 返回会话详情 */
   return detail.conversation;
 }
 
@@ -1050,21 +590,31 @@ async function loadConversationDetail(conversationId: string): Promise<HarnessCo
  * @param conversationId - 目标 id
  */
 async function onSelectConversation(conversationId: string): Promise<void> {
+  /** 如果生成状态为加载中或会话忙碌，则返回 */
   if (generateStatus.value === "loading" || sessionBusy.value) {
     return;
   }
+  /** 设置会话忙碌状态 */
   sessionBusy.value = true;
+  /** 设置 Harness 会话 id */
   harnessConversationId.value = conversationId;
   setActiveConversation(sessionStore.value, conversationId);
+  /** 设置当前会话标题 */
   const summary = conversationList.value.find((item) => item.id === conversationId);
   currentConversationTitle.value = summary?.title ?? conversationId;
+  /** 应用本地会话状态 */
   applyLocalConversationState(conversationId, currentConversationTitle.value);
+  /** 拉取会话详情 */
   const detail = await loadConversationDetail(conversationId);
+  /** 设置会话忙碌状态为 false */
   sessionBusy.value = false;
+  /** 如果会话详情为空，则返回 */
   if (!detail) {
     return;
   }
+  /** 确保会话状态 */
   const bucket = ensureConversationState(sessionStore.value, conversationId, detail.title ?? "新会话");
+  /** 如果本地 Schema 文本为空，则从消息中查找最新 Schema */
   if (!bucket.currentSchemaText) {
     const fromMessages = findLatestSchemaInMessages(detail.messages ?? []);
     if (fromMessages) {
@@ -1088,24 +638,34 @@ function onRestorePreviousSchemaVersion(): void {
   if (!harnessConversationId.value) {
     return;
   }
+  /** 确保会话状态 */
   const bucket = sessionStore.value.conversations[harnessConversationId.value];
   if (!bucket) {
     return;
   }
+  /** 获取上一版本 Schema 文本 */
   const previous = getPreviousSchemaText(bucket);
   if (!previous) {
     agentStatusMessage.value = "没有可恢复的上一版本";
     generateStatus.value = "error";
     return;
   }
+  /** 设置 Schema 文本 */
   schemaText.value = previous;
+  /** 设置当前 Schema 文本 */
   bucket.currentSchemaText = previous;
+  /** 设置更新时间 */
   bucket.updatedAt = new Date().toISOString();
   saveSessionSchemaStore(sessionStore.value);
+  /** 设置最近一次好的 Schema 文本 */
   lastGoodSchemaText.value = previous;
+  /** 应用 Schema */
   applySchemaFromText(true);
+  /** 设置 Schema 历史 */
   schemaHistory.value = [...bucket.schemaHistory];
+  /** 设置 Agent 状态消息 */
   agentStatusMessage.value = "已恢复上一版本 Schema";
+  /** 设置生成状态为成功 */
   generateStatus.value = "success";
 }
 
@@ -1136,11 +696,17 @@ function summarizeSchema(raw: string): { types: string[]; ids: string[] } {
  * @param record - 本地版本记录
  */
 function onActivateSchemaVersion(record: SchemaVersionRecord): void {
+  /** 设置 Schema 文本 */
   schemaText.value = record.uiSchemaText;
+  /** 设置高级编辑模式为 false */
   schemaAdvancedEdit.value = false;
+  /** 设置最近一次好的 Schema 文本 */
   lastGoodSchemaText.value = record.uiSchemaText;
+  /** 如果当前有 Harness 会话，则设置当前 Schema 文本 */
   if (harnessConversationId.value) {
+    /** 确保会话状态 */
     const bucket = sessionStore.value.conversations[harnessConversationId.value];
+    /** 如果会话状态存在，则设置当前 Schema 文本 */
     if (bucket) {
       bucket.currentSchemaText = record.uiSchemaText;
       bucket.updatedAt = new Date().toISOString();
@@ -1155,24 +721,28 @@ function onActivateSchemaVersion(record: SchemaVersionRecord): void {
  * currentSchema 会放进 Harness goal 的数据块，请求字段仍然只有 goal。
  */
 async function onGenerateFromNaturalLanguage(): Promise<void> {
+  // 获取自然语言输入
   const message = naturalLanguageInput.value.trim();
   if (!message) {
     agentStatusMessage.value = "请输入自然语言需求";
     generateStatus.value = "error";
     return;
   }
-
+  /** 获取 Harness 会话 id */
   const harnessId = harnessConversationId.value.trim();
+  /** 如果 Harness 会话 id 不合法，则设置 Agent 状态消息为错误信息 */
   if (!isHarnessConversationId(harnessId)) {
     agentStatusMessage.value = "请先新建或选择 Harness 会话";
     generateStatus.value = "error";
     return;
   }
 
+  /** 设置生成状态为加载中 */
   generateStatus.value = "loading";
   agentStatusMessage.value = "正在通过本地代理请求 Harness…";
-
+  // 获取基准 Schema
   const baselineSchema = resolveBaselineSchema(lastGoodSchemaText.value, activeSchema.value);
+  // 生成页面
   const result = await agentClient.generatePage({
     message,
     conversationId: harnessId,
@@ -1180,9 +750,12 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     generationMode: generationMode.value,
   });
 
+  /** 设置元数据 */
   lastMetadata.value = result.metadata;
 
+  /** 如果生成产物为业务报告，则应用报告 */
   if (result.artifactType === "business-report") {
+    /** 如果生成成功且有报告文档文本，则设置报告文档文本 */
     if (result.success && result.reportDocumentText) {
       agentReportDocumentJson.value = result.reportDocumentText;
       renderArtifact.value = "business-report";
@@ -1192,6 +765,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
         result.message ?? result.assistantMessage ?? "业务报告生成完成";
       return;
     }
+    /** 设置报告文档文本为空 */
     agentReportDocumentJson.value = null;
     renderArtifact.value = "ui-schema";
     lastReportParseResult.value = null;
@@ -1201,22 +775,25 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       result.message ??
       "业务报告生成失败：ReportDocument 未通过提取或校验";
   }
-
+  /** 如果生成失败或没有 Schema 文本，则处理错误 */
   if (!result.success || !result.uiSchemaText) {
+    /** 如果生成产物为业务报告，则返回 */
     if (result.artifactType === "business-report") {
       return;
     }
+    /** 获取提取错误 */
     const extractError =
       result.error ??
       result.message ??
       result.assistantMessage ??
       `Agent 未返回有效 Schema（模式: ${result.adapterMode}）`;
-
+    /** 如果基准 Schema 存在，则修复 */
     if (baselineSchema) {
       const fallback = repairFromBaselineIntentOnly(baselineSchema, message, {
         toolCalls: result.metadata?.toolCalls,
         currentSchemaEmbeddedInGoal: result.currentSchemaEmbeddedInGoal,
       });
+      /** 如果修复成功且有 Schema，则设置 Schema 文本 */
       if (fallback.success && fallback.schema) {
         const committedSchemaText = JSON.stringify(fallback.schema, null, 2);
         schemaText.value = committedSchemaText;
@@ -1227,6 +804,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
         agentStatusMessage.value = [extractError, ...fallback.warnings].join("；");
         return;
       }
+      /** 如果修复失败，则设置拒绝的 Schema 文本为空 */
     } else if (shouldPreferGraphViewIntent(message)) {
       const preset = buildGraphViewOnlyPageSchema();
       const committedSchemaText = JSON.stringify(preset, null, 2);
@@ -1241,13 +819,13 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       ].join("；");
       return;
     }
-
+    /** 设置拒绝的 Schema 文本为空 */
     rejectedAgentSchemaText.value = "";
     generateStatus.value = "error";
     agentStatusMessage.value = extractError;
     return;
   }
-
+  /** 提交 Agent Schema 增量 */
   const commitResult = commitAgentSchemaIncrementally(
     result.uiSchemaText,
     baselineSchema,
@@ -1257,17 +835,23 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       currentSchemaEmbeddedInGoal: result.currentSchemaEmbeddedInGoal,
     },
   );
+  /** 设置 Agent 提交诊断 */
   lastAgentCommitDiagnostics.value = commitResult.diagnostics;
-
+  /** 如果提交失败或没有数据，则处理错误 */
   if (!commitResult.ok || !commitResult.data) {
+    /** 设置拒绝的 Schema 文本为结果 Schema 文本 */
     rejectedAgentSchemaText.value = result.uiSchemaText;
+    /** 如果尝试渲染完整 Agent Schema 成功，则设置拒绝的 Schema 文本为空 */
     if (tryRenderFullAgentSchema(result.uiSchemaText, commitResult.errors)) {
       rejectedAgentSchemaText.value = "";
       return;
     }
+    /** 设置 Schema 文本为最近一次好的 Schema 文本 */
     schemaText.value = lastGoodSchemaText.value;
     applySchemaFromText(true);
+    /** 设置生成状态为错误 */
     generateStatus.value = "error";
+    /** 获取诊断 */
     const diag = commitResult.diagnostics;
     const detailParts = [
       ...commitResult.errors,
@@ -1295,20 +879,27 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     agentStatusMessage.value = `Schema 校验未通过，已保留上一版页面：${detailParts.join("；")}`;
     return;
   }
-
+  /** 设置拒绝的 Schema 文本为使用本地修复 */
   const usedLocalRepair = Boolean(commitResult.diagnostics.localSchemaRepairKind);
   rejectedAgentSchemaText.value = usedLocalRepair ? result.uiSchemaText : "";
+  /** 设置提交的 Schema 文本 */
   const committedSchemaText = usedLocalRepair
     ? JSON.stringify(commitResult.data, null, 2)
     : result.uiSchemaText;
+  /** 设置 Schema 文本 */
   schemaText.value = committedSchemaText;
+  /** 设置高级编辑模式为 false */
   schemaAdvancedEdit.value = false;
   lastGoodSchemaText.value = committedSchemaText;
+  /** 设置 Schema 遗留警告 */
   schemaLegacyWarnings.value = commitResult.diagnostics.preExistingErrors;
   commitSchema(commitResult.data);
+  /** 设置解析结果 */
   lastParseResult.value = parseUiSchema(committedSchemaText);
+  /** 总结 Schema */
 
   const summary = summarizeSchema(committedSchemaText);
+  /** 添加 Schema 版本 */
   const version = appendSchemaVersion(sessionStore.value, {
     conversationId: harnessId,
     title: currentConversationTitle.value,
@@ -1317,269 +908,59 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     componentTypes: summary.types,
     metadata: result.metadata,
   });
+  /** 设置 Schema 历史 */
   schemaHistory.value = [...sessionStore.value.conversations[harnessId].schemaHistory];
   activeRightPanel.value = "schema";
   rightRailExpanded.value = true;
-
+  /** 拉取会话详情 */
   const detail = await loadConversationDetail(harnessId);
+  /** 如果会话详情存在，则添加 Schema 版本 */
   if (detail) {
     void version;
   }
 
+  /** 设置渲染产物为 UI Schema */
   renderArtifact.value = "ui-schema";
+  /** 设置生成状态为成功 */
   generateStatus.value = "success";
+  /** 获取状态行 */
   const statusLines = [result.message ?? result.assistantMessage ?? "页面生成完成"];
+  /** 如果提交警告存在，则添加状态行 */
   if (commitResult.warnings.length > 0) {
     statusLines.push(commitResult.warnings[0]);
   }
+  /** 如果工具调用警告存在，则添加状态行 */
   if (commitResult.diagnostics.toolCallWarning) {
     statusLines.push(commitResult.diagnostics.toolCallWarning);
   }
+  /** 设置 Agent 状态消息 */
   agentStatusMessage.value = statusLines.join("；");
 }
 
-/**
- * 读取服务端 DATA_PROVIDER 配置（不暴露 MCP 密钥）。
- */
-async function loadDataServiceStatus(): Promise<void> {
-  try {
-    const status = await fetchDataServiceStatus();
-    dataServiceStatus.value = status;
-    runtimeProviderSwitchSupported.value =
-      status.capabilities?.runtimeProviderSwitch === true ||
-      typeof status.envProvider === "string";
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    dataRefreshError.value = message;
-  }
-}
-
-/**
- * 将 Provider 切换 API 的响应写入状态，使顶部 Mock/MCP 按钮立即高亮。
- *
- * @param patch - POST /api/data/provider 响应
- */
-function applyDataProviderSelectionToStatus(
-  patch: Parameters<typeof mergeDataServiceStatus>[1],
-): void {
-  dataServiceStatus.value = mergeDataServiceStatus(dataServiceStatus.value, patch);
-  runtimeProviderSwitchSupported.value = true;
-}
-
-/**
- * 计算服务端当前配置的 Provider（mock | mcp）。
- * 返回 null 表示尚未拉取状态或值非法。
- */
-const configuredDataProvider = computed((): "mock" | "mcp" | null => {
-  const provider = dataServiceStatus.value?.provider;
-  if (provider === "mock" || provider === "mcp") {
-    return provider;
-  }
-  return null;
-});
-
-/**
- * 计算最近一次刷新实际写入 Registry 的数据来源。
- * MCP 显式降级时可能与 configuredDataProvider 不同。
- */
-const lastEffectiveDataProvider = computed((): "mock" | "mcp" | null => {
-  const fromMeta = lastDataRefreshMeta.value?.effectiveProvider;
-  if (fromMeta === "mock" || fromMeta === "mcp") {
-    return fromMeta;
-  }
-  const fromStatus = dataServiceStatus.value?.lastEffectiveProvider;
-  if (fromStatus === "mock" || fromStatus === "mcp") {
-    return fromStatus;
-  }
-  return null;
-});
-
-/**
- * 计算切换 Provider 后用于验收的业务指标快照（来自当前 DataSource Store）。
- * 返回各字段数值与表格行数，供数据源抽屉展示「切换效果」。
- */
-const businessDataEffectPreview = computed(() => ({
-  total: satelliteOverview.total,
-  normal: satelliteOverview.normal,
-  abnormal: satelliteOverview.abnormal,
-  coverage: satelliteOverview.coverage,
-  inventoryRows: satelliteInventory.rows.length,
-  refreshedAt:
-    lastDataRefreshMeta.value?.refreshedAt ?? dataServiceStatus.value?.lastRefreshAt ?? null,
-}));
-
-/**
- * 是否出现「配置 MCP 但实际写入 Mock」等显式降级。
- */
-const isDataProviderDegraded = computed((): boolean => {
-  if (lastDataRefreshMeta.value?.degraded) {
-    return true;
-  }
-  const configured = configuredDataProvider.value;
-  const effective = lastEffectiveDataProvider.value;
-  return Boolean(configured && effective && configured !== effective);
-});
-
-/**
- * 在数据源抽屉中切换业务 Provider，并自动刷新页面绑定数据以展示效果。
- *
- * @param kind - mock 或 mcp
- */
-async function onSelectDataProvider(kind: "mock" | "mcp"): Promise<void> {
-  if (providerSwitchBusy.value || dataRefreshBusy.value) {
-    return;
-  }
-  if (!runtimeProviderSwitchSupported.value) {
-    providerSwitchMessage.value = "";
-    dataRefreshError.value =
-      "当前后端未支持页面切换数据源（缺少 POST /api/data/provider）。请在项目目录停止并重新执行 npm run server 后重试。";
-    return;
-  }
-  providerSwitchMessage.value = "";
-  dataRefreshError.value = "";
-
-  if (configuredDataProvider.value === kind) {
-    providerSwitchMessage.value = "已是当前来源，正在重新拉取数据…";
-    await onRefreshBusinessData();
-    providerSwitchMessage.value = "已用当前来源重新刷新，右侧指标与图表已更新。";
-    return;
-  }
-
-  providerSwitchBusy.value = true;
-  try {
-    const selection = await setDataProviderSelection(kind);
-    applyDataProviderSelectionToStatus(selection);
-    providerSwitchMessage.value =
-      kind === "mock" ? "已切换为 Mock，正在写入演示数据…" : "已切换为 MCP，正在拉取远程 Registry…";
-    await onRefreshBusinessData();
-    providerSwitchMessage.value = `切换完成（${kind}）。下方指标为当前 Store 中的业务数据，预览区已同步。`;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    dataRefreshError.value = message;
-    providerSwitchMessage.value = "";
-    await loadDataServiceStatus();
-  } finally {
-    providerSwitchBusy.value = false;
-  }
-}
-
-/**
- * 清除进程内 Provider 覆盖，恢复仅跟随环境变量 DATA_PROVIDER。
- */
-async function onResetDataProviderToEnv(): Promise<void> {
-  if (providerSwitchBusy.value || dataRefreshBusy.value) {
-    return;
-  }
-  if (!dataServiceStatus.value?.providerOverride) {
-    providerSwitchMessage.value = "当前未覆盖环境变量，无需恢复。";
-    return;
-  }
-  providerSwitchBusy.value = true;
-  providerSwitchMessage.value = "";
-  try {
-    const selection = await setDataProviderSelection(null);
-    applyDataProviderSelectionToStatus(selection);
-    await loadDataServiceStatus();
-    providerSwitchMessage.value = `已恢复环境默认（${dataServiceStatus.value?.envProvider ?? "—"}），正在刷新…`;
-    await onRefreshBusinessData();
-    providerSwitchMessage.value = "已恢复环境默认并完成数据刷新。";
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    dataRefreshError.value = message;
-  } finally {
-    providerSwitchBusy.value = false;
-  }
-}
-
-function isConfiguredProviderActive(kind: "mock" | "mcp"): boolean {
-  return configuredDataProvider.value === kind;
-}
-
-function isEffectiveProviderActive(kind: "mock" | "mcp"): boolean {
-  return lastEffectiveDataProvider.value === kind;
-}
-
-/**
- * 拉取 MCP tools/list（仅 DATA_PROVIDER=mcp 时有效）。
- */
-async function onListMcpTools(): Promise<void> {
-  mcpToolsBusy.value = true;
-  mcpToolsError.value = "";
-  try {
-    const result = await fetchMcpToolNames();
-    mcpToolNames.value = result.tools;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    mcpToolsError.value = message;
-    mcpToolNames.value = [];
-  } finally {
-    mcpToolsBusy.value = false;
-  }
-}
-
-/**
- * 拉取 DataSource 契约（MCP 或 demo 静态回退）。
- */
-async function onFetchDataCatalog(): Promise<void> {
-  catalogBusy.value = true;
-  catalogError.value = "";
-  try {
-    const result = await fetchDataSourceCatalog();
-    catalogOrigin.value = result.catalogOrigin ?? result.provider ?? "ok";
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    catalogError.value = message;
-    catalogOrigin.value = "";
-  } finally {
-    catalogBusy.value = false;
-  }
-}
-
-/**
- * 从服务端 Provider 刷新业务 DataSource（不触发 Agent / 不改变 Schema）。
- */
-async function onRefreshBusinessData(): Promise<void> {
-  dataRefreshBusy.value = true;
-  dataRefreshError.value = "";
-  try {
-    const result = await refreshBusinessDataFromServer();
-    lastDataRefreshMeta.value = result.meta;
-    if (result.meta.degraded) {
-      dataRefreshError.value = result.meta.message ?? "MCP 已显式降级为 Mock";
-    }
-    mockForm.value = {
-      total: satelliteOverview.total,
-      normal: satelliteOverview.normal,
-      abnormal: satelliteOverview.abnormal,
-      coverage: satelliteOverview.coverage,
-      commCount: Number(getCommStatRow()?.count ?? 42),
-      trendNormal: Number(getTrendLastRow()?.normal ?? 132),
-      trendAbnormal: Number(getTrendLastRow()?.abnormal ?? 12),
-      sat001Status: String(getSat001Row()?.status ?? "正常"),
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    dataRefreshError.value = message;
-  } finally {
-    dataRefreshBusy.value = false;
-    await loadDataServiceStatus();
-  }
-}
-
 onMounted(async () => {
+  /** 刷新会话列表 */
   await refreshConversationList();
+  /** 加载数据源状态 */
   await loadDataServiceStatus();
+  /** 刷新业务数据 */
   void onRefreshBusinessData();
+  /** 获取当前会话 id */
   const active = sessionStore.value.activeConversationId;
+  /** 如果当前会话 id 存在且合法，则设置 Harness 会话 id */
   if (active && isHarnessConversationId(active)) {
     harnessConversationId.value = active;
+    /** 获取会话摘要 */
     const summary = conversationList.value.find((item) => item.id === active);
+    /** 设置当前会话标题 */
     currentConversationTitle.value = summary?.title ?? active;
+    /** 应用本地会话状态 */
     applyLocalConversationState(active, currentConversationTitle.value);
+    /** 拉取会话详情 */
     await loadConversationDetail(active);
   }
   // HMR 或会话状态不同步时：左侧有 JSON 但未写入 activeSchema
   if (schemaText.value.trim() && !activeSchema.value) {
+    /** 应用 Schema */
     applySchemaFromText(true);
   }
 });
@@ -1594,28 +975,38 @@ watch(schemaText, () => {
   }, 400);
 });
 
+/** 如果 Schema 文本存在且合法，则处理 */
 if (schemaText.value.trim()) {
+  /** 如果 Schema 需要升级，则设置为默认 Schema */
   if (needsSchemaUpgrade(schemaText.value)) {
     schemaText.value = DEFAULT_UI_SCHEMA_JSON;
   }
+  /** 应用 Schema */
   applySchemaFromText(true);
   lastGoodSchemaText.value = schemaText.value;
 }
 
+/** 验证摘要 */
 const validationSummary = computed(() => {
+  /** 获取解析结果 */
   const r = lastParseResult.value;
   if (!r) return { ok: false, message: "尚未校验" };
+  /** 如果解析成功，则返回成功 */
   if (r.success) return { ok: true, message: "校验通过" };
+  /** 如果解析失败，则返回错误信息 */
   return { ok: false, message: r.errors.join("；") };
 });
 
+/** 生成状态标签 */
 const generateStatusLabel = computed(() => {
+  /** 获取生成状态标签 */
   const map = {
     idle: "待命",
     loading: "生成中…",
     success: "成功",
     error: "失败",
   } as const;
+  /** 返回生成状态标签 */
   return map[generateStatus.value];
 });
 
@@ -1624,6 +1015,7 @@ const metadataPreview = computed(() =>
   lastMetadata.value ? JSON.stringify(lastMetadata.value, null, 2) : "",
 );
 
+/** 组件计数 */
 const componentCount = computed(() => activeSchema.value?.components.length ?? 0);
 
 /** 已通过校验、用于 ReportRenderer 的文档 */
@@ -1631,13 +1023,18 @@ const activeReportDocument = computed(() =>
   lastReportParseResult.value?.success ? lastReportParseResult.value.data : null,
 );
 
+/** 报告验证摘要 */
 const reportValidationSummary = computed(() => {
+  /** 如果渲染产物不为业务报告，则返回成功 */
   if (renderArtifact.value !== "business-report") {
     return { ok: true, message: "—" };
   }
+  /** 获取报告解析结果 */
   const r = lastReportParseResult.value;
   if (!r) return { ok: false, message: "尚未校验报告" };
+  /** 如果报告解析成功，则返回成功 */
   if (r.success) return { ok: true, message: "报告校验通过" };
+  /** 如果报告解析失败，则返回错误信息 */
   return { ok: false, message: r.errors.join("；") };
 });
 
@@ -1669,243 +1066,16 @@ function applyReportFromText(): void {
   lastReportParseResult.value = parseReportDocument(text);
 }
 
+/** 组件类型 */
 const componentTypes = computed(() => {
+  /** 如果 Schema 不存在，则返回空数组 */
   if (!activeSchema.value) return [];
+  /** 获取组件类型 */
   const types = new Set(activeSchema.value.components.map((c) => c.type));
+  /** 返回排序后的组件类型 */
   return [...types].sort();
 });
 
-function getCommStatRow(): Record<string, unknown> | undefined {
-  return satelliteTypeStats.rows.find((row) => row.category === "通信");
-}
-
-/** 折线图 Mock 最后一行（11:00） */
-function getTrendLastRow(): Record<string, unknown> | undefined {
-  const rows = satelliteTrend.rows;
-  return rows.length > 0 ? rows[rows.length - 1] : undefined;
-}
-
-function getSat001Row(): Record<string, unknown> | undefined {
-  return satelliteInventory.rows.find((row) => row.id === "SAT-001");
-}
-
-/** Mock 表单：覆盖 MetricCard / BarChart / DataTable 绑定的 DataSource */
-const mockForm = ref({
-  total: satelliteOverview.total,
-  normal: satelliteOverview.normal,
-  abnormal: satelliteOverview.abnormal,
-  coverage: satelliteOverview.coverage,
-  commCount: Number(getCommStatRow()?.count ?? 42),
-  trendNormal: Number(getTrendLastRow()?.normal ?? 132),
-  trendAbnormal: Number(getTrendLastRow()?.abnormal ?? 12),
-  sat001Status: String(getSat001Row()?.status ?? "正常"),
-});
-
-/**
- * 将表单值写入 Mock DataSource（不修改 Schema JSON）。
- */
-function applyMockDataFromForm(): void {
-  satelliteOverview.total = Number(mockForm.value.total);
-  satelliteOverview.normal = Number(mockForm.value.normal);
-  satelliteOverview.abnormal = Number(mockForm.value.abnormal);
-  satelliteOverview.coverage = Number(mockForm.value.coverage);
-
-  const commRow = getCommStatRow();
-  if (commRow) {
-    commRow.count = Number(mockForm.value.commCount);
-  }
-
-  const sat001 = getSat001Row();
-  if (sat001) {
-    sat001.status = String(mockForm.value.sat001Status);
-  }
-
-  const trendLast = getTrendLastRow();
-  if (trendLast) {
-    trendLast.normal = Number(mockForm.value.trendNormal);
-    trendLast.abnormal = Number(mockForm.value.trendAbnormal);
-  }
-
-  if (hasSatelliteMapBinding.value) {
-    applyMapGeoMockFromForm();
-  } else {
-    notifyDataSourcesChanged();
-  }
-}
-
-/**
- * 一键验收：仅改 DataSource（如 total → 150），Schema 保持绑定 path 不变。
- */
-function onPresetMockUpdate(): void {
-  mockForm.value = {
-    total: 150,
-    normal: 115,
-    abnormal: 8,
-    coverage: 97.2,
-    commCount: 55,
-    trendNormal: 140,
-    trendAbnormal: 15,
-    sat001Status: "维护中",
-  };
-  applyMockDataFromForm();
-}
-
-/** 左侧聊天区是否展开 */
-const leftRailExpanded = ref(true);
-/** 右侧工具区是否展开内容 */
-const rightRailExpanded = ref(true);
-/** 右侧当前面板 */
-const activeRightPanel = ref<RightWorkspacePanelId>("schema");
-
-/** 右侧五个竖向 Tab 的配置（顺序固定） */
-const RIGHT_WORKSPACE_PANELS = [
-  { id: "schema" as const, label: "Agent 返回的 UI Schema", short: "Schema" },
-  { id: "session" as const, label: "会话管理", short: "会话" },
-  { id: "tools" as const, label: "本地示例 Schema", short: "示例" },
-  { id: "mock" as const, label: "Mock / 数据源", short: "Mock" },
-  { id: "debug" as const, label: "运行日志（调试）", short: "日志" },
-];
-
-/**
- * 监听右侧 Mock 面板激活。
- * 回调不返回清理函数。
- * 作用：切到 Mock 时刷新 Provider 状态供切换与高亮展示。
- */
-watch(activeRightPanel, (panel) => {
-  if (panel === "mock") {
-    void loadDataServiceStatus();
-  }
-});
-
-/** 内置本地示例 Schema 的标识，与示例面板按钮一一对应 */
-type LocalExamplePresetId =
-  /** 本地默认态势页 */
-  | "default"
-  /** 饼图专项测试 */
-  | "pie-test"
-  /** 环形图测试 */
-  | "pie-donut"
-  /** 默认页附加饼图 */
-  | "default-with-pie"
-  /** 双系列折线图 */
-  | "line-dual"
-  /** 单系列折线图 */
-  | "line-single"
-  /** 离线 XYZ 底图 */
-  | "map-default"
-  /** 中国视角地图 */
-  | "map-china"
-  /** TMS 底图对比 */
-  | "map-tms"
-  /** 国界场景 A（全图层） */
-  | "map-world-full"
-  /** 国界场景 B（仅界线） */
-  | "map-world-boundary"
-  /** 国界场景 C（纯底图） */
-  | "map-world-raster"
-  /** 卫星态势地图 */
-  | "map-satellite"
-  /** 通信关系图谱 */
-  | "graph-view"
-  /** 地图与表格联动 */
-  | "map-linkage";
-
-/**
- * 规范化 Schema JSON 文本以便比较是否与某份内置示例完全一致。
- *
- * @param text - 原始 Schema 或示例 JSON 字符串
- * @returns 规范化后的字符串；非 JSON 时返回 trim 后的原文
- */
-function normalizeSchemaTextForCompare(text: string): string {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    return "";
-  }
-  try {
-    return JSON.stringify(JSON.parse(trimmed));
-  } catch {
-    return trimmed;
-  }
-}
-
-/** 本地示例 id 与内置 JSON 映射（仅用于示例面板高亮判定） */
-const LOCAL_EXAMPLE_JSON_BY_ID: Record<LocalExamplePresetId, string> = {
-  default: DEFAULT_UI_SCHEMA_JSON,
-  "pie-test": PIE_CHART_TEST_UI_SCHEMA_JSON,
-  "pie-donut": PIE_CHART_DONUT_UI_SCHEMA_JSON,
-  "default-with-pie": DEFAULT_WITH_PIE_UI_SCHEMA_JSON,
-  "line-dual": LINE_CHART_DUAL_UI_SCHEMA_JSON,
-  "line-single": LINE_CHART_SINGLE_UI_SCHEMA_JSON,
-  "map-default": MAP_2D_DEFAULT_UI_SCHEMA_JSON,
-  "map-china": MAP_2D_CHINA_UI_SCHEMA_JSON,
-  "map-tms": MAP_2D_TMS_UI_SCHEMA_JSON,
-  "map-world-full": MAP_2D_WORLD_FULL_UI_SCHEMA_JSON,
-  "map-world-boundary": MAP_2D_WORLD_BOUNDARY_UI_SCHEMA_JSON,
-  "map-world-raster": MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA_JSON,
-  "map-satellite": MAP_2D_SATELLITE_UI_SCHEMA_JSON,
-  "graph-view": GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA_JSON,
-  "map-linkage": MAP_2D_LINKAGE_UI_SCHEMA_JSON,
-};
-
-/**
- * 计算当前编辑区 Schema 是否等于某内置本地示例。
- * 返回匹配的示例 id；非 UI 页面或内容不一致时为 null。
- */
-const activeLocalExampleId = computed((): LocalExamplePresetId | null => {
-  if (renderArtifact.value !== "ui-schema") {
-    return null;
-  }
-  const current = normalizeSchemaTextForCompare(schemaText.value);
-  if (!current) {
-    return null;
-  }
-  for (const [id, json] of Object.entries(LOCAL_EXAMPLE_JSON_BY_ID) as Array<
-    [LocalExamplePresetId, string]
-  >) {
-    if (normalizeSchemaTextForCompare(json) === current) {
-      return id;
-    }
-  }
-  return null;
-});
-
-/**
- * 计算当前 Schema 文本与会话历史中的哪一条版本记录一致。
- * 用于 v1 / v2 等版本按钮高亮。
- */
-const activeSchemaVersionId = computed((): string | null => {
-  if (renderArtifact.value !== "ui-schema") {
-    return null;
-  }
-  const current = normalizeSchemaTextForCompare(schemaText.value);
-  if (!current) {
-    return null;
-  }
-  for (const round of schemaHistory.value) {
-    if (normalizeSchemaTextForCompare(round.uiSchemaText) === current) {
-      return round.versionId;
-    }
-  }
-  return null;
-});
-
-/**
- * 判断示例面板中某个本地示例按钮是否应显示为选中。
- *
- * @param id - 本地示例预设 id
- */
-function isLocalExampleActive(id: LocalExamplePresetId): boolean {
-  return activeLocalExampleId.value === id;
-}
-
-/**
- * 判断某个 Schema 历史版本按钮是否应显示为选中。
- *
- * @param versionId - 版本记录 id
- */
-function isSchemaVersionActive(versionId: string): boolean {
-  return activeSchemaVersionId.value === versionId;
-}
 </script>
 
 <template>
@@ -1913,6 +1083,7 @@ function isSchemaVersionActive(versionId: string): boolean {
     <header class="app__top">
       <div class="app__top-row">
         <h1 class="app__title">Harness Agent · 态势页面与业务报告</h1>
+        <!-- 主题偏好控制 -->
         <ThemePreferenceControl />
       </div>
       <p class="app__hint">
@@ -1924,118 +1095,96 @@ function isSchemaVersionActive(versionId: string): boolean {
     </header>
 
     <div class="app__workspace">
+      <!-- 左侧工作区 -->
       <AppWorkspaceLeftRail v-model:expanded="leftRailExpanded">
-          <div class="app__session-compact">
-            <div class="app__session-head">
-              <div class="app__actions">
-                <button
-                  type="button"
-                  class="app__btn app__btn--primary"
-                  :disabled="generateStatus === 'loading' || sessionBusy"
-                  @click="onCreateHarnessConversation"
-                >
-                  新建会话
-                </button>
-                <button
-                  type="button"
-                  class="app__btn"
-                  :disabled="sessionBusy"
-                  @click="refreshConversationList"
-                >
-                  刷新
-                </button>
-              </div>
+        <div class="app__session-compact">
+          <div class="app__session-head">
+            <div class="app__actions">
+              <button type="button" class="app__btn app__btn--primary"
+                :disabled="generateStatus === 'loading' || sessionBusy" @click="onCreateHarnessConversation">
+                新建会话
+              </button>
+              <button type="button" class="app__btn" :disabled="sessionBusy" @click="refreshConversationList">
+                刷新
+              </button>
             </div>
-            <p class="app__patch-note app__patch-note--tight">
-              <strong>{{ currentConversationTitle || "未选择" }}</strong>
-              <code>{{ harnessConversationId || "—" }}</code>
-            </p>
-            <p class="app__patch-note">
-              Schema 版本与 JSON 在右侧「Schema」Tab；本地示例、Mock 与日志在其它 Tab 切换。
-            </p>
           </div>
-          <div class="app__generation-mode">
-            <label class="app__nl-label" for="generation-mode">生成模式</label>
-            <select id="generation-mode" v-model="generationMode" class="app__select">
-              <option v-for="mode in GENERATION_MODES" :key="mode" :value="mode">
-                {{ generationModeLabel(mode) }}
-              </option>
-            </select>
-          </div>
-          <label class="app__nl-label" for="nl-input">自然语言需求</label>
-          <textarea
-            id="nl-input"
-            v-model="naturalLanguageInput"
-            class="app__nl-textarea app__nl-textarea--tall"
-            rows="8"
-            placeholder="例如：在现有页面增加一张异常卫星指标卡…"
-          />
-          <div class="app__actions app__actions--primary">
-            <button
-              type="button"
-              class="app__btn app__btn--primary"
-              :disabled="generateStatus === 'loading' || !harnessConversationId"
-              @click="onGenerateFromNaturalLanguage"
-            >
-              Agent 生成
-            </button>
-            <button
-              type="button"
-              class="app__btn"
-              :disabled="!harnessConversationId"
-              @click="onRestorePreviousSchemaVersion"
-            >
-              恢复上一版本
-            </button>
-          </div>
-          <p class="app__agent-status" :class="generateStatus === 'error' ? 'app__err' : ''">
-            状态：{{ generateStatusLabel }} · {{ harnessConversationId || "未填写" }}
-            <span v-if="lastMetadata">
-              · steps {{ lastMetadata.steps ?? "—" }} · toolCalls {{ lastMetadata.toolCalls ?? "—" }}
-            </span>
-            <span v-if="agentStatusMessage"> — {{ agentStatusMessage }}</span>
+          <p class="app__patch-note app__patch-note--tight">
+            <strong>{{ currentConversationTitle || "未选择" }}</strong>
+            <code>{{ harnessConversationId || "—" }}</code>
           </p>
+          <p class="app__patch-note">
+            Schema 版本与 JSON 在右侧「Schema」Tab；本地示例、Mock 与日志在其它 Tab 切换。
+          </p>
+        </div>
+        <div class="app__generation-mode">
+          <label class="app__nl-label" for="generation-mode">生成模式</label>
+          <select id="generation-mode" v-model="generationMode" class="app__select">
+            <option v-for="mode in GENERATION_MODES" :key="mode" :value="mode">
+              <!-- 生成模式标签 -->
+              {{ generationModeLabel(mode) }}
+            </option>
+          </select>
+        </div>
+        <label class="app__nl-label" for="nl-input">自然语言需求</label>
+        <textarea id="nl-input" v-model="naturalLanguageInput" class="app__nl-textarea app__nl-textarea--tall" rows="8"
+          placeholder="例如：在现有页面增加一张异常卫星指标卡…" />
+        <div class="app__actions app__actions--primary">
+          <button type="button" class="app__btn app__btn--primary"
+            :disabled="generateStatus === 'loading' || !harnessConversationId" @click="onGenerateFromNaturalLanguage">
+            Agent 生成
+          </button>
+          <button type="button" class="app__btn" :disabled="!harnessConversationId"
+            @click="onRestorePreviousSchemaVersion">
+            恢复上一版本
+          </button>
+        </div>
+        <p class="app__agent-status" :class="generateStatus === 'error' ? 'app__err' : ''">
+          状态：{{ generateStatusLabel }} · {{ harnessConversationId || "未填写" }}
+          <span v-if="lastMetadata">
+            · steps {{ lastMetadata.steps ?? "—" }} · toolCalls {{ lastMetadata.toolCalls ?? "—" }}
+          </span>
+          <span v-if="agentStatusMessage"> — {{ agentStatusMessage }}</span>
+        </p>
       </AppWorkspaceLeftRail>
-
+      <!-- 中间工作区 -->
       <section class="app__center app__panel app__panel--preview" aria-label="渲染预览">
         <div class="app__panel-head">
           <h2>实时渲染</h2>
         </div>
         <!-- 预览内容区：Preview Shell 统一容器，内部分支仅切换渲染器 -->
         <div class="app__preview-body">
+          <!-- 预览内容区：Preview Shell 统一容器，内部分支仅切换渲染器 -->
           <PreviewShell>
-            <ReportRenderer
-              v-if="renderArtifact === 'business-report' && activeReportDocument"
-              :document="activeReportDocument"
-            />
-            <p
-              v-else-if="renderArtifact === 'business-report'"
-              class="app__empty app__err"
-            >
+            <!-- 如果渲染产物为业务报告且有报告文档，则渲染报告 -->
+            <ReportRenderer v-if="renderArtifact === 'business-report' && activeReportDocument"
+              :document="activeReportDocument" />
+            <!-- 如果渲染产物为业务报告且没有报告文档，则显示错误信息 -->
+            <p v-else-if="renderArtifact === 'business-report'" class="app__empty app__err">
               {{ reportValidationSummary.message }}
             </p>
+            <!-- 如果渲染产物为 UI Schema，则渲染 Schema -->
             <SchemaRenderer v-else-if="activeSchema" :schema="activeSchema" />
+            <!-- 如果渲染产物为 UI Schema 且 Schema 不存在，则显示错误信息 -->
             <p v-else class="app__empty">请输入合法 Schema 后点击「重新校验并渲染」</p>
           </PreviewShell>
         </div>
       </section>
 
-      <AppWorkspaceRightRail
-        v-model:expanded="rightRailExpanded"
-        v-model:active-panel="activeRightPanel"
-        :panels="RIGHT_WORKSPACE_PANELS"
-      >
+      <!-- 右侧工作区 -->
+      <AppWorkspaceRightRail v-model:expanded="rightRailExpanded" v-model:active-panel="activeRightPanel"
+        :panels="RIGHT_WORKSPACE_PANELS">
+        <!-- Schema 面板 -->
         <template #schema>
+          <!-- 如果 Schema 历史存在，则显示 Schema 版本 -->
           <section v-if="schemaHistory.length" class="app__schema-versions" aria-label="本会话 Schema 版本">
             <p class="app__schema-versions-label">Agent 生成版本（点击切换编辑区与预览）</p>
             <ul class="app__schema-versions-list">
+              <!-- 遍历 Schema 历史 -->
               <li v-for="(round, index) in schemaHistory" :key="round.versionId">
-                <button
-                  type="button"
-                  class="app__schema-version-btn"
+                <button type="button" class="app__schema-version-btn"
                   :class="{ 'app__schema-version-btn--active': isSchemaVersionActive(round.versionId) }"
-                  @click="onActivateSchemaVersion(round)"
-                >
+                  @click="onActivateSchemaVersion(round)">
                   <span class="app__schema-version-btn__title">v{{ index + 1 }}</span>
                   <span class="app__schema-version-btn__meta">
                     {{ round.componentTypes.join(", ") || "无组件" }}
@@ -2045,6 +1194,7 @@ function isSchemaVersionActive(versionId: string): boolean {
             </ul>
           </section>
           <div class="app__panel-head app__panel-head--in-rail">
+            <!-- 如果渲染产物为 UI Schema，则显示高级编辑模式切换 -->
             <label v-if="renderArtifact === 'ui-schema'" class="app__switch">
               <input v-model="schemaAdvancedEdit" type="checkbox" />
               高级：手动编辑 JSON
@@ -2054,15 +1204,9 @@ function isSchemaVersionActive(versionId: string): boolean {
               高级：手动编辑报告 JSON
             </label>
           </div>
-          <textarea
-            v-model="artifactEditorText"
-            class="app__textarea app__textarea--rail"
-            spellcheck="false"
-            :readonly="!schemaAdvancedEdit"
-            :aria-label="
-              renderArtifact === 'business-report' ? 'ReportDocument（Agent 输出）' : 'UI Schema（Agent 输出）'
-            "
-          />
+          <textarea v-model="artifactEditorText" class="app__textarea app__textarea--rail" spellcheck="false"
+            :readonly="!schemaAdvancedEdit" :aria-label="renderArtifact === 'business-report' ? 'ReportDocument（Agent 输出）' : 'UI Schema（Agent 输出）'
+              " />
           <div class="app__actions">
             <button type="button" class="app__btn" @click="onRenderClick">重新校验并渲染</button>
           </div>
@@ -2070,503 +1214,370 @@ function isSchemaVersionActive(versionId: string): boolean {
             Schema 未进入渲染区：点「重新校验并渲染」，或勾选「高级：手动编辑 JSON」。
           </p>
         </template>
-
+        <!-- 会话面板 -->
         <template #session>
-      <ul v-if="conversationList.length" class="app__conv-list">
-        <li v-for="item in conversationList" :key="item.id">
-          <button
-            type="button"
-            class="app__conv-btn"
-            :class="{ 'app__conv-btn--active': item.id === harnessConversationId }"
-            :disabled="sessionBusy || generateStatus === 'loading'"
-            @click="onSelectConversation(item.id)"
-          >
-            <span class="app__conv-title">{{ item.title || item.id }}</span>
-            <span class="app__conv-meta">{{ item.id }} · {{ item.message_count ?? 0 }} 条</span>
-          </button>
-        </li>
-      </ul>
-      <p v-else class="app__patch-note">暂无历史会话，请在左侧对话栏点击「新建会话」。</p>
-      <details v-if="harnessMessages.length" class="app__meta">
-        <summary>Harness 历史消息（{{ harnessMessages.length }}）</summary>
-        <ul class="app__msg-list">
-          <li v-for="msg in harnessMessages" :key="msg.id ?? msg.created_at">
-            <strong>{{ msg.role }}</strong>：{{ (msg.content ?? "").slice(0, 200) }}
-          </li>
-        </ul>
-      </details>
-        </template>
-
-        <template #tools>
-      <p class="app__patch-note">本地加载示例页面，不经过 Agent。加载后左侧 JSON 与右侧预览会同步更新。</p>
-      <div class="app__actions app__actions--wrap app__example-grid">
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('default') }"
-          @click="onLoadDefaultSchema"
-        >
-          本地默认页（不经 Agent）
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('pie-test') }"
-          @click="onLoadPieChartTestSchema"
-        >
-          饼图测试 Schema
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('pie-donut') }"
-          @click="onLoadPieDonutTestSchema"
-        >
-          环形图测试 Schema
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('default-with-pie') }"
-          @click="onLoadDefaultWithPieSchema"
-        >
-          默认页 + 饼图
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('line-dual') }"
-          @click="onLoadLineChartDualSchema"
-        >
-          折线图（双系列）
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('line-single') }"
-          @click="onLoadLineChartSingleSchema"
-        >
-          折线图（单系列）
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('map-default') }"
-          @click="onLoadMap2dDefaultSchema"
-        >
-          地图（离线 XYZ）
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('map-china') }"
-          @click="onLoadMap2dChinaSchema"
-        >
-          地图（中国视角）
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('map-tms') }"
-          @click="onLoadMap2dTmsSchema"
-        >
-          地图（TMS 对比）
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('map-world-full') }"
-          @click="onLoadMapWorldFullSchema"
-        >
-          国界场景A（全图层）
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('map-world-boundary') }"
-          @click="onLoadMapWorldBoundarySchema"
-        >
-          国界场景B（仅线）
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('map-world-raster') }"
-          @click="onLoadMapWorldRasterOnlySchema"
-        >
-          国界场景C（纯底图）
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('map-satellite') }"
-          @click="onLoadMapSatelliteSchema"
-        >
-          卫星态势地图
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('graph-view') }"
-          @click="onLoadGraphViewSchema"
-        >
-          通信关系图谱
-        </button>
-        <button
-          type="button"
-          class="app__btn app__btn--chip"
-          :class="{ 'app__btn--active': isLocalExampleActive('map-linkage') }"
-          @click="onLoadMapLinkageSchema"
-        >
-          地图表格联动
-        </button>
-        <button type="button" class="app__btn app__btn--chip" @click="onClearSatelliteSelection">
-          清除卫星选中
-        </button>
-      </div>
-      <details v-if="rejectedAgentSchemaText" class="app__meta app__meta--debug">
-        <summary>本轮被拒绝的 Agent Schema</summary>
-        <pre>{{ rejectedAgentSchemaText }}</pre>
-      </details>
-      <details v-if="metadataPreview" class="app__meta app__meta--debug">
-        <summary>Harness 诊断</summary>
-        <pre>{{ metadataPreview }}</pre>
-      </details>
-        </template>
-
-        <template #mock>
-      <div class="app__mock-unified" aria-label="本地 Mock 联调">
-        <h3 class="app__mock-title">本地 Mock 联调（指标 / 地图 / 表格）</h3>
-        <p class="app__patch-note">
-          除下方「业务数据来源」外，指标、地图点位与表格数据集中在此编辑。新增卫星：填写<strong>名称</strong>与经纬度后点「新增卫星并显示」。
-        </p>
-        <p v-if="mockLabMessage" class="app__provider-msg" role="status">{{ mockLabMessage }}</p>
-
-        <section class="app__mock-section">
-          <h4 class="app__mock-subtitle">指标与表格</h4>
-          <div class="app__mock-grid">
-            <label class="app__field">
-              <span>卫星总数 total · 卡片</span>
-              <input v-model.number="mockForm.total" type="number" min="0" />
-            </label>
-            <label class="app__field">
-              <span>正常数量 normal · 卡片</span>
-              <input v-model.number="mockForm.normal" type="number" min="0" />
-            </label>
-            <label class="app__field">
-              <span>异常数量 abnormal · 卡片</span>
-              <input v-model.number="mockForm.abnormal" type="number" min="0" />
-            </label>
-            <label class="app__field">
-              <span>覆盖率 coverage · 卡片</span>
-              <input v-model.number="mockForm.coverage" type="number" step="0.1" min="0" max="100" />
-            </label>
-            <label class="app__field">
-              <span>通信数量 commCount · 柱状图</span>
-              <input v-model.number="mockForm.commCount" type="number" min="0" />
-            </label>
-            <label class="app__field">
-              <span>11:00 normal · 折线图</span>
-              <input v-model.number="mockForm.trendNormal" type="number" min="0" />
-            </label>
-            <label class="app__field">
-              <span>11:00 abnormal · 折线图</span>
-              <input v-model.number="mockForm.trendAbnormal" type="number" min="0" />
-            </label>
-            <label class="app__field">
-              <span>SAT-001 状态 · 表格</span>
-              <input v-model="mockForm.sat001Status" type="text" />
-            </label>
-          </div>
-        </section>
-
-        <section
-          v-if="hasSatelliteMapBinding || hasSatelliteTrackBinding || hasMap2dInActiveSchema"
-          class="app__mock-section"
-        >
-          <h4 class="app__mock-subtitle">地图（satelliteMapData / map-2d）</h4>
-          <div v-if="hasSatelliteMapBinding" class="app__mock-grid">
-            <label class="app__field">
-              <span>卫星 id（可输入或从列表选）</span>
-              <input
-                v-model="mapGeoMockForm.featureId"
-                type="text"
-                list="map-geo-feature-ids"
-                placeholder="SAT-001 或留空自动分配"
-              />
-              <datalist id="map-geo-feature-ids">
-                <option
-                  v-for="opt in mapGeoFeaturePickerOptions"
-                  :key="opt.id"
-                  :value="opt.id"
-                  :label="opt.label"
-                />
-              </datalist>
-            </label>
-            <label class="app__field">
-              <span>名称（新增时必填）</span>
-              <input v-model="mapGeoMockForm.name" type="text" placeholder="例如：试验星一号" />
-            </label>
-            <label class="app__field">
-              <span>经度</span>
-              <input v-model.number="mapGeoMockForm.lng" type="number" step="0.01" />
-            </label>
-            <label class="app__field">
-              <span>纬度</span>
-              <input v-model.number="mapGeoMockForm.lat" type="number" step="0.01" />
-            </label>
-            <label class="app__field">
-              <span>status</span>
-              <select v-model="mapGeoMockForm.status">
-                <option value="normal">normal</option>
-                <option value="abnormal">abnormal</option>
-              </select>
-            </label>
-          </div>
-          <div v-if="hasSatelliteTrackBinding" class="app__mock-grid">
-            <label class="app__field">
-              <span>轨迹卫星 id</span>
-              <input
-                v-model="mapTrackMockForm.satelliteId"
-                type="text"
-                list="map-track-satellite-ids"
-              />
-              <datalist id="map-track-satellite-ids">
-                <option
-                  v-for="f in satelliteMapData.trackCollection.features"
-                  :key="String(f.id)"
-                  :value="String((f.properties as Record<string, unknown>)?.id ?? '')"
-                />
-              </datalist>
-            </label>
-            <label class="app__field">
-              <span>轨迹首点经度</span>
-              <input v-model.number="mapTrackMockForm.lng" type="number" step="0.01" />
-            </label>
-            <label class="app__field">
-              <span>轨迹首点纬度</span>
-              <input v-model.number="mapTrackMockForm.lat" type="number" step="0.01" />
-            </label>
-          </div>
-          <div v-if="hasMap2dInActiveSchema" class="app__mock-grid">
-            <label class="app__field">
-              <span>经度 center[0]</span>
-              <input v-model.number="mapViewForm.centerLon" type="number" step="0.1" />
-            </label>
-            <label class="app__field">
-              <span>纬度 center[1]</span>
-              <input v-model.number="mapViewForm.centerLat" type="number" step="0.1" />
-            </label>
-            <label class="app__field">
-              <span>zoom</span>
-              <input v-model.number="mapViewForm.zoom" type="number" min="4" max="8" step="0.5" />
-            </label>
-            <label class="app__field app__field--checkbox">
-              <span>显示卫星轨迹</span>
-              <input v-model="mapViewForm.showSatelliteTracks" type="checkbox" />
-            </label>
-          </div>
-        </section>
-
-        <div class="app__actions app__actions--wrap">
-          <button type="button" class="app__btn app__btn--primary" @click="onApplyMetricsMockOnly">
-            应用指标与表格 Mock
-          </button>
-          <button
-            v-if="hasSatelliteMapBinding || hasMap2dInActiveSchema"
-            type="button"
-            class="app__btn"
-            @click="onApplyMapMockBundle"
-          >
-            应用地图 Mock
-          </button>
-          <button
-            v-if="hasSatelliteMapBinding"
-            type="button"
-            class="app__btn"
-            @click="onApplyMapGeoMockOnly"
-          >
-            更新当前点位
-          </button>
-          <button
-            v-if="hasSatelliteMapBinding"
-            type="button"
-            class="app__btn app__btn--primary"
-            @click="onAddMockSatellite"
-          >
-            新增卫星并显示
-          </button>
-          <button
-            v-if="hasSatelliteMapBinding"
-            type="button"
-            class="app__btn"
-            @click="onRemoveMockMapFeature"
-          >
-            删除当前点
-          </button>
-          <button type="button" class="app__btn" @click="onPresetMockUpdate">
-            验收预设（total=150）
-          </button>
-        </div>
-
-        <p v-if="!hasSatelliteMapBinding" class="app__patch-note">
-          地图点位编辑需先加载「卫星态势地图」或「地图表格联动」等含 geojson 绑定的 Schema。
-        </p>
-      </div>
-
-      <div class="app__data-provider" aria-label="业务数据来源">
-          <h4 class="app__mock-subtitle">业务数据来源（Mock / MCP）</h4>
-          <p
-            v-if="!runtimeProviderSwitchSupported"
-            class="app__data-error app__provider-unsupported"
-            role="alert"
-          >
-            当前 <code>npm run server</code> 进程较旧，无法在页面切换 Mock/MCP。请停止终端中的 server
-            后重新执行 <code>npm run server</code>，再打开本抽屉重试。
-          </p>
-          <div
-            class="app__provider-switch"
-            role="group"
-            aria-label="切换服务端 Provider"
-          >
-            <button
-              type="button"
-              class="app__btn app__btn--chip app__provider-option"
-              :class="{ 'app__btn--active': isConfiguredProviderActive('mock') }"
-              :disabled="providerSwitchBusy || dataRefreshBusy || !runtimeProviderSwitchSupported"
-              @click="onSelectDataProvider('mock')"
-            >
-              Mock 本地演示
-            </button>
-            <button
-              type="button"
-              class="app__btn app__btn--chip app__provider-option"
-              :class="{ 'app__btn--active': isConfiguredProviderActive('mcp') }"
-              :disabled="providerSwitchBusy || dataRefreshBusy || !runtimeProviderSwitchSupported"
-              @click="onSelectDataProvider('mcp')"
-            >
-              MCP 远程服务
-            </button>
-          </div>
-          <p class="app__patch-note app__provider-meta">
-            当前配置：<strong>{{ configuredDataProvider ?? "—" }}</strong>
-            · 环境变量默认：<code>{{ dataServiceStatus?.envProvider ?? "—" }}</code>
-            <template v-if="dataServiceStatus?.providerOverride">
-              · <span class="app__provider-override">已临时覆盖环境变量</span>
-              <button
-                type="button"
-                class="app__link-btn"
-                :disabled="providerSwitchBusy || dataRefreshBusy"
-                @click="onResetDataProviderToEnv"
-              >
-                恢复环境默认
+          <ul v-if="conversationList.length" class="app__conv-list">
+            <li v-for="item in conversationList" :key="item.id">
+              <button type="button" class="app__conv-btn"
+                :class="{ 'app__conv-btn--active': item.id === harnessConversationId }"
+                :disabled="sessionBusy || generateStatus === 'loading'" @click="onSelectConversation(item.id)">
+                <span class="app__conv-title">{{ item.title || item.id }}</span>
+                <span class="app__conv-meta">{{ item.id }} · {{ item.message_count ?? 0 }} 条</span>
               </button>
-            </template>
-          </p>
-          <div
-            v-if="lastEffectiveDataProvider || businessDataEffectPreview.refreshedAt"
-            class="app__provider-effect"
-            aria-live="polite"
-          >
-            <p class="app__provider-effect-title">切换 / 刷新后的数据效果</p>
-            <div class="app__provider-badges">
-              <span
-                class="app__provider-badge"
-                :class="{ 'app__provider-badge--active': isEffectiveProviderActive('mock') }"
-              >
-                写入 Mock
-              </span>
-              <span
-                class="app__provider-badge"
-                :class="{ 'app__provider-badge--active': isEffectiveProviderActive('mcp') }"
-              >
-                写入 MCP
-              </span>
-            </div>
-            <p v-if="isDataProviderDegraded" class="app__data-error app__provider-degraded" role="status">
-              已配置 {{ configuredDataProvider }}，但实际写入
-              {{ lastEffectiveDataProvider }}（MCP_FALLBACK_TO_MOCK 或 MCP 不可用）。
-              若需要纯 Mock，请点上方「Mock 本地演示」切换配置（需新版 server）。
-            </p>
-            <ul class="app__provider-metrics">
-              <li>卫星总数 <strong>{{ businessDataEffectPreview.total }}</strong></li>
-              <li>正常 <strong>{{ businessDataEffectPreview.normal }}</strong></li>
-              <li>异常 <strong>{{ businessDataEffectPreview.abnormal }}</strong></li>
-              <li>覆盖率 <strong>{{ businessDataEffectPreview.coverage }}%</strong></li>
-              <li>列表行数 <strong>{{ businessDataEffectPreview.inventoryRows }}</strong></li>
+            </li>
+          </ul>
+          <p v-else class="app__patch-note">暂无历史会话，请在左侧对话栏点击「新建会话」。</p>
+          <details v-if="harnessMessages.length" class="app__meta">
+            <summary>Harness 历史消息（{{ harnessMessages.length }}）</summary>
+            <ul class="app__msg-list">
+              <li v-for="msg in harnessMessages" :key="msg.id ?? msg.created_at">
+                <strong>{{ msg.role }}</strong>：{{ (msg.content ?? "").slice(0, 200) }}
+              </li>
             </ul>
-            <p v-if="businessDataEffectPreview.refreshedAt" class="app__patch-note">
-              最近刷新：<code>{{ businessDataEffectPreview.refreshedAt }}</code>
+          </details>
+        </template>
+        <!-- 工具面板 -->
+        <template #tools>
+          <p class="app__patch-note">本地加载示例页面，不经过 Agent。加载后左侧 JSON 与右侧预览会同步更新。</p>
+          <div class="app__actions app__actions--wrap app__example-grid">
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('default') }" @click="onLoadDefaultSchema">
+              本地默认页（不经 Agent）
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('pie-test') }" @click="onLoadPieChartTestSchema">
+              饼图测试 Schema
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('pie-donut') }" @click="onLoadPieDonutTestSchema">
+              环形图测试 Schema
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('default-with-pie') }"
+              @click="onLoadDefaultWithPieSchema">
+              默认页 + 饼图
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('line-dual') }" @click="onLoadLineChartDualSchema">
+              折线图（双系列）
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('line-single') }" @click="onLoadLineChartSingleSchema">
+              折线图（单系列）
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('map-default') }" @click="onLoadMap2dDefaultSchema">
+              地图（离线 XYZ）
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('map-china') }" @click="onLoadMap2dChinaSchema">
+              地图（中国视角）
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('map-tms') }" @click="onLoadMap2dTmsSchema">
+              地图（TMS 对比）
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('map-world-full') }" @click="onLoadMapWorldFullSchema">
+              国界场景A（全图层）
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('map-world-boundary') }"
+              @click="onLoadMapWorldBoundarySchema">
+              国界场景B（仅线）
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('map-world-raster') }"
+              @click="onLoadMapWorldRasterOnlySchema">
+              国界场景C（纯底图）
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('map-satellite') }" @click="onLoadMapSatelliteSchema">
+              卫星态势地图
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('graph-view') }" @click="onLoadGraphViewSchema">
+              通信关系图谱
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('map-linkage') }" @click="onLoadMapLinkageSchema">
+              地图表格联动
+            </button>
+            <button type="button" class="app__btn app__btn--chip" @click="onClearSatelliteSelection">
+              清除卫星选中
+            </button>
+          </div>
+          <details v-if="rejectedAgentSchemaText" class="app__meta app__meta--debug">
+            <summary>本轮被拒绝的 Agent Schema</summary>
+            <pre>{{ rejectedAgentSchemaText }}</pre>
+          </details>
+          <details v-if="metadataPreview" class="app__meta app__meta--debug">
+            <summary>Harness 诊断</summary>
+            <pre>{{ metadataPreview }}</pre>
+          </details>
+        </template>
+        <!-- Mock 面板 -->
+        <template #mock>
+          <div class="app__mock-unified" aria-label="本地 Mock 联调">
+            <h3 class="app__mock-title">本地 Mock 联调（指标 / 地图 / 表格）</h3>
+            <p class="app__patch-note">
+              除下方「业务数据来源」外，指标、地图点位与表格数据集中在此编辑。新增卫星：填写<strong>名称</strong>与经纬度后点「新增卫星并显示」。
+            </p>
+            <p v-if="mockLabMessage" class="app__provider-msg" role="status">{{ mockLabMessage }}</p>
+
+            <section class="app__mock-section">
+              <h4 class="app__mock-subtitle">指标与表格</h4>
+              <div class="app__mock-grid">
+                <label class="app__field">
+                  <span>卫星总数 total · 卡片</span>
+                  <input v-model.number="mockForm.total" type="number" min="0" />
+                </label>
+                <label class="app__field">
+                  <span>正常数量 normal · 卡片</span>
+                  <input v-model.number="mockForm.normal" type="number" min="0" />
+                </label>
+                <label class="app__field">
+                  <span>异常数量 abnormal · 卡片</span>
+                  <input v-model.number="mockForm.abnormal" type="number" min="0" />
+                </label>
+                <label class="app__field">
+                  <span>覆盖率 coverage · 卡片</span>
+                  <input v-model.number="mockForm.coverage" type="number" step="0.1" min="0" max="100" />
+                </label>
+                <label class="app__field">
+                  <span>通信数量 commCount · 柱状图</span>
+                  <input v-model.number="mockForm.commCount" type="number" min="0" />
+                </label>
+                <label class="app__field">
+                  <span>11:00 normal · 折线图</span>
+                  <input v-model.number="mockForm.trendNormal" type="number" min="0" />
+                </label>
+                <label class="app__field">
+                  <span>11:00 abnormal · 折线图</span>
+                  <input v-model.number="mockForm.trendAbnormal" type="number" min="0" />
+                </label>
+                <label class="app__field">
+                  <span>SAT-001 状态 · 表格</span>
+                  <input v-model="mockForm.sat001Status" type="text" />
+                </label>
+              </div>
+            </section>
+
+            <section v-if="hasSatelliteMapBinding || hasSatelliteTrackBinding || hasMap2dInActiveSchema"
+              class="app__mock-section">
+              <h4 class="app__mock-subtitle">地图（satelliteMapData / map-2d）</h4>
+              <div v-if="hasSatelliteMapBinding" class="app__mock-grid">
+                <label class="app__field">
+                  <span>卫星 id（可输入或从列表选）</span>
+                  <input v-model="mapGeoMockForm.featureId" type="text" list="map-geo-feature-ids"
+                    placeholder="SAT-001 或留空自动分配" />
+                  <datalist id="map-geo-feature-ids">
+                    <option v-for="opt in mapGeoFeaturePickerOptions" :key="opt.id" :value="opt.id"
+                      :label="opt.label" />
+                  </datalist>
+                </label>
+                <label class="app__field">
+                  <span>名称（新增时必填）</span>
+                  <input v-model="mapGeoMockForm.name" type="text" placeholder="例如：试验星一号" />
+                </label>
+                <label class="app__field">
+                  <span>经度</span>
+                  <input v-model.number="mapGeoMockForm.lng" type="number" step="0.01" />
+                </label>
+                <label class="app__field">
+                  <span>纬度</span>
+                  <input v-model.number="mapGeoMockForm.lat" type="number" step="0.01" />
+                </label>
+                <label class="app__field">
+                  <span>status</span>
+                  <select v-model="mapGeoMockForm.status">
+                    <option value="normal">normal</option>
+                    <option value="abnormal">abnormal</option>
+                  </select>
+                </label>
+              </div>
+              <div v-if="hasSatelliteTrackBinding" class="app__mock-grid">
+                <label class="app__field">
+                  <span>轨迹卫星 id</span>
+                  <input v-model="mapTrackMockForm.satelliteId" type="text" list="map-track-satellite-ids" />
+                  <datalist id="map-track-satellite-ids">
+                    <option v-for="f in satelliteMapData.trackCollection.features" :key="String(f.id)"
+                      :value="String((f.properties as Record<string, unknown>)?.id ?? '')" />
+                  </datalist>
+                </label>
+                <label class="app__field">
+                  <span>轨迹首点经度</span>
+                  <input v-model.number="mapTrackMockForm.lng" type="number" step="0.01" />
+                </label>
+                <label class="app__field">
+                  <span>轨迹首点纬度</span>
+                  <input v-model.number="mapTrackMockForm.lat" type="number" step="0.01" />
+                </label>
+              </div>
+              <div v-if="hasMap2dInActiveSchema" class="app__mock-grid">
+                <label class="app__field">
+                  <span>经度 center[0]</span>
+                  <input v-model.number="mapViewForm.centerLon" type="number" step="0.1" />
+                </label>
+                <label class="app__field">
+                  <span>纬度 center[1]</span>
+                  <input v-model.number="mapViewForm.centerLat" type="number" step="0.1" />
+                </label>
+                <label class="app__field">
+                  <span>zoom</span>
+                  <input v-model.number="mapViewForm.zoom" type="number" min="4" max="8" step="0.5" />
+                </label>
+                <label class="app__field app__field--checkbox">
+                  <span>显示卫星轨迹</span>
+                  <input v-model="mapViewForm.showSatelliteTracks" type="checkbox" />
+                </label>
+              </div>
+            </section>
+
+            <div class="app__actions app__actions--wrap">
+              <button type="button" class="app__btn app__btn--primary" @click="onApplyMetricsMockOnly">
+                应用指标与表格 Mock
+              </button>
+              <button v-if="hasSatelliteMapBinding || hasMap2dInActiveSchema" type="button" class="app__btn"
+                @click="onApplyMapMockBundle">
+                应用地图 Mock
+              </button>
+              <button v-if="hasSatelliteMapBinding" type="button" class="app__btn" @click="onApplyMapGeoMockOnly">
+                更新当前点位
+              </button>
+              <button v-if="hasSatelliteMapBinding" type="button" class="app__btn app__btn--primary"
+                @click="onAddMockSatellite">
+                新增卫星并显示
+              </button>
+              <button v-if="hasSatelliteMapBinding" type="button" class="app__btn" @click="onRemoveMockMapFeature">
+                删除当前点
+              </button>
+              <button type="button" class="app__btn" @click="onPresetMockUpdate">
+                验收预设（total=150）
+              </button>
+            </div>
+
+            <p v-if="!hasSatelliteMapBinding" class="app__patch-note">
+              地图点位编辑需先加载「卫星态势地图」或「地图表格联动」等含 geojson 绑定的 Schema。
             </p>
           </div>
-          <p v-if="providerSwitchMessage" class="app__provider-msg" role="status">
-            {{ providerSwitchMessage }}
-          </p>
-          <p class="app__patch-note">
-            切换后自动调用 <code>POST /api/data/refresh</code> 写入 DataSource，右侧预览区图表/卡片会立即更新。
-            <template v-if="dataServiceStatus?.mcpTransport">
-              MCP 传输：<code>{{ dataServiceStatus.mcpTransport }}</code>
-            </template>
-          </p>
-          <div class="app__actions">
-            <button
-              type="button"
-              class="app__btn"
-              :disabled="dataRefreshBusy"
-              @click="onRefreshBusinessData"
-            >
-              {{ dataRefreshBusy ? "刷新中…" : "从数据源刷新业务数据" }}
-            </button>
-            <button
-              v-if="configuredDataProvider === 'mcp'"
-              type="button"
-              class="app__btn"
-              :disabled="mcpToolsBusy"
-              @click="onListMcpTools"
-            >
-              {{ mcpToolsBusy ? "列举中…" : "MCP tools/list" }}
-            </button>
-            <button type="button" class="app__btn" :disabled="catalogBusy" @click="onFetchDataCatalog">
-              {{ catalogBusy ? "拉取中…" : "DataSource catalog" }}
-            </button>
+
+          <div class="app__data-provider" aria-label="业务数据来源">
+            <h4 class="app__mock-subtitle">业务数据来源（Mock / MCP）</h4>
+            <p v-if="!runtimeProviderSwitchSupported" class="app__data-error app__provider-unsupported" role="alert">
+              当前 <code>npm run server</code> 进程较旧，无法在页面切换 Mock/MCP。请停止终端中的 server
+              后重新执行 <code>npm run server</code>，再打开本抽屉重试。
+            </p>
+            <div class="app__provider-switch" role="group" aria-label="切换服务端 Provider">
+              <button type="button" class="app__btn app__btn--chip app__provider-option"
+                :class="{ 'app__btn--active': isConfiguredProviderActive('mock') }"
+                :disabled="providerSwitchBusy || dataRefreshBusy || !runtimeProviderSwitchSupported"
+                @click="onSelectDataProvider('mock')">
+                Mock 本地演示
+              </button>
+              <button type="button" class="app__btn app__btn--chip app__provider-option"
+                :class="{ 'app__btn--active': isConfiguredProviderActive('mcp') }"
+                :disabled="providerSwitchBusy || dataRefreshBusy || !runtimeProviderSwitchSupported"
+                @click="onSelectDataProvider('mcp')">
+                MCP 远程服务
+              </button>
+            </div>
+            <p class="app__patch-note app__provider-meta">
+              当前配置：<strong>{{ configuredDataProvider ?? "—" }}</strong>
+              · 环境变量默认：<code>{{ dataServiceStatus?.envProvider ?? "—" }}</code>
+              <template v-if="dataServiceStatus?.providerOverride">
+                · <span class="app__provider-override">已临时覆盖环境变量</span>
+                <button type="button" class="app__link-btn" :disabled="providerSwitchBusy || dataRefreshBusy"
+                  @click="onResetDataProviderToEnv">
+                  恢复环境默认
+                </button>
+              </template>
+            </p>
+            <div v-if="lastEffectiveDataProvider || businessDataEffectPreview.refreshedAt" class="app__provider-effect"
+              aria-live="polite">
+              <p class="app__provider-effect-title">切换 / 刷新后的数据效果</p>
+              <div class="app__provider-badges">
+                <span class="app__provider-badge"
+                  :class="{ 'app__provider-badge--active': isEffectiveProviderActive('mock') }">
+                  写入 Mock
+                </span>
+                <span class="app__provider-badge"
+                  :class="{ 'app__provider-badge--active': isEffectiveProviderActive('mcp') }">
+                  写入 MCP
+                </span>
+              </div>
+              <p v-if="isDataProviderDegraded" class="app__data-error app__provider-degraded" role="status">
+                已配置 {{ configuredDataProvider }}，但实际写入
+                {{ lastEffectiveDataProvider }}（MCP_FALLBACK_TO_MOCK 或 MCP 不可用）。
+                若需要纯 Mock，请点上方「Mock 本地演示」切换配置（需新版 server）。
+              </p>
+              <ul class="app__provider-metrics">
+                <li>卫星总数 <strong>{{ businessDataEffectPreview.total }}</strong></li>
+                <li>正常 <strong>{{ businessDataEffectPreview.normal }}</strong></li>
+                <li>异常 <strong>{{ businessDataEffectPreview.abnormal }}</strong></li>
+                <li>覆盖率 <strong>{{ businessDataEffectPreview.coverage }}%</strong></li>
+                <li>列表行数 <strong>{{ businessDataEffectPreview.inventoryRows }}</strong></li>
+              </ul>
+              <p v-if="businessDataEffectPreview.refreshedAt" class="app__patch-note">
+                最近刷新：<code>{{ businessDataEffectPreview.refreshedAt }}</code>
+              </p>
+            </div>
+            <p v-if="providerSwitchMessage" class="app__provider-msg" role="status">
+              {{ providerSwitchMessage }}
+            </p>
+            <p class="app__patch-note">
+              切换后自动调用 <code>POST /api/data/refresh</code> 写入 DataSource，右侧预览区图表/卡片会立即更新。
+              <template v-if="dataServiceStatus?.mcpTransport">
+                MCP 传输：<code>{{ dataServiceStatus.mcpTransport }}</code>
+              </template>
+            </p>
+            <div class="app__actions">
+              <button type="button" class="app__btn" :disabled="dataRefreshBusy" @click="onRefreshBusinessData">
+                {{ dataRefreshBusy ? "刷新中…" : "从数据源刷新业务数据" }}
+              </button>
+              <button v-if="configuredDataProvider === 'mcp'" type="button" class="app__btn" :disabled="mcpToolsBusy"
+                @click="onListMcpTools">
+                {{ mcpToolsBusy ? "列举中…" : "MCP tools/list" }}
+              </button>
+              <button type="button" class="app__btn" :disabled="catalogBusy" @click="onFetchDataCatalog">
+                {{ catalogBusy ? "拉取中…" : "DataSource catalog" }}
+              </button>
+            </div>
+            <p v-if="catalogOrigin" class="app__patch-note">Catalog 来源：<code>{{ catalogOrigin }}</code></p>
+            <p v-if="catalogError" class="app__data-error" role="alert">{{ catalogError }}</p>
+            <p v-if="mcpToolNames.length > 0" class="app__patch-note">
+              MCP 工具（{{ mcpToolNames.length }}）：<code>{{ mcpToolNames.join(", ") }}</code>
+            </p>
+            <p v-if="mcpToolsError" class="app__data-error" role="alert">{{ mcpToolsError }}</p>
+            <p v-if="dataRefreshError" class="app__data-error" role="alert">{{ dataRefreshError }}</p>
           </div>
-          <p v-if="catalogOrigin" class="app__patch-note">Catalog 来源：<code>{{ catalogOrigin }}</code></p>
-          <p v-if="catalogError" class="app__data-error" role="alert">{{ catalogError }}</p>
-          <p v-if="mcpToolNames.length > 0" class="app__patch-note">
-            MCP 工具（{{ mcpToolNames.length }}）：<code>{{ mcpToolNames.join(", ") }}</code>
-          </p>
-          <p v-if="mcpToolsError" class="app__data-error" role="alert">{{ mcpToolsError }}</p>
-          <p v-if="dataRefreshError" class="app__data-error" role="alert">{{ dataRefreshError }}</p>
-        </div>
         </template>
 
+        <!-- Debug 面板 -->
         <template #debug>
-          <HarnessSessionsPanel
-            flat
-            :agent-client="agentClient"
-            :conversation-id="harnessConversationId || undefined"
-            :conversation-title="currentConversationTitle || undefined"
-          />
+          <!-- 会话面板 -->
+          <HarnessSessionsPanel flat :agent-client="agentClient" :conversation-id="harnessConversationId || undefined"
+            :conversation-title="currentConversationTitle || undefined" />
         </template>
       </AppWorkspaceRightRail>
     </div>
 
+    <!-- 状态栏 -->
     <footer class="app__status" aria-live="polite">
       <div class="app__status-item">
+        <!-- Agent 状态标签 -->
         <span class="app__status-label">Agent</span>
+        <!-- Agent 状态值 -->
         <span>{{ generateStatusLabel }}</span>
       </div>
       <div class="app__status-item">
         <span class="app__status-label">{{
           renderArtifact === "business-report" ? "报告校验" : "Schema 校验"
         }}</span>
-        <span
-          :class="
-            (renderArtifact === 'business-report' ? reportValidationSummary : validationSummary).ok
-              ? 'app__ok'
-              : 'app__err'
-          "
-        >
+        <span :class="(renderArtifact === 'business-report' ? reportValidationSummary : validationSummary).ok
+          ? 'app__ok'
+          : 'app__err'
+          ">
           {{
             renderArtifact === "business-report"
               ? reportValidationSummary.message

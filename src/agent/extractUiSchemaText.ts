@@ -1,3 +1,6 @@
+/**
+ * 解析Harness 返回的 UI Schema 文本，并返回解析后的结果。
+ */
 import { classifyArtifactRoot } from "@/agent/artifacts";
 import { resolveHarnessChatStatus } from "@/agent/harnessChatEnvelope";
 import {
@@ -9,19 +12,19 @@ import {
  * Harness 诊断字段。保留上游 trace、usage、governance，供页面和排障使用。
  */
 export interface AgentTurnMetadata {
-  /** 上游 steps */
+  /** 本轮生成步骤数 */
   steps?: number;
-  /** 上游 tool_calls */
+  /** harness 调用工具的次数 */
   toolCalls?: number;
-  /** 上游耗时，单位秒 */
+  /** 本轮生成耗时，单位秒 */
   elapsed?: number;
-  /** 上游 usage，原样保留 */
+  /** 本轮生成，原样保留 */
   usage?: unknown;
-  /** 上游 trace，原样保留 */
+  /** 本轮生成 trace，原样保留 */
   trace?: unknown[];
-  /** 上游 governance，原样保留 */
+  /** 本轮生成 governance，原样保留 */
   governance?: unknown;
-  /** 上游 context_used，原样保留 */
+  /** 本轮生成 context_used，原样保留 */
   contextUsed?: unknown;
 }
 
@@ -145,6 +148,7 @@ export function extractUiSchemaText(body: unknown): ExtractUiSchemaResult {
     };
   }
 
+  // 解析 Harness 响应中的 UI Schema
   const resolved = resolveHarnessArtifactJsonText(record, "ui-schema");
   if (!resolved.ok) {
     return {
@@ -160,6 +164,7 @@ export function extractUiSchemaText(body: unknown): ExtractUiSchemaResult {
   try {
     parsed = JSON.parse(jsonText);
   } catch (error) {
+    // 如果 JSON 解析失败，则返回错误
     const message = error instanceof Error ? error.message : "JSON 解析失败";
     return {
       ok: false,
@@ -169,6 +174,7 @@ export function extractUiSchemaText(body: unknown): ExtractUiSchemaResult {
     };
   }
 
+  // 如果解析后的结果不是 JSON 对象，则返回错误
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     return {
       ok: false,
@@ -178,6 +184,7 @@ export function extractUiSchemaText(body: unknown): ExtractUiSchemaResult {
     };
   }
 
+  // 如果解析后的结果是业务报告，则返回错误
   if (classifyArtifactRoot(parsed) === "business-report") {
     return {
       ok: false,
@@ -187,6 +194,7 @@ export function extractUiSchemaText(body: unknown): ExtractUiSchemaResult {
     };
   }
 
+  // 返回成功结果
   return {
     ok: true,
     uiSchema: parsed as Record<string, unknown>,

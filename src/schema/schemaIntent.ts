@@ -1,3 +1,6 @@
+/**
+ * 根据用户自然语言与 baseline 生成本轮授权操作，无法明确目标时不猜测。
+ */
 import { pickBarChartTargetIds } from "@/schema/schemaBarChartTargets";
 import {
   isDeletePieRequest,
@@ -6,7 +9,7 @@ import {
   isVerticalBarRequest,
 } from "@/schema/schemaDiff";
 import type { AuthorizedOperationPlan, SchemaOperation } from "@/schema/schemaOperation";
-import { buildSatelliteTypePieComponent } from "@/schema/schemaRestorePieRepair";
+import { buildSatelliteTypePieComponent } from "@/schema/schemaPieChartTemplates";
 import {
   planGraphViewUpdate,
   shouldPreferGraphViewIntent,
@@ -47,7 +50,13 @@ export function resolveAuthorizedOperations(
   }
   return { intent: "unspecified", operations: [] };
 }
-
+/**
+ * 计划调整柱状图方向的操作。
+ * @param baseline - 基准 Schema
+ * @param orientation - 方向
+ * @param intent - 意图
+ * @returns 授权操作计划
+ */
 function planBarOrientation(
   baseline: UISchema,
   orientation: "horizontal" | "vertical",
@@ -65,6 +74,11 @@ function planBarOrientation(
   return { intent, operations };
 }
 
+/**
+ * 计划删除饼图的操作。
+ * @param baseline - 基准 Schema
+ * @returns 授权操作计划
+ */
 function planDeletePie(baseline: UISchema): AuthorizedOperationPlan {
   const pies = baseline.components.filter((component) => component.type === "pie-chart");
   if (pies.length === 0) {
@@ -76,6 +90,11 @@ function planDeletePie(baseline: UISchema): AuthorizedOperationPlan {
   };
 }
 
+/**
+ * 计划恢复饼图的操作。
+ * @param baseline - 基准 Schema
+ * @returns 授权操作计划
+ */
 function planRestorePie(baseline: UISchema): AuthorizedOperationPlan {
   if (baseline.components.some((component) => component.type === "pie-chart")) {
     return { intent: "restore-pie", operations: [], errors: ["当前页面已有饼图"] };

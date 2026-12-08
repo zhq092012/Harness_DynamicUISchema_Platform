@@ -29,55 +29,58 @@ export interface AgentSchemaCommitDiagnostics {
   rejectedOperations?: string[];
 }
 
+/** Agent Schema 提交结果 */
 export interface AgentSchemaCommitResult {
   ok: boolean;
-  data?: UISchema;
-  errors: string[];
-  warnings: string[];
-  diagnostics: AgentSchemaCommitDiagnostics;
+  data?: UISchema;// 数据
+  errors: string[];// 错误
+  warnings: string[];// 警告
+  diagnostics: AgentSchemaCommitDiagnostics;// 诊断
 }
 
+/** 解析基线 Schema */
 export function resolveBaselineSchema(
   lastGoodSchemaText: string,
   activeSchema: UISchema | null,
 ): UISchema | null {
-  const trimmed = lastGoodSchemaText.trim();
+  const trimmed = lastGoodSchemaText.trim();// 去除空格
   if (trimmed) {
-    const structured = parseUiSchemaStructure(trimmed);
+    const structured = parseUiSchemaStructure(trimmed);// 解析 Schema
     if (structured.success) {
-      return structured.data;
+      return structured.data;// 返回数据
     }
   }
-  return activeSchema ? (JSON.parse(JSON.stringify(activeSchema)) as UISchema) : null;
+  return activeSchema ? (JSON.parse(JSON.stringify(activeSchema)) as UISchema) : null;// 返回基线 Schema
 }
 
+/** 映射诊断 */
 function mapDiagnostics(
   internal: SchemaRepairDiagnostics,
-  baselineSources: string[],
-  agentSources: string[],
+  baselineSources: string[],// 基线源
+  agentSources: string[],// 代理源
 ): AgentSchemaCommitDiagnostics {
   return {
-    baselineComponents: internal.baselineComponents,
-    baselineSources,
-    agentComponents: internal.agentComponents,
-    agentSources,
-    addedComponentIds: internal.addedComponentIds,
-    removedComponentIds: internal.removedComponentIds,
-    changedComponentIds: internal.changedComponentIds,
-    unchangedComponentIds: [],
+    baselineComponents: internal.baselineComponents,// 基线组件
+    baselineSources,// 基线源
+    agentComponents: internal.agentComponents,// 代理组件
+    agentSources,// 代理源
+    addedComponentIds: internal.addedComponentIds,// 添加组件 ID
+    removedComponentIds: internal.removedComponentIds,// 移除组件 ID
+    changedComponentIds: internal.changedComponentIds,// 改变组件 ID
+    unchangedComponentIds: [],// 未改变组件 ID
     preExistingErrors: internal.preExistingErrors,
-    newIntroducedErrors: internal.newIntroducedErrors,
-    changedComponentErrors: internal.changedComponentErrors,
-    currentSchemaEmbeddedInGoal: internal.currentSchemaEmbeddedInGoal,
-    toolCalls: internal.toolCalls,
-    toolCallWarning: internal.toolCallWarning,
-    localSchemaRepairKind: internal.repairApplied ? internal.repairStrategy : undefined,
-    agentUnauthorizedComponentIds: internal.agentUnauthorizedComponentIds,
-    repairApplied: internal.repairApplied,
-    agentOutputAcceptedAsIs: internal.agentOutputAcceptedAsIs,
-    authorizedOperations: internal.authorizedOperations,
-    appliedOperations: internal.appliedOperations,
-    rejectedOperations: internal.rejectedOperations,
+    newIntroducedErrors: internal.newIntroducedErrors,// 新引入错误
+    changedComponentErrors: internal.changedComponentErrors,// 改变组件错误
+    currentSchemaEmbeddedInGoal: internal.currentSchemaEmbeddedInGoal,// 当前 Schema 嵌入目标
+    toolCalls: internal.toolCalls,// 工具调用
+    toolCallWarning: internal.toolCallWarning,// 工具调用警告
+    localSchemaRepairKind: internal.repairApplied ? internal.repairStrategy : undefined,// 本地 Schema 修复类型
+    agentUnauthorizedComponentIds: internal.agentUnauthorizedComponentIds,// 代理未授权组件 ID
+    repairApplied: internal.repairApplied,// 修复应用
+    agentOutputAcceptedAsIs: internal.agentOutputAcceptedAsIs,// 代理输出接受为是
+    authorizedOperations: internal.authorizedOperations,// 授权操作
+    appliedOperations: internal.appliedOperations,// 应用操作
+    rejectedOperations: internal.rejectedOperations,// 拒绝操作
   };
 }
 
@@ -109,20 +112,20 @@ export function commitAgentSchemaIncrementally(
     return { ok: false, errors: parsed.errors, warnings: [], diagnostics: emptyDiag() };
   }
 
-  const agentSchema = parsed.data;
+  const agentSchema = parsed.data;// 代理 Schema
 
   if (!previous) {
-    const errors = validateFullPageSemantics(agentSchema);
-    const agentSources = collectBindingSources(agentSchema);
+    const errors = validateFullPageSemantics(agentSchema);// 验证全页语义
+    const agentSources = collectBindingSources(agentSchema);// 收集绑定源
     if (errors.length > 0) {
       return {
         ok: false,
-        errors,
+        errors,// 错误
         warnings: [],
         diagnostics: {
           ...emptyDiag(),
-          agentComponents: summarizeComponents(agentSchema),
-          agentSources,
+          agentComponents: summarizeComponents(agentSchema),// 代理组件
+          agentSources,// 代理源
         },
       };
     }
@@ -140,19 +143,20 @@ export function commitAgentSchemaIncrementally(
     };
   }
 
-  const baselineSources = collectBindingSources(previous);
-  const agentSources = collectBindingSources(agentSchema);
+  const baselineSources = collectBindingSources(previous);// 收集绑定源
+  const agentSources = collectBindingSources(agentSchema);// 收集绑定源
 
-  const repaired = repairAgentSchema({
-    baseline: previous,
+  const repaired = repairAgentSchema({// 修复代理 Schema
+    baseline: previous,// 基线 Schema
     agentSchema,
-    userMessage,
+    userMessage,// 用户消息 
     toolCalls: options?.toolCalls,
-    currentSchemaEmbeddedInGoal: options?.currentSchemaEmbeddedInGoal,
+    currentSchemaEmbeddedInGoal: options?.currentSchemaEmbeddedInGoal,// 当前 Schema 嵌入目标
   });
 
-  const diagnostics = mapDiagnostics(repaired.diagnostics, baselineSources, agentSources);
+  const diagnostics = mapDiagnostics(repaired.diagnostics, baselineSources, agentSources);// 映射诊断
 
+  // 判断修复是否成功
   if (!repaired.success || !repaired.schema) {
     return {
       ok: false,
@@ -162,6 +166,7 @@ export function commitAgentSchemaIncrementally(
     };
   }
 
+  // 返回修复结果
   return {
     ok: true,
     data: repaired.schema,
@@ -171,6 +176,7 @@ export function commitAgentSchemaIncrementally(
   };
 }
 
+/** 空诊断 */
 function emptyDiag(): AgentSchemaCommitDiagnostics {
   return {
     baselineComponents: [],

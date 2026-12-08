@@ -11,9 +11,9 @@ export interface SchemaVersionRecord {
   versionId: string;
   /** 所属 Harness 会话 */
   conversationId: string;
-  /** 用户需求原文 */
+  /** 用户需求原文，原样保留 */
   userMessage: string;
-  /** 完整 Schema JSON */
+  /** 完整 Schema JSON，原样保留 */
   uiSchemaText: string;
   /** 组件 type 摘要 */
   componentTypes: string[];
@@ -27,23 +27,27 @@ export interface SchemaVersionRecord {
  * 单个 conversationId 在浏览器侧的页面状态。
  */
 export interface ConversationLocalState {
+  /** 会话 id */
   conversationId: string;
+  /** 会话标题 */
   title: string;
   /** 当前生效 Schema JSON；无则为 null */
   currentSchemaText: string | null;
   /** 按时间顺序的版本历史 */
   schemaHistory: SchemaVersionRecord[];
+  /** 创建时间 ISO */
   createdAt: string;
+  /** 更新时间 ISO */
   updatedAt: string;
 }
 
 /**
- * 全站本地会话 Schema 存储。
+ * 全站本地会话 Schema 存储，按 conversationId 隔离，支持切换活跃会话。
  */
 export interface SessionSchemaStore {
   /** 当前选中的 Harness conversationId */
   activeConversationId: string | null;
-  /** 按 conversationId 索引 */
+  /** 会话列表，按 conversationId 索引 */
   conversations: Record<string, ConversationLocalState>;
 }
 

@@ -1,6 +1,9 @@
+/**
+ * Schema 诊断工具。
+ */
 import type { UISchema, UISchemaComponent } from "@/schema/uiSchema";
 
-/** 组件 id 与 type 摘要。 */
+/** 组件 id 与 type 摘要 */
 export interface ComponentSummary {
   /** 实例 id */
   id: string;

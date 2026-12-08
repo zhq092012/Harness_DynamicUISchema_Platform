@@ -1,3 +1,6 @@
+/**
+ * 解析Harness 返回的产物，并返回解析后的结果。
+ */
 import { normalizeArtifactRootForExtract } from "@/agent/artifactNormalize";
 import { classifyArtifactRoot, type HarnessArtifactType } from "@/agent/artifacts";
 import {
@@ -44,13 +47,16 @@ export interface ExtractAgentArtifactFailure {
   responseSummary?: string;
 }
 
+/**
+ * 提取 Harness 响应中成功或失败的产物类型。
+ */
 export type ExtractAgentArtifactResult =
   | ExtractAgentArtifactSuccess
   | ExtractAgentArtifactFailure;
 
-/** extractAgentArtifact 选项 */
+/** 提取 Harness 响应中成功或失败的产物类型的选项 */
 export interface ExtractAgentArtifactOptions {
-  /** 报告意图时优先从本轮 messages 恢复 ReportDocument */
+  /** 优先业务报告类型 */
   preferBusinessReport?: boolean;
 }
 
@@ -88,7 +94,9 @@ export function extractAgentArtifact(
   }
 
   const record = body as Record<string, unknown>;
+  // 解析 Harness 响应的状态
   const status = resolveHarnessChatStatus(record);
+  // 解析 Harness 响应的错误
   const harnessError = readHarnessError(record.error);
 
   if (harnessError) {
@@ -100,6 +108,7 @@ export function extractAgentArtifact(
     };
   }
 
+  // 如果 Harness 响应的状态不是完成，则返回错误
   if (!isHarnessChatTurnComplete(status)) {
     return {
       ok: false,
@@ -111,17 +120,24 @@ export function extractAgentArtifact(
     };
   }
 
+  // 计算本轮助手数量
   const turnAssistantCount = listCurrentTurnAssistantContentsFromRecord(record).length;
+  // 汇总 Harness 响应体
   const responseSummary = summarizeHarnessResponseBody(record, turnAssistantCount);
 
+  // 解析 Harness 响应中的产物
   const artifactResolution = resolveHarnessArtifactJsonText(
     record,
     options?.preferBusinessReport ? "business-report" : undefined,
   );
 
+  // 如果解析产物失败，则返回错误
   if (!artifactResolution.ok) {
+    // 读取工具名称
     const traceTools = readToolNamesFromHarnessTrace(metadata?.trace);
+    // 格式化工具调用诊断
     const toolDiag = formatToolCallDiagnostic(metadata);
+    // 汇总 Harness 响应体
     const summaryText = [
       `status=${responseSummary.status ?? "—"}`,
       `final_answer=${responseSummary.finalAnswerKind}`,
@@ -141,6 +157,7 @@ export function extractAgentArtifact(
   }
 
   let parsed: unknown;
+  // 解析产物 JSON 文本
   try {
     parsed = JSON.parse(artifactResolution.jsonText);
   } catch (error) {
@@ -153,6 +170,7 @@ export function extractAgentArtifact(
     };
   }
 
+  // 如果解析后的结果不是 JSON 对象，则返回错误
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     return {
       ok: false,
@@ -161,9 +179,11 @@ export function extractAgentArtifact(
       metadata,
     };
   }
-
+  // 标准化产物根结构
   const normalized = normalizeArtifactRootForExtract(parsed);
+  // 确定产物类型
   const artifactType = normalized?.artifactType ?? classifyArtifactRoot(parsed);
+  // 确定产物根结构
   const artifactRoot = normalized?.root ?? (parsed as Record<string, unknown>);
 
   if (!artifactType) {
@@ -176,6 +196,7 @@ export function extractAgentArtifact(
     };
   }
 
+  // 返回成功结果
   return {
     ok: true,
     artifactType,

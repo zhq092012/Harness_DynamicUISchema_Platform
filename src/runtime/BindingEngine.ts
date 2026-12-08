@@ -1,3 +1,6 @@
+/**
+ * BindingEngine：合并静态 props 与绑定值后的结果。
+ */
 import type { FeatureCollection } from "geojson";
 import {
   cloneGraphViewDataSnapshot,

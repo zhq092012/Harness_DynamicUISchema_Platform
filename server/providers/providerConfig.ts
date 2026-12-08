@@ -114,22 +114,27 @@ export function resolveActiveDataProviderKind(): DataProviderKind {
  * 加载 Provider 配置；无效组合在启动或首次连接时抛出明确错误。
  */
 export function loadProviderRuntimeConfig(): ProviderRuntimeConfig {
+  // 获取当前生效的 Provider
   const dataProvider = resolveActiveDataProviderKind();
+  // 获取 MCP Transport 类型
   const transportRaw = (process.env.MCP_TRANSPORT?.trim() || "stdio").toLowerCase();
+  // 转换为 MCP Transport 类型 （stdio 或 streamable-http）
   const transport: McpTransportKind =
     transportRaw === "streamable-http" || transportRaw === "http"
       ? "streamable-http"
       : transportRaw === "stdio"
         ? "stdio"
         : (() => {
-            throw new Error(`未知的 MCP_TRANSPORT: ${transportRaw}`);
-          })();
+          throw new Error(`未知的 MCP_TRANSPORT: ${transportRaw}`);
+        })();
 
+  // 获取 MCP 超时时间 （默认 15 秒）
   const timeoutMs = Number(process.env.MCP_TIMEOUT_MS ?? 15000);
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error("MCP_TIMEOUT_MS 必须为正整数");
   }
 
+  // 获取 MCP HTTP Headers JSON
   const headersJson = process.env.MCP_HTTP_HEADERS_JSON?.trim();
   let httpHeaders: Record<string, string> | undefined;
   if (headersJson) {
@@ -145,6 +150,7 @@ export function loadProviderRuntimeConfig(): ProviderRuntimeConfig {
     }
   }
 
+  // 获取 MCP Server 环境变量 JSON
   const extraEnvJson = process.env.MCP_SERVER_ENV_JSON?.trim();
   let stdioEnv: Record<string, string> | undefined;
   if (extraEnvJson) {
@@ -161,13 +167,13 @@ export function loadProviderRuntimeConfig(): ProviderRuntimeConfig {
   }
 
   return {
-    dataProvider,
-    mcpFallbackToMock: process.env.MCP_FALLBACK_TO_MOCK === "1",
+    dataProvider,// 当前生效的 Provider
+    mcpFallbackToMock: process.env.MCP_FALLBACK_TO_MOCK === "1",// 是否允许 MCP 降级到 Mock
     mcp: {
-      transport,
-      timeoutMs,
-      defaultMetricsSatelliteId: process.env.MCP_METRICS_SATELLITE_ID?.trim() || undefined,
-      tools: {
+      transport,// MCP Transport 类型
+      timeoutMs,// MCP 超时时间
+      defaultMetricsSatelliteId: process.env.MCP_METRICS_SATELLITE_ID?.trim() || undefined,// 默认 Metrics Satellite ID
+      tools: {// MCP 工具
         dataSourceCatalog:
           process.env.MCP_TOOL_DATA_SOURCE_CATALOG?.trim() || "get_data_source_catalog",
         satelliteList: process.env.MCP_TOOL_SATELLITE_LIST?.trim() || "get_satellite_list",
@@ -180,15 +186,15 @@ export function loadProviderRuntimeConfig(): ProviderRuntimeConfig {
         simulationDefaults:
           process.env.MCP_TOOL_SIMULATION_DEFAULTS?.trim() || "get_simulation_scenario_defaults",
       },
-      stdio: {
-        command: process.env.MCP_SERVER_COMMAND?.trim() || "node",
-        args: parseArgs(process.env.MCP_SERVER_ARGS),
-        cwd: process.env.MCP_SERVER_CWD?.trim() || undefined,
-        env: stdioEnv,
+      stdio: {// MCP StdIO 配置
+        command: process.env.MCP_SERVER_COMMAND?.trim() || "node",// MCP Server 命令
+        args: parseArgs(process.env.MCP_SERVER_ARGS),// MCP Server 参数
+        cwd: process.env.MCP_SERVER_CWD?.trim() || undefined,// MCP Server 工作目录
+        env: stdioEnv,// MCP Server 环境变量
       },
-      http: {
-        url: process.env.MCP_SERVER_URL?.trim() || "",
-        headers: httpHeaders,
+      http: {// MCP HTTP 配置
+        url: process.env.MCP_SERVER_URL?.trim() || "",// MCP Server URL
+        headers: httpHeaders,// MCP HTTP Headers
       },
     },
   };

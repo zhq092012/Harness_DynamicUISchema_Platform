@@ -1,3 +1,6 @@
+/**
+ * 将服务端下发的快照写入现有 reactive DataSource。
+ */
 import type { SatelliteRegistrySnapshot } from "../../shared/data/satelliteProviderTypes.ts";
 import {
   satelliteInventory,

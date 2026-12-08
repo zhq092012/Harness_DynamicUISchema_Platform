@@ -24,6 +24,7 @@ export async function proxyJson(
   const { method = "GET", body, timeoutMs = 30_000 } = options;
   let response: Response;
   try {
+    // 发送请求
     response = await fetch(url, {
       method,
       headers: {
@@ -37,7 +38,9 @@ export async function proxyJson(
     throw new ProxyRequestError(toErrorMessage(error), 0);
   }
 
+  // 解析响应
   const parsed = await readResponseBody(response);
+  // 返回响应对象与解析后的 JSON
   return { response, body: parsed };
 }
 
@@ -121,7 +124,9 @@ async function readResponseBody(response: Response): Promise<unknown> {
   const contentType = response.headers.get("content-type") ?? "";
   if (contentType.includes("application/json")) {
     try {
+      // 解析响应 JSON
       return await response.json();
+      // 解析失败，返回带 error 的占位对象
     } catch {
       return { error: "本地代理返回了无法解析的 JSON" };
     }

@@ -1,3 +1,6 @@
+/**
+ * MCP 工具结果解析。
+ */
 import { z } from "zod";
 import type {
   SatelliteDetail,
@@ -29,6 +32,7 @@ export interface McpCallToolResultShape {
   structuredContent?: unknown;
 }
 
+/** 卫星记录模式 */
 const satelliteRecordSchema = z
   .object({
     id: z.union([z.string(), z.number()]).transform(String),
@@ -38,12 +42,14 @@ const satelliteRecordSchema = z
   })
   .passthrough();
 
+/** 卫星列表结果模式 */
 const listResultSchema = z.object({
   total: z.number(),
   returned: z.number(),
   items: z.array(satelliteRecordSchema),
 });
 
+/** 卫星聚合指标结果模式 */
 const metricsResultSchema = z.object({
   overview: z.object({
     total: z.number(),
@@ -320,6 +326,11 @@ export function normalizeSatelliteDetailPayload(payload: unknown, id: string): S
   };
 }
 
+/**
+ * 将未知值转换为对象记录。
+ *
+ * @param value - 未知值
+ */
 function asObjectRecord(value: unknown): Record<string, unknown> | undefined {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return value as Record<string, unknown>;

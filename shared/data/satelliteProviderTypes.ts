@@ -135,18 +135,18 @@ export type DataProviderKind = "mock" | "mcp";
  * 统一业务数据 Provider（服务端实现；浏览器不直接调用）。
  */
 export interface DataProvider {
-  /** Provider 标识 */
+  /** Provider 标识 （mock | mcp） */
   readonly kind: DataProviderKind;
-  /** 列表 */
+  /** 获取卫星列表 */
   getSatelliteList(params?: SatelliteQuery): Promise<SatelliteListResult>;
-  /** 详情 */
+  /** 获取卫星详情 */
   getSatelliteDetail(id: string): Promise<SatelliteDetail>;
-  /** 聚合指标 */
+  /** 获取卫星聚合指标 */
   getSatelliteMetrics(params?: MetricsQuery): Promise<SatelliteMetrics>;
   /**
-   * 组装绑定 Registry 所需的卫星业务快照。
+   * 加载卫星业务快照
    */
   loadRegistrySnapshot(): Promise<SatelliteRegistrySnapshot>;
-  /** 释放连接（MCP） */
+  /** 释放连接 */
   close?(): Promise<void>;
 }

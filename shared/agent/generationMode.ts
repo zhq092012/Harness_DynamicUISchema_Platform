@@ -4,15 +4,15 @@ import { shouldPreferBusinessReportIntent } from "../../src/schema/reportIntent.
  * 业务侧生成模式（与最终产物类型 HarnessArtifactType 不同）。
  */
 export type GenerationMode =
-  | "data-dashboard"
-  | "situation-dashboard"
-  | "report";
+  | "data-dashboard"// 数据仪表盘
+  | "situation-dashboard"// 态势仪表盘
+  | "report"// 报告
 
 /** 合法 GenerationMode 取值集合。 */
 export const GENERATION_MODES: readonly GenerationMode[] = [
-  "data-dashboard",
-  "situation-dashboard",
-  "report",
+  "data-dashboard",// 数据仪表盘
+  "situation-dashboard",// 态势仪表盘 报告
+  "report",// 报告
 ] as const;
 
 /**

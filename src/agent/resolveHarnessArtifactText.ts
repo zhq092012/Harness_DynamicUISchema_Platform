@@ -1,3 +1,6 @@
+/**
+ * 解析Harness 返回的产物文本，并返回解析后的结果。
+ */
 import type { HarnessArtifactType } from "@/agent/artifacts";
 import { listCurrentTurnAssistantContentsFromRecord } from "@/agent/harnessChatEnvelope";
 import { isLikelyToolManifestPayload } from "@/agent/harnessMessageTurn";
@@ -8,7 +11,7 @@ import { classifyArtifactRoot } from "@/agent/artifacts";
 import { parseReportDocumentStructure } from "@/schema/reportSchema";
 
 /**
- * 判断 JSON 文本是否为可通过结构校验的 ReportDocument。
+ * 判断 JSON 文本是否为可通过结构校验的业务报告。
  *
  * @param jsonText - 已隔离的 JSON 字符串
  */
@@ -58,6 +61,7 @@ export function resolveHarnessArtifactJsonText(
     }
   }
 
+  // 尝试从 final_answer 中提取产物文本
   const tryFinalAnswer = (): string | undefined => {
     const fa = record.final_answer;
     if (typeof fa === "string" && fa.trim()) {
@@ -75,6 +79,7 @@ export function resolveHarnessArtifactJsonText(
       }
       return undefined;
     }
+
     if (fa && typeof fa === "object" && !Array.isArray(fa)) {
       const obj = fa as Record<string, unknown>;
       if (isLikelyToolManifestPayload(obj)) {
@@ -89,8 +94,11 @@ export function resolveHarnessArtifactJsonText(
     return undefined;
   };
 
+  // 尝试从 final_answer 中提取产物文本
   const fromFinal = tryFinalAnswer();
+  // 如果提取成功，则返回成功结果
   if (fromFinal) {
+    // 如果优先业务报告类型，则尝试提取业务报告文本
     if (prefer === "business-report") {
       const fa = record.final_answer;
       if (typeof fa === "string") {
@@ -111,6 +119,7 @@ export function resolveHarnessArtifactJsonText(
     }
   }
 
+  // 尝试从 final_answer 中提取产物文本
   let isolateError: string | undefined;
   if (typeof record.final_answer === "string") {
     const isolated = isolateSchemaJson(record.final_answer, "final_answer");
@@ -119,9 +128,12 @@ export function resolveHarnessArtifactJsonText(
     }
   }
 
+  // 获取本轮助手消息
   const turnContents = listCurrentTurnAssistantContentsFromRecord(record);
   if (turnContents.length === 0) {
+    // 检查是否有 turns 消息
     const hasTurns = Array.isArray(record.turns) && record.turns.length > 0;
+    // 检查是否有 messages 消息
     const hasMessages = Array.isArray(record.messages) && record.messages.length > 0;
     if (!hasTurns && !hasMessages) {
       return {
@@ -137,10 +149,12 @@ export function resolveHarnessArtifactJsonText(
     };
   }
 
+  // 确定产物文本来源
   const source: HarnessArtifactTextSource = Array.isArray(record.messages)
     ? "messages"
     : "turns";
 
+  // 尝试提取产物文本
   const tryContent = (content: string, artifact: HarnessArtifactType): string | undefined => {
     if (artifact === "business-report") {
       return tryExtractReportTextFromContent(content);
@@ -148,6 +162,7 @@ export function resolveHarnessArtifactJsonText(
     return tryExtractSchemaTextFromContent(content);
   };
 
+  // 确定产物类型顺序
   const order: HarnessArtifactType[] =
     prefer === "business-report"
       ? ["business-report", "ui-schema"]
@@ -155,9 +170,13 @@ export function resolveHarnessArtifactJsonText(
         ? ["ui-schema", "business-report"]
         : ["ui-schema", "business-report"];
 
+  // 遍历助手消息
   for (let index = turnContents.length - 1; index >= 0; index -= 1) {
+    // 获取助手消息
     const content = turnContents[index]!;
+    // 遍历产物类型顺序
     for (const artifactType of order) {
+      // 尝试提取产物文本
       const text = tryContent(content, artifactType);
       if (text) {
         return { ok: true, jsonText: text, source };
@@ -165,14 +184,16 @@ export function resolveHarnessArtifactJsonText(
     }
   }
 
+  // 构建截断提示
   const truncatedHint =
     prefer === "business-report" &&
-    typeof record.final_answer === "string" &&
-    record.final_answer.includes("```json") &&
-    !record.final_answer.trimEnd().endsWith("```")
+      typeof record.final_answer === "string" &&
+      record.final_answer.includes("```json") &&
+      !record.final_answer.trimEnd().endsWith("```")
       ? "；检测到 final_answer 中 ```json 代码块可能未闭合（输出被截断），请缩短报告或减少嵌入 component 后重试"
       : "";
 
+  // 返回失败结果
   return {
     ok: false,
     error:

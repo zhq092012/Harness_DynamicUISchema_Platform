@@ -28,6 +28,10 @@ const convTurns = ref<HarnessConversationRuntimeTurn[]>([]);
 /** 完整导出 JSON（含全部 messages 衍生 trace） */
 const convBundleJson = ref("");
 const selectedTurnIndex = ref(-1);
+/** 当前会话 trace 详情弹窗是否打开 */
+const turnTraceModalOpen = ref(false);
+/** 平台 session 详情弹窗是否打开 */
+const sessionDetailModalOpen = ref(false);
 
 /** sessions 列表 */
 const listBusy = ref(false);
@@ -45,13 +49,16 @@ const sessionRows = computed(() => {
   if (filterByConversation.value && cid) {
     rows = rows.filter((s) => s.conversation_id === cid);
   }
-  return rows.map((s) => ({
-    id: s.id,
-    status: s.status ?? "—",
-    created_at: s.created_at ?? "—",
-    traceSteps: Array.isArray(s.trace) ? s.trace.length : 0,
-    goalPreview: (s.goal ?? "").replace(/\s+/g, " ").trim().slice(0, 72),
-  }));
+  return rows.map((s) => {
+    const goalFull = (s.goal ?? "").trim();
+    return {
+      id: s.id,
+      status: s.status ?? "—",
+      created_at: s.created_at ?? "—",
+      traceSteps: Array.isArray(s.trace) ? s.trace.length : 0,
+      goalFull,
+    };
+  });
 });
 
 const selectedTurn = computed(() =>
@@ -123,10 +130,36 @@ async function onLoadConversationRuntimeLogs(): Promise<void> {
 }
 
 /**
+ * 打开居中弹窗，展示该轮完整 trace / meta JSON。
+ *
  * @param index - 轮次下标
  */
-function onSelectTurn(index: number): void {
+function onOpenTurnTraceModal(index: number): void {
   selectedTurnIndex.value = index;
+  turnTraceModalOpen.value = true;
+}
+
+/** 关闭当前会话 trace 弹窗 */
+function onCloseTurnTraceModal(): void {
+  turnTraceModalOpen.value = false;
+}
+
+/**
+ * 拉取 session 详情并在居中弹窗展示 JSON。
+ *
+ * @param sessionId - Harness session id
+ */
+async function onOpenSessionDetailModal(sessionId: string): Promise<void> {
+  sessionDetailModalOpen.value = false;
+  await onLoadSessionDetail(sessionId);
+  if (sessionDetail.value) {
+    sessionDetailModalOpen.value = true;
+  }
+}
+
+/** 关闭 platform session 详情弹窗 */
+function onCloseSessionDetailModal(): void {
+  sessionDetailModalOpen.value = false;
 }
 
 async function onCopyConvBundle(): Promise<void> {
@@ -225,37 +258,48 @@ async function onLoadSessionDetail(sessionId: string): Promise<void> {
         </button>
       </div>
       <p v-if="convError" class="harness-sessions__err">{{ convError }}</p>
-      <table v-if="convTurns.length" class="harness-sessions__table">
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>status</th>
-            <th>tool_calls</th>
-            <th>trace 步数</th>
-            <th>user 需求</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(turn, index) in convTurns" :key="turn.messageId ?? index">
-            <td>{{ index + 1 }}</td>
-            <td>{{ turn.status ?? "—" }}</td>
-            <td>{{ turn.toolCalls ?? "—" }}</td>
-            <td>{{ turn.trace.length }}</td>
-            <td>{{ turn.userGoalPreview || "—" }}</td>
-            <td>
-              <button
-                type="button"
-                class="harness-sessions__btn harness-sessions__btn--small"
-                @click="onSelectTurn(index)"
-              >
-                查看 trace
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <pre v-if="turnDetailPreview" class="harness-sessions__pre">{{ turnDetailPreview }}</pre>
+      <div v-if="convTurns.length" class="harness-sessions__table-wrap">
+        <table class="harness-sessions__table harness-sessions__table--turns">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>status</th>
+              <th>tool_calls</th>
+              <th>trace 步数</th>
+              <th class="harness-sessions__th-actions">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template v-for="(turn, index) in convTurns" :key="turn.messageId ?? index">
+              <tr class="harness-sessions__row-summary">
+                <td>{{ index + 1 }}</td>
+                <td>{{ turn.status ?? "—" }}</td>
+                <td>{{ turn.toolCalls ?? "—" }}</td>
+                <td>{{ turn.trace.length }}</td>
+                <td class="harness-sessions__td-actions">
+                  <button
+                    type="button"
+                    class="harness-sessions__btn harness-sessions__btn--small"
+                    @click="onOpenTurnTraceModal(index)"
+                  >
+                    查看 trace
+                  </button>
+                </td>
+              </tr>
+              <tr class="harness-sessions__row-goal">
+                <td colspan="5">
+                  <div class="harness-sessions__goal-block">
+                    <span class="harness-sessions__goal-label">user 需求</span>
+                    <p class="harness-sessions__goal-text">
+                      {{ turn.fullUserGoal || turn.userGoalPreview || "—" }}
+                    </p>
+                  </div>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <div v-else class="harness-sessions__pane">
@@ -272,38 +316,109 @@ async function onLoadSessionDetail(sessionId: string): Promise<void> {
         </label>
       </div>
       <p v-if="listError" class="harness-sessions__err">{{ listError }}</p>
-      <table v-if="sessionRows.length" class="harness-sessions__table">
-        <thead>
-          <tr>
-            <th>session</th>
-            <th>status</th>
-            <th>trace</th>
-            <th>goal</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in sessionRows" :key="row.id">
-            <td class="harness-sessions__mono">{{ row.id }}</td>
-            <td>{{ row.status }}</td>
-            <td>{{ row.traceSteps }}</td>
-            <td>{{ row.goalPreview || "—" }}</td>
-            <td>
-              <button
-                type="button"
-                class="harness-sessions__btn harness-sessions__btn--small"
-                :disabled="detailBusy && selectedSessionId === row.id"
-                @click="onLoadSessionDetail(row.id)"
-              >
-                详情
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <div v-if="sessionRows.length" class="harness-sessions__table-wrap">
+        <table class="harness-sessions__table harness-sessions__table--sessions">
+          <thead>
+            <tr>
+              <th>session</th>
+              <th>status</th>
+              <th>trace</th>
+              <th class="harness-sessions__th-actions">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template v-for="row in sessionRows" :key="row.id">
+              <tr class="harness-sessions__row-summary">
+                <td class="harness-sessions__mono harness-sessions__session-id">{{ row.id }}</td>
+                <td>{{ row.status }}</td>
+                <td>{{ row.traceSteps }}</td>
+                <td class="harness-sessions__td-actions">
+                  <button
+                    type="button"
+                    class="harness-sessions__btn harness-sessions__btn--small"
+                    :disabled="detailBusy && selectedSessionId === row.id"
+                    @click="onOpenSessionDetailModal(row.id)"
+                  >
+                    {{ detailBusy && selectedSessionId === row.id ? "加载…" : "详情" }}
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="row.goalFull" class="harness-sessions__row-goal">
+                <td colspan="4">
+                  <div class="harness-sessions__goal-block">
+                    <span class="harness-sessions__goal-label">goal</span>
+                    <p class="harness-sessions__goal-text">{{ row.goalFull }}</p>
+                  </div>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
       <p v-if="detailError" class="harness-sessions__err">{{ detailError }}</p>
-      <pre v-if="sessionDetailPreview" class="harness-sessions__pre">{{ sessionDetailPreview }}</pre>
     </div>
+
+    <Teleport to="body">
+      <div
+        v-if="turnTraceModalOpen && turnDetailPreview"
+        class="harness-sessions__modal-backdrop"
+        role="presentation"
+        @click.self="onCloseTurnTraceModal"
+      >
+        <div
+          class="harness-sessions__modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="harness-turn-trace-title"
+          @keydown.escape="onCloseTurnTraceModal"
+        >
+          <header class="harness-sessions__modal-header">
+            <h4 id="harness-turn-trace-title" class="harness-sessions__modal-title">
+              第 {{ selectedTurnIndex + 1 }} 轮运行 trace
+            </h4>
+            <button
+              type="button"
+              class="harness-sessions__modal-close"
+              aria-label="关闭"
+              @click="onCloseTurnTraceModal"
+            >
+              ×
+            </button>
+          </header>
+          <pre class="harness-sessions__modal-pre">{{ turnDetailPreview }}</pre>
+        </div>
+      </div>
+
+      <div
+        v-if="sessionDetailModalOpen && sessionDetailPreview"
+        class="harness-sessions__modal-backdrop"
+        role="presentation"
+        @click.self="onCloseSessionDetailModal"
+      >
+        <div
+          class="harness-sessions__modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="harness-session-detail-title"
+          @keydown.escape="onCloseSessionDetailModal"
+        >
+          <header class="harness-sessions__modal-header">
+            <h4 id="harness-session-detail-title" class="harness-sessions__modal-title">
+              Session 详情
+            </h4>
+            <button
+              type="button"
+              class="harness-sessions__modal-close"
+              aria-label="关闭"
+              @click="onCloseSessionDetailModal"
+            >
+              ×
+            </button>
+          </header>
+          <pre class="harness-sessions__modal-pre">{{ sessionDetailPreview }}</pre>
+        </div>
+      </div>
+    </Teleport>
   </details>
 </template>
 
@@ -411,10 +526,17 @@ async function onLoadSessionDetail(sessionId: string): Promise<void> {
   padding: 0.15rem 0.45rem;
 }
 
+.harness-sessions__table-wrap {
+  width: 100%;
+  max-width: 100%;
+  margin-bottom: 0.75rem;
+  overflow-x: hidden;
+}
+
 .harness-sessions__table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
-  margin-bottom: 0.75rem;
 }
 
 .harness-sessions__table th,
@@ -423,6 +545,130 @@ async function onLoadSessionDetail(sessionId: string): Promise<void> {
   padding: 0.25rem 0.4rem;
   text-align: left;
   vertical-align: top;
+}
+
+.harness-sessions__table--turns th:nth-child(1),
+.harness-sessions__table--turns td:nth-child(1) {
+  width: 2.25rem;
+}
+
+.harness-sessions__table--turns th:nth-child(3),
+.harness-sessions__table--turns td:nth-child(3),
+.harness-sessions__table--turns th:nth-child(4),
+.harness-sessions__table--turns td:nth-child(4) {
+  width: 4.5rem;
+}
+
+.harness-sessions__th-actions,
+.harness-sessions__td-actions {
+  width: 5.5rem;
+  white-space: nowrap;
+}
+
+.harness-sessions__row-goal td {
+  background: var(--color-surface-muted);
+  border-top: none;
+  padding-top: 0;
+}
+
+.harness-sessions__row-summary + .harness-sessions__row-goal td {
+  padding-bottom: 0.5rem;
+}
+
+.harness-sessions__goal-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.harness-sessions__goal-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.harness-sessions__goal-text {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.harness-sessions__session-id {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.harness-sessions__modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  background: rgb(0 0 0 / 45%);
+}
+
+.harness-sessions__modal {
+  display: flex;
+  flex-direction: column;
+  width: min(56rem, 100%);
+  max-height: min(85vh, 40rem);
+  background: var(--color-surface-raised, var(--color-surface-muted));
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg, 0.5rem);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 22%);
+}
+
+.harness-sessions__modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.harness-sessions__modal-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.harness-sessions__modal-close {
+  cursor: pointer;
+  flex-shrink: 0;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.harness-sessions__modal-close:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text-primary);
+}
+
+.harness-sessions__modal-pre {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0.85rem;
+  overflow: auto;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  background: var(--color-debug-bg);
+  color: var(--color-debug-text);
+  border-radius: 0 0 var(--radius-lg, 0.5rem) var(--radius-lg, 0.5rem);
 }
 
 .harness-sessions__mono {

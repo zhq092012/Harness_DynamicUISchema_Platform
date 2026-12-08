@@ -1,3 +1,6 @@
+/**
+ * 定义Harness 生成产物的类型。
+ */
 import {
   looksLikeReportDocumentRoot,
   looksLikeUiSchemaRoot,
@@ -39,10 +42,12 @@ export function classifyArtifactRoot(value: unknown): HarnessArtifactType | unde
     return undefined;
   }
   const record = value as Record<string, unknown>;
+  // 如果记录的类型是业务报告，则返回业务报告类型
   if (record.type === "business-report" || looksLikeReportDocumentRoot(record)) {
     return "business-report";
   }
   const legacyType = typeof record.type === "string" ? record.type.toLowerCase() : "";
+  // 如果记录的类型是业务报告，则返回业务报告类型
   if (legacyType === "report" || legacyType === "business_report") {
     return "business-report";
   }

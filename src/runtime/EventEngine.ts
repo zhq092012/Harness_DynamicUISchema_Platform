@@ -1,3 +1,6 @@
+/**
+ * EventEngine：事件处理引擎。
+ */
 import { resolveAction } from "@/runtime/ActionRegistry";
 import type { UISchema, UISchemaComponent } from "@/schema/uiSchema";
 

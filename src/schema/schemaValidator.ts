@@ -20,6 +20,13 @@ export interface SchemaSemanticValidationResult {
   warnings: string[];
 }
 
+/**
+ * 校验组件属性。
+ *
+ * @param comp - Schema 组件
+ * @param manifest - 组件 Manifest
+ * @param errors - 错误列表
+ */
 function validateProps(
   comp: UISchemaComponent,
   manifest: (typeof componentCatalog)[string],
@@ -59,6 +66,12 @@ function validateProps(
   }
 }
 
+/**
+ * 校验绑定引用。
+ *
+ * @param comp - Schema 组件
+ * @param errors - 错误列表
+ */
 function validateBindings(comp: UISchemaComponent, errors: string[]): void {
   const manifest = componentCatalog[comp.type];
   if (!manifest || !comp.bindings) return;
@@ -104,6 +117,12 @@ function validateBindings(comp: UISchemaComponent, errors: string[]): void {
   }
 }
 
+/**
+ * 校验事件引用。
+ *
+ * @param comp - Schema 组件
+ * @param errors - 错误列表
+ */
 function validateEventRefs(
   comp: UISchemaComponent,
   errors: string[],
@@ -175,6 +194,12 @@ function validateLineChartSeries(comp: UISchemaComponent, errors: string[]): voi
   }
 }
 
+/**
+ * 校验数据表格列。
+ *
+ * @param comp - Schema 组件
+ * @param errors - 错误列表
+ */
 function validateColumns(comp: UISchemaComponent, errors: string[]): void {
   if (comp.type !== "data-table") return;
   const columns = comp.props.columns;
@@ -208,11 +233,17 @@ export function validateComponentSemantics(comp: UISchemaComponent): string[] {
     return errors;
   }
 
+  // 校验组件属性
   validateProps(comp, manifest, errors);
+  // 校验绑定引用
   validateBindings(comp, errors);
+  // 校验事件引用
   validateEventRefs(comp, errors);
+  // 校验数据表格列
   validateColumns(comp, errors);
+  // 校验折线图系列
   validateLineChartSeries(comp, errors);
+  // 返回错误列表
   return errors;
 }
 

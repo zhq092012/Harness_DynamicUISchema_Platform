@@ -39,8 +39,7 @@ export function harnessSessionsTimeoutMs(): number {
 }
 
 /**
- * 注册 Harness Sessions 只读代理，便于拉取完整运行 trace。
- *
+ * 注册会话路由
  * @param app - Express 应用
  */
 export function registerHarnessSessionsProxy(app: Express): void {

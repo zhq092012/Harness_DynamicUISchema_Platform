@@ -35,7 +35,7 @@ export class HttpAgentAdapter implements AgentClient {
   /**
    * @param proxyBase - 例如 `/api/harness`
    */
-  constructor(private readonly proxyBase: string) {}
+  constructor(private readonly proxyBase: string) { }
 
   /** @inheritdoc */
   get retainedCurrentSchema(): HarnessAgentRequest["currentSchema"] {
@@ -84,8 +84,8 @@ export class HttpAgentAdapter implements AgentClient {
     const raw = record?.conversations;
     const conversations = Array.isArray(raw)
       ? raw
-          .map(normalizeConversationSummary)
-          .filter((item): item is HarnessConversationSummary => item !== null)
+        .map(normalizeConversationSummary)
+        .filter((item): item is HarnessConversationSummary => item !== null)
       : [];
     return { success: true, conversations };
   }
@@ -145,8 +145,8 @@ export class HttpAgentAdapter implements AgentClient {
     const raw = record?.sessions;
     const sessions = Array.isArray(raw)
       ? raw
-          .map(normalizeHarnessRuntimeSession)
-          .filter((item): item is HarnessRuntimeSession => item !== null)
+        .map(normalizeHarnessRuntimeSession)
+        .filter((item): item is HarnessRuntimeSession => item !== null)
       : [];
     return { success: true, sessions };
   }
@@ -186,6 +186,7 @@ export class HttpAgentAdapter implements AgentClient {
       };
     }
 
+    // 发送 chat 请求
     const { response, body } = await proxyJson(`${this.proxyBase}/agent/chat`, {
       method: "POST",
       body: {
@@ -197,16 +198,21 @@ export class HttpAgentAdapter implements AgentClient {
       timeoutMs: CLIENT_CHAT_TIMEOUT_MS,
     });
 
+    // 解析响应 JSON
     const record = asRecord(body);
+    // 获取 conversationId
     const conversationId =
       record && typeof record.conversationId === "string"
         ? record.conversationId
         : request.conversationId;
+    // 读取代理 metadata
     const proxyMetadata = readProxyMetadata(record);
 
+    // 读取代理是否已将 currentSchema 嵌入 goal
     const currentSchemaEmbeddedInGoal = readCurrentSchemaEmbedded(record);
 
     if (!response.ok) {
+      // 返回错误
       return {
         success: false,
         adapterMode: "http",
@@ -217,7 +223,7 @@ export class HttpAgentAdapter implements AgentClient {
         error: readProxyError(body) ?? `本地代理 HTTP ${response.status}`,
       };
     }
-
+    // 判断响应是否为业务报告
     if (
       record &&
       record.artifactType === "business-report" &&
@@ -226,10 +232,12 @@ export class HttpAgentAdapter implements AgentClient {
     ) {
       const message =
         typeof record.message === "string" ? record.message : "业务报告生成完成";
+      // 获取业务报告文本
       const reportText =
         typeof record.reportDocumentText === "string"
           ? record.reportDocumentText
           : JSON.stringify(record.report, null, 2);
+      // 返回业务报告
       return {
         success: true,
         adapterMode: "http",
@@ -244,7 +252,7 @@ export class HttpAgentAdapter implements AgentClient {
         currentSchemaEmbeddedInGoal,
       };
     }
-
+    // 判断响应是否为 UI Schema
     if (record && isPlainObject(record.uiSchema) && record.status === "done") {
       const message = typeof record.message === "string" ? record.message : "页面生成完成";
       return {
@@ -261,7 +269,9 @@ export class HttpAgentAdapter implements AgentClient {
       };
     }
 
+    // 提取 UI Schema 文本
     const extracted = extractUiSchemaText(body);
+    // 判断提取是否成功
     if (!extracted.ok) {
       return {
         success: false,
@@ -274,6 +284,7 @@ export class HttpAgentAdapter implements AgentClient {
       };
     }
 
+    // 返回 UI Schema
     return {
       success: true,
       adapterMode: "http",

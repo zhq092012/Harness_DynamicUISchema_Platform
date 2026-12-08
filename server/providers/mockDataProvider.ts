@@ -23,20 +23,27 @@ function cloneSnapshot(snapshot: SatelliteRegistrySnapshot): SatelliteRegistrySn
  * 本地 Mock 数据 Provider：不连接 MCP，不访问网络。
  */
 export class MockDataProvider implements DataProvider {
+  /** Provider 标识 */
   readonly kind = "mock" as const;
-
+  /** 获取卫星列表 */
   async getSatelliteList(params?: SatelliteQuery): Promise<SatelliteListResult> {
     const base = cloneSnapshot(INITIAL_SATELLITE_REGISTRY_SNAPSHOT);
+    // 获取卫星列表
     let items = [...base.satelliteInventory.rows];
+    // 如果类型筛选，则过滤类型
     if (params?.type) {
       items = items.filter((row) => row.type === params.type);
     }
+    // 如果状态筛选，则过滤状态
     if (params?.status) {
       items = items.filter((row) => row.status === params.status);
     }
+    // 获取限制
     const limit =
       params?.limit && params.limit > 0 ? Math.min(params.limit, items.length) : items.length;
+    // 获取切片
     const sliced = items.slice(0, limit);
+    // 返回卫星列表
     return {
       total: base.satelliteInventory.rows.length,
       returned: sliced.length,
@@ -44,7 +51,9 @@ export class MockDataProvider implements DataProvider {
     };
   }
 
+  /** 获取卫星详情 */
   async getSatelliteDetail(id: string): Promise<SatelliteDetail> {
+    // 获取卫星列表
     const list = await this.getSatelliteList();
     const found = list.items.find((item) => item.id === id);
     if (!found) {
@@ -52,9 +61,11 @@ export class MockDataProvider implements DataProvider {
     }
     return { ...found };
   }
-
+  /** 获取卫星聚合指标 */
   async getSatelliteMetrics(_params?: MetricsQuery): Promise<SatelliteMetrics> {
+    // 获取卫星聚合指标
     const base = cloneSnapshot(INITIAL_SATELLITE_REGISTRY_SNAPSHOT);
+    // 返回卫星聚合指标
     return {
       overview: { ...base.satelliteOverview },
       typeStats: { rows: [...base.satelliteTypeStats.rows] },
@@ -62,7 +73,9 @@ export class MockDataProvider implements DataProvider {
     };
   }
 
+  /** 加载卫星业务快照 */
   async loadRegistrySnapshot(): Promise<SatelliteRegistrySnapshot> {
+    // 返回卫星业务快照
     return cloneSnapshot(buildFullMockRegistrySnapshot());
   }
 }

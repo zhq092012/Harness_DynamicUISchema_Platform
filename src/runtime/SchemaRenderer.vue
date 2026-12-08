@@ -1,4 +1,7 @@
 <script setup lang="ts">
+/**
+ * Schema最终渲染器
+ */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { dataSourceBindRevision } from "@/data/dataSources";
 import { traceMapMockPipeline } from "@/dev/mapMockDataTrace";
@@ -8,10 +11,9 @@ import { resolveSchemaLayout } from "@/runtime/layoutEngine";
 import { resolveComponent } from "@/registry";
 import type { UISchema } from "@/schema/uiSchema";
 
-/**
- * SchemaRenderer：ComponentRegistry 动态挂载 + Layout Resolver + BindingEngine + EventEngine。
- */
 
+
+/** 组件 Props */
 const props = defineProps<{
   /** 已通过 Zod 校验的 UI Schema */
   schema: UISchema;
@@ -21,14 +23,18 @@ const props = defineProps<{
 const gridRef = ref<HTMLElement | null>(null);
 /** 容器内容宽度（px）；0 表示尚未测量 */
 const containerWidthPx = shallowRef(0);
+/** 调整观察器 */
 let resizeObserver: ResizeObserver | undefined;
 
 onMounted(() => {
   const el = gridRef.value;
   if (!el || typeof ResizeObserver === "undefined") {
+    // 如果元素不存在或 ResizeObserver 未定义，则设置容器宽度为元素宽度
     containerWidthPx.value = el?.clientWidth ?? 0;
+    // 返回
     return;
   }
+  // 创建调整观察器
   resizeObserver = new ResizeObserver((entries) => {
     const entry = entries[0];
     if (!entry) return;
@@ -51,19 +57,24 @@ onBeforeUnmount(() => {
  * 监听 dataSourceBindRevision 以保持 Mock 数据源变更后 BindingEngine 重算。
  */
 const renderBundle = computed(() => {
+  // 获取数据源绑定版本
   const revision = dataSourceBindRevision.value;
   void revision;
+  // 获取容器宽度
   const width =
     containerWidthPx.value > 0 ? containerWidthPx.value : undefined;
   const resolvedLayout = resolveSchemaLayout(props.schema, width);
-
+  // 获取组件列表
   const items = props.schema.components.map((instance) => {
+    // 获取组件注册
     const registration = resolveComponent(instance.type);
+    // 合并绑定属性
     const bound = mergeBoundProps(
       instance.type,
       instance.props,
       instance.bindings,
     );
+    // 如果组件类型是地图 2D，则追踪地图 Mock 数据源变更
     if (instance.type === "map-2d" && revision > 0) {
       traceMapMockPipeline(3, "SchemaRenderer renderedList 重算", {
         revision,
@@ -72,7 +83,9 @@ const renderBundle = computed(() => {
         hasGeojson: "geojson" in bound.props,
       });
     }
+    // 获取绑定属性
     const boundProps = { ...bound.props };
+    // 如果绑定属性中的 selectedCategory 为空，则删除 selectedCategory
     if (
       boundProps.selectedCategory === null ||
       boundProps.selectedCategory === ""
@@ -86,8 +99,10 @@ const renderBundle = computed(() => {
       delete boundProps.selectedRowId;
     }
 
+    // 获取布局项
     const layoutItem = resolvedLayout.itemsById[instance.id];
 
+    // 返回组件项
     return {
       instance,
       registration,
@@ -100,6 +115,7 @@ const renderBundle = computed(() => {
     };
   });
 
+  // 返回渲染包
   return {
     pageStyle: {
       display: "grid",
@@ -111,74 +127,49 @@ const renderBundle = computed(() => {
   };
 });
 </script>
-
+<!-- 模板 -->
 <template>
+  <!-- 渲染器容器 -->
   <div class="schema-renderer">
     <h2 class="schema-renderer__title">{{ schema.title }}</h2>
     <p class="schema-renderer__meta">Schema v{{ schema.version }}</p>
 
-  <!-- 页面级布局配置错误：展示横幅，仍渲染各组件 -->
-    <div
-      v-if="renderBundle.pageErrors.length > 0"
-      class="schema-renderer__error schema-renderer__error--page"
-      role="alert"
-    >
+    <!-- 页面级布局配置错误：展示横幅，仍渲染各组件 -->
+    <div v-if="renderBundle.pageErrors.length > 0" class="schema-renderer__error schema-renderer__error--page"
+      role="alert">
       <strong>页面布局配置错误</strong>
       <ul class="schema-renderer__error-list">
         <li v-for="(msg, idx) in renderBundle.pageErrors" :key="`page-${idx}`">{{ msg }}</li>
       </ul>
     </div>
 
-  <!-- 组件栅格：宽度由父级预览区决定，供 Layout Resolver 断点计算 -->
-    <div
-      ref="gridRef"
-      class="schema-renderer__grid"
-      role="list"
-      :style="renderBundle.pageStyle"
-    >
-      <template
-        v-for="{
-          instance,
-          registration,
-          boundProps,
-          bindingErrors,
-          eventListeners,
-          layoutStyle,
-          layoutErrors,
-          layoutWarnings,
-        } in renderBundle.items"
-        :key="instance.id"
-      >
-        <div
-          class="schema-renderer__item"
-          role="listitem"
-          :style="layoutStyle"
-        >
-          <div
-            v-if="layoutErrors.length > 0 || layoutWarnings.length > 0"
-            class="schema-renderer__layout-hint"
-            :class="{ 'schema-renderer__layout-hint--error': layoutErrors.length > 0 }"
-            role="status"
-          >
+    <!-- 组件栅格：宽度由父级预览区决定，供 Layout Resolver 断点计算 -->
+    <div ref="gridRef" class="schema-renderer__grid" role="list" :style="renderBundle.pageStyle">
+      <template v-for="{
+        instance,
+        registration,
+        boundProps,
+        bindingErrors,
+        eventListeners,
+        layoutStyle,
+        layoutErrors,
+        layoutWarnings,
+      } in renderBundle.items" :key="instance.id">
+        <div class="schema-renderer__item" role="listitem" :style="layoutStyle">
+          <div v-if="layoutErrors.length > 0 || layoutWarnings.length > 0" class="schema-renderer__layout-hint"
+            :class="{ 'schema-renderer__layout-hint--error': layoutErrors.length > 0 }" role="status">
             <template v-if="layoutErrors.length > 0">
               <strong>布局错误</strong>
               <ul class="schema-renderer__error-list">
                 <li v-for="(msg, idx) in layoutErrors" :key="`le-${idx}`">{{ msg }}</li>
               </ul>
             </template>
-            <ul
-              v-if="layoutWarnings.length > 0"
-              class="schema-renderer__warn-list"
-            >
+            <ul v-if="layoutWarnings.length > 0" class="schema-renderer__warn-list">
               <li v-for="(msg, idx) in layoutWarnings" :key="`lw-${idx}`">{{ msg }}</li>
             </ul>
           </div>
-          <component
-            v-if="registration && bindingErrors.length === 0"
-            :is="registration.component"
-            v-bind="boundProps"
-            v-on="eventListeners"
-          />
+          <component v-if="registration && bindingErrors.length === 0" :is="registration.component" v-bind="boundProps"
+            v-on="eventListeners" />
           <div v-else-if="!registration" class="schema-renderer__error" role="alert">
             <strong>未注册组件</strong>
             <p>

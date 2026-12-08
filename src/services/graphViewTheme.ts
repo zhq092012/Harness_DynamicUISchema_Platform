@@ -117,9 +117,6 @@ export function getGraphViewThemeTokens(): GraphViewThemeTokens {
   };
 }
 
-/** @deprecated 使用 getGraphViewThemeTokens()；保留别名避免大范围重命名 */
-export const GRAPH_VIEW_THEME = GRAPH_VIEW_THEME_LIGHT_FALLBACK;
-
 /** 图例 / 文案用业务 type → 中文 */
 export const GRAPH_NODE_TYPE_LABELS: Record<string, string> = {
   satellite: "卫星",

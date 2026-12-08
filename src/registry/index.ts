@@ -1,3 +1,6 @@
+/**
+ * 组件注册表：Harness 组件类型 -> 注册信息。
+ */
 import type { Component } from "vue";
 import BarChart from "@/components/BarChart.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -9,7 +12,9 @@ import GraphView from "@/components/GraphView.vue";
 import SimulationTimeline from "@/components/SimulationTimeline.vue";
 import { componentCatalog } from "@/manifests/componentCatalog";
 import { fullWidthComponentTypes } from "@/registry/fullWidthComponentTypes";
-
+/**
+ * 全宽组件类型列表。
+ */
 export { fullWidthComponentTypes };
 
 /**

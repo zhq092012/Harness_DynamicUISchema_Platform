@@ -1,3 +1,6 @@
+/**
+ * UI Schema 相关的 Schema 定义。
+ */
 import { z } from "zod";
 import { componentLayoutSchema, pageLayoutSchema } from "@/schema/layoutSchema";
 import { normalizeAgentUiSchema } from "@/schema/normalizeAgentSchema";
@@ -161,12 +164,16 @@ export function parseUiSchema(raw: string): ParseUiSchemaResult {
     return { success: false, errors };
   }
 
+  // 语义校验
   const semantic = validateUISchemaSemantics(result.data);
+  // 如果语义校验失败，则返回错误
   if (!semantic.success) {
     return { success: false, errors: semantic.errors };
   }
 
+  // 布局语义校验
   const layoutErrors = validateUILayoutSemantics(result.data);
+  // 如果布局语义校验失败，则返回错误
   if (layoutErrors.length > 0) {
     return { success: false, errors: layoutErrors };
   }
@@ -376,8 +383,11 @@ export const DEFAULT_WITH_PIE_UI_SCHEMA: UISchema = {
   ],
 };
 
+/** 饼图测试 Schema JSON 文本 */
 export const PIE_CHART_TEST_UI_SCHEMA_JSON = JSON.stringify(PIE_CHART_TEST_UI_SCHEMA, null, 2);
+/** 环形图测试 Schema JSON 文本 */
 export const PIE_CHART_DONUT_UI_SCHEMA_JSON = JSON.stringify(PIE_CHART_DONUT_UI_SCHEMA, null, 2);
+/** 默认态势页基础上追加饼图 Schema JSON 文本 */
 export const DEFAULT_WITH_PIE_UI_SCHEMA_JSON = JSON.stringify(DEFAULT_WITH_PIE_UI_SCHEMA, null, 2);
 
 /** 双系列折线图测试 Schema */
@@ -501,12 +511,15 @@ export const MAP_2D_TMS_UI_SCHEMA: UISchema = {
   ],
 };
 
+/** 离线地图默认 Schema JSON 文本 */
 export const MAP_2D_DEFAULT_UI_SCHEMA_JSON = JSON.stringify(
   MAP_2D_DEFAULT_UI_SCHEMA,
   null,
   2,
 );
+/** 中国区域高缩放 Schema JSON 文本 */
 export const MAP_2D_CHINA_UI_SCHEMA_JSON = JSON.stringify(MAP_2D_CHINA_UI_SCHEMA, null, 2);
+/** TMS scheme 对比 Schema JSON 文本 */
 export const MAP_2D_TMS_UI_SCHEMA_JSON = JSON.stringify(MAP_2D_TMS_UI_SCHEMA, null, 2);
 
 /** 场景 A：底图 + 国界 + 填充 */
@@ -578,16 +591,19 @@ export const MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA: UISchema = {
   ],
 };
 
+/** 场景 A：底图 + 国界 + 填充 Schema JSON 文本 */
 export const MAP_2D_WORLD_FULL_UI_SCHEMA_JSON = JSON.stringify(
   MAP_2D_WORLD_FULL_UI_SCHEMA,
   null,
   2,
 );
+/** 场景 B：仅国家边界 Schema JSON 文本 */
 export const MAP_2D_WORLD_BOUNDARY_UI_SCHEMA_JSON = JSON.stringify(
   MAP_2D_WORLD_BOUNDARY_UI_SCHEMA,
   null,
   2,
 );
+/** 场景 C：纯离线底图 Schema JSON 文本 */
 export const MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA_JSON = JSON.stringify(
   MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA,
   null,
@@ -624,6 +640,7 @@ export const MAP_2D_SATELLITE_UI_SCHEMA: UISchema = {
   ],
 };
 
+/** 卫星与地面站业务点地图 Schema JSON 文本 */
 export const MAP_2D_SATELLITE_UI_SCHEMA_JSON = JSON.stringify(
   MAP_2D_SATELLITE_UI_SCHEMA,
   null,
@@ -705,6 +722,7 @@ export const MAP_2D_LINKAGE_UI_SCHEMA: UISchema = {
   ],
 };
 
+/** 地图点击与表格行共用 uiState.selectedSatelliteId Schema JSON 文本 */
 export const MAP_2D_LINKAGE_UI_SCHEMA_JSON = JSON.stringify(
   MAP_2D_LINKAGE_UI_SCHEMA,
   null,
@@ -728,6 +746,7 @@ export const MAP_2D_LINKAGE_TRACKS_UI_SCHEMA: UISchema = {
   }),
 };
 
+/** 场景 B：态势 + 静态轨迹 + 表格联动 Schema JSON 文本 */
 export const MAP_2D_LINKAGE_TRACKS_UI_SCHEMA_JSON = JSON.stringify(
   MAP_2D_LINKAGE_TRACKS_UI_SCHEMA,
   null,
@@ -793,6 +812,7 @@ export const MAP_2D_DYNAMIC_SIMULATION_UI_SCHEMA: UISchema = {
   ],
 };
 
+/** 场景 C：动态轨迹 + 时间轴 + 表格联动 Schema JSON 文本 */
 export const MAP_2D_DYNAMIC_SIMULATION_UI_SCHEMA_JSON = JSON.stringify(
   MAP_2D_DYNAMIC_SIMULATION_UI_SCHEMA,
   null,
@@ -838,6 +858,7 @@ export const MAP_2D_REGIONS_UI_SCHEMA: UISchema = {
   ],
 };
 
+/** 监视区域 + 卫星点位 Schema JSON 文本 */
 export const MAP_2D_REGIONS_UI_SCHEMA_JSON = JSON.stringify(
   MAP_2D_REGIONS_UI_SCHEMA,
   null,
@@ -879,10 +900,12 @@ export const GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA: UISchema = {
   ],
 };
 
+/** 卫星通信拓扑图谱（graph-view + 节点点击联动） Schema JSON 文本 */
 export const GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA_JSON = JSON.stringify(
   GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA,
   null,
   2,
 );
 
+/** MetricCard status 枚举 */
 export { metricCardStatusSchema };

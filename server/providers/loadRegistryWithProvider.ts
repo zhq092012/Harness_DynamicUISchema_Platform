@@ -19,16 +19,16 @@ export interface RegistryLoadResult {
  * 从当前 Provider 加载 Registry；MCP 失败时不静默降级（除非 MCP_FALLBACK_TO_MOCK=1）。
  */
 export async function loadRegistryWithProvider(): Promise<RegistryLoadResult> {
-  const config = loadProviderRuntimeConfig();
-  const refreshedAt = new Date().toISOString();
-  const provider = createDataProvider(config);
+  const config = loadProviderRuntimeConfig();// 加载 Provider 配置
+  const refreshedAt = new Date().toISOString();// 最近一次刷新时间
+  const provider = createDataProvider(config);// 创建 Provider
 
   try {
-    const snapshot = await provider.loadRegistrySnapshot();
+    const snapshot = await provider.loadRegistrySnapshot();// 加载业务数据快照
     return {
-      snapshot,
+      snapshot,// 业务数据快照
       meta: {
-        provider: config.dataProvider,
+        provider: config.dataProvider,// 当前生效的 Provider
         effectiveProvider: provider.kind,
         refreshedAt,
       },
