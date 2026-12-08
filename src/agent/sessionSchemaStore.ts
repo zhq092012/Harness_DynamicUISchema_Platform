@@ -1,3 +1,4 @@
+import type { GenerationMode } from "@/agent/generationMode";
 import type { AgentTurnMetadata } from "@/agent/types";
 
 /** localStorage 根键 */
@@ -13,6 +14,8 @@ export interface SchemaVersionRecord {
   conversationId: string;
   /** 用户需求原文，原样保留 */
   userMessage: string;
+  /** 用户在下拉框中选择的生成模式（若有） */
+  generationMode?: GenerationMode;
   /** 完整 Schema JSON，原样保留 */
   uiSchemaText: string;
   /** 组件 type 摘要 */
@@ -33,6 +36,8 @@ export interface ConversationLocalState {
   title: string;
   /** 当前生效 Schema JSON；无则为 null */
   currentSchemaText: string | null;
+  /** 该会话最近一次 Agent 生成时用户选择的生成模式 */
+  lastGenerationMode?: GenerationMode;
   /** 按时间顺序的版本历史 */
   schemaHistory: SchemaVersionRecord[];
   /** 创建时间 ISO */
@@ -146,16 +151,21 @@ export function appendSchemaVersion(
     conversationId: string;
     title?: string;
     userMessage: string;
+    generationMode?: GenerationMode;
     uiSchemaText: string;
     componentTypes: string[];
     metadata?: AgentTurnMetadata;
   },
 ): SchemaVersionRecord {
   const bucket = ensureConversationState(store, payload.conversationId, payload.title);
+  if (payload.generationMode) {
+    bucket.lastGenerationMode = payload.generationMode;
+  }
   const record: SchemaVersionRecord = {
     versionId: createVersionId(),
     conversationId: payload.conversationId,
     userMessage: payload.userMessage,
+    generationMode: payload.generationMode,
     uiSchemaText: payload.uiSchemaText,
     componentTypes: payload.componentTypes,
     createdAt: new Date().toISOString(),
@@ -204,6 +214,26 @@ export function resetConversationPageState(
  */
 export function setActiveConversation(store: SessionSchemaStore, conversationId: string): void {
   store.activeConversationId = conversationId;
+  saveSessionSchemaStore(store);
+}
+
+/**
+ * 记录该会话最近一次用户在下拉框中选择的生成模式（生成请求发出时调用，含失败轮次）。
+ *
+ * @param store - 仓库
+ * @param conversationId - Harness 会话 id
+ * @param mode - 生成模式
+ * @param title - 可选标题，用于 ensure
+ */
+export function rememberConversationGenerationMode(
+  store: SessionSchemaStore,
+  conversationId: string,
+  mode: GenerationMode,
+  title?: string,
+): void {
+  const bucket = ensureConversationState(store, conversationId, title ?? "新会话");
+  bucket.lastGenerationMode = mode;
+  bucket.updatedAt = new Date().toISOString();
   saveSessionSchemaStore(store);
 }
 

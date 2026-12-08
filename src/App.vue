@@ -11,19 +11,24 @@ import { createAgentClient, describeAgentClientMode } from "@/agent/createAgentC
 import { isHarnessConversationId } from "@/agent/conversationId";
 /** 会话状态管理 */
 import {
-  appendSchemaVersion,// 追加 Schema 版本
-  ensureConversationState,// 确保会话状态
-  getPreviousSchemaText,// 获取前一个 Schema 文本
-  loadSessionSchemaStore,// 加载会话 Schema 存储
-  resetConversationPageState,// 重置会话页面状态
-  saveSessionSchemaStore,// 保存会话 Schema 存储
-  setActiveConversation,// 设置活动会话
-  type SchemaVersionRecord,// Schema 版本记录
-  type SessionSchemaStore,// 会话 Schema 存储
+  appendSchemaVersion,
+  ensureConversationState,
+  getPreviousSchemaText,
+  loadSessionSchemaStore,
+  rememberConversationGenerationMode,
+  resetConversationPageState,
+  saveSessionSchemaStore,
+  setActiveConversation,
+  type SchemaVersionRecord,
+  type SessionSchemaStore,
 } from "@/agent/sessionSchemaStore";
 
 /** 提取最新 Schema 消息 */
 import { findLatestSchemaInMessages } from "@/agent/tryExtractSchemaFromMessage";
+import {
+  resolveGenerationModeForConversation,
+  resolveUserPromptForConversation,
+} from "@/agent/userPromptFromConversation";
 /** 生成模式 */
 import {
   type GenerationMode,// 生成模式
@@ -614,6 +619,22 @@ async function onSelectConversation(conversationId: string): Promise<void> {
   }
   /** 确保会话状态 */
   const bucket = ensureConversationState(sessionStore.value, conversationId, detail.title ?? "新会话");
+  const restoredPrompt = resolveUserPromptForConversation({
+    bucket,
+    messages: detail.messages ?? [],
+    conversationTitle: detail.title ?? summary?.title,
+  });
+  if (restoredPrompt) {
+    naturalLanguageInput.value = restoredPrompt;
+  }
+  const restoredMode = resolveGenerationModeForConversation({
+    bucket,
+    messages: detail.messages ?? [],
+    restoredPrompt,
+  });
+  if (restoredMode) {
+    generationMode.value = restoredMode;
+  }
   /** 如果本地 Schema 文本为空，则从消息中查找最新 Schema */
   if (!bucket.currentSchemaText) {
     const fromMessages = findLatestSchemaInMessages(detail.messages ?? []);
@@ -627,6 +648,16 @@ async function onSelectConversation(conversationId: string): Promise<void> {
     }
   } else {
     agentStatusMessage.value = `已恢复会话 ${conversationId} 的本地 Schema 历史`;
+  }
+  if (restoredPrompt || restoredMode) {
+    const parts: string[] = [];
+    if (restoredPrompt) {
+      parts.push("提问内容");
+    }
+    if (restoredMode) {
+      parts.push(`生成模式「${generationModeLabel(restoredMode)}」`);
+    }
+    agentStatusMessage.value = `${agentStatusMessage.value}；已复原左侧${parts.join("与")}`;
   }
   generateStatus.value = activeSchema.value ? "success" : "idle";
 }
@@ -696,6 +727,9 @@ function summarizeSchema(raw: string): { types: string[]; ids: string[] } {
  * @param record - 本地版本记录
  */
 function onActivateSchemaVersion(record: SchemaVersionRecord): void {
+  if (record.generationMode) {
+    generationMode.value = record.generationMode;
+  }
   /** 设置 Schema 文本 */
   schemaText.value = record.uiSchemaText;
   /** 设置高级编辑模式为 false */
@@ -740,6 +774,12 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   /** 设置生成状态为加载中 */
   generateStatus.value = "loading";
   agentStatusMessage.value = "正在通过本地代理请求 Harness…";
+  rememberConversationGenerationMode(
+    sessionStore.value,
+    harnessId,
+    generationMode.value,
+    currentConversationTitle.value,
+  );
   // 获取基准 Schema
   const baselineSchema = resolveBaselineSchema(lastGoodSchemaText.value, activeSchema.value);
   // 生成页面
@@ -904,6 +944,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     conversationId: harnessId,
     title: currentConversationTitle.value,
     userMessage: message,
+    generationMode: generationMode.value,
     uiSchemaText: committedSchemaText,
     componentTypes: summary.types,
     metadata: result.metadata,
@@ -1216,25 +1257,31 @@ const componentTypes = computed(() => {
         </template>
         <!-- 会话面板 -->
         <template #session>
-          <ul v-if="conversationList.length" class="app__conv-list">
-            <li v-for="item in conversationList" :key="item.id">
-              <button type="button" class="app__conv-btn"
-                :class="{ 'app__conv-btn--active': item.id === harnessConversationId }"
-                :disabled="sessionBusy || generateStatus === 'loading'" @click="onSelectConversation(item.id)">
-                <span class="app__conv-title">{{ item.title || item.id }}</span>
-                <span class="app__conv-meta">{{ item.id }} · {{ item.message_count ?? 0 }} 条</span>
-              </button>
-            </li>
-          </ul>
-          <p v-else class="app__patch-note">暂无历史会话，请在左侧对话栏点击「新建会话」。</p>
-          <details v-if="harnessMessages.length" class="app__meta">
-            <summary>Harness 历史消息（{{ harnessMessages.length }}）</summary>
-            <ul class="app__msg-list">
-              <li v-for="msg in harnessMessages" :key="msg.id ?? msg.created_at">
-                <strong>{{ msg.role }}</strong>：{{ (msg.content ?? "").slice(0, 200) }}
-              </li>
-            </ul>
-          </details>
+          <div class="app__session-rail">
+            <div class="app__session-rail__top">
+              <ul v-if="conversationList.length" class="app__conv-list">
+                <li v-for="item in conversationList" :key="item.id">
+                  <button type="button" class="app__conv-btn"
+                    :class="{ 'app__conv-btn--active': item.id === harnessConversationId }"
+                    :disabled="sessionBusy || generateStatus === 'loading'" @click="onSelectConversation(item.id)">
+                    <span class="app__conv-title">{{ item.title || item.id }}</span>
+                    <span class="app__conv-meta">{{ item.id }} · {{ item.message_count ?? 0 }} 条</span>
+                  </button>
+                </li>
+              </ul>
+              <p v-else class="app__patch-note">暂无历史会话，请在左侧对话栏点击「新建会话」。</p>
+            </div>
+            <details v-if="harnessMessages.length" class="app__meta app__meta--harness-msgs">
+              <summary>Harness 历史消息（{{ harnessMessages.length }}）</summary>
+              <div class="app__msg-list-scroll">
+                <ul class="app__msg-list">
+                  <li v-for="msg in harnessMessages" :key="msg.id ?? msg.created_at">
+                    <strong>{{ msg.role }}</strong>：{{ (msg.content ?? "").slice(0, 200) }}
+                  </li>
+                </ul>
+              </div>
+            </details>
+          </div>
         </template>
         <!-- 工具面板 -->
         <template #tools>
@@ -1686,6 +1733,18 @@ code {
   margin-bottom: 8px;
 }
 
+.app__session-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  height: 100%;
+}
+
+.app__session-rail__top {
+  flex-shrink: 0;
+}
+
 .app__conv-list {
   list-style: none;
   margin: 8px 0 0;
@@ -1726,8 +1785,37 @@ code {
   font-family: ui-monospace, Consolas, monospace;
 }
 
+.app__meta--harness-msgs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-top: 0;
+}
+
+.app__meta--harness-msgs > summary {
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.app__meta--harness-msgs[open] {
+  flex: 1;
+  min-height: 0;
+}
+
+.app__msg-list-scroll {
+  flex: 1;
+  min-height: 0;
+  max-height: min(48vh, 420px);
+  margin-top: 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
 .app__msg-list {
-  margin: 8px 0 0;
+  margin: 0;
   padding-left: 18px;
   font-size: 12px;
   color: var(--color-text-secondary);

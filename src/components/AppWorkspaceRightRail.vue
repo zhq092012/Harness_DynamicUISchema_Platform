@@ -96,7 +96,8 @@ function onToggleExpand(): void {
   flex-shrink: 0;
   align-self: stretch;
   min-height: 0;
-  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
   background: var(--color-surface-muted);
 }
 
@@ -164,9 +165,11 @@ function onToggleExpand(): void {
   margin: 0;
   padding: 14px 16px 16px;
   min-height: 0;
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   align-self: stretch;
+  overflow: hidden;
   background: var(--color-surface-muted);
   box-shadow: none;
   border-radius: 0;
@@ -189,9 +192,11 @@ function onToggleExpand(): void {
 }
 
 .ws-right-rail__scroll {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 @media (max-width: 1100px) {
