@@ -26,11 +26,12 @@ BindingEngine → SchemaRenderer / ReportRenderer
 
 ## 环境变量
 
-见 [`.env.example`](.env.example)。核心项：
+**运行时只读项目根目录 [`.env`](.env)**（`npm run server` 经 `loadEnv.ts`，Vite 读取其中的 `VITE_*`）。[`.env.example`](.env.example) 是提交到 Git 的脱敏模板，给新环境复制用，不参与运行。核心项：
 
 | 变量 | 说明 | 默认 |
 |------|------|------|
-| `DATA_PROVIDER` | `mcp` 或 `mock` | `mcp` |
+| `AGENT_MCP_MODE` | Agent 工具平面：`code`（本地预取 Catalog 写入 goal）或 `harness`（由 Harness 授权 MCP） | `code` |
+| `DATA_PROVIDER` | Runtime 页面数据：`mcp` 或 `mock`（与 `AGENT_MCP_MODE` 独立） | `mcp` |
 | `MCP_FALLBACK_TO_MOCK` | `1` 时 MCP 失败显式降级 Mock（响应 `meta.degraded`） | 未设置 |
 | `MCP_TRANSPORT` | `stdio` 或 `streamable-http` | `stdio` |
 | `MCP_SERVER_COMMAND` / `MCP_SERVER_ARGS` / `MCP_SERVER_CWD` | STDIO 子进程 | `node` + 空 args |
@@ -75,6 +76,11 @@ MCP_HTTP_HEADERS_JSON={"Authorization":"Bearer YOUR_TOKEN"}
 ```
 
 ## Agent 与 MCP 分工
+
+两个**独立**控制平面：
+
+1. **`AGENT_MCP_MODE`**：`code` 时服务端可在发往 Harness 前经本地 MCP 预取 `get_data_source_catalog` 并写入 goal；`harness` 时跳过该预取，由 Harness Agent 使用平台已配置的 MCP Connector。
+2. **`DATA_PROVIDER`**：页面 `/api/data/registry`、BindingEngine 使用的 Runtime 数据（`mock` | `mcp`），不因 Agent 模式切换而关闭。
 
 - **Harness Agent**（`HARNESS_BASE_URL`）：生成 UI Schema / ReportDocument；goal 内已编入 DataSource 契约（**勿**再依赖平台 `get_ui_data_sources`）。
 - **harness-mcp-server**（`.env` 中 `MCP_SERVER_*`）：仅 `npm run server` 的 `/api/data/*` 调用；浏览器刷新后 `hydrateRegistry` 写入 DataSource。

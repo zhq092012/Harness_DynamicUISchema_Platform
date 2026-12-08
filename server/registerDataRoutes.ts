@@ -11,6 +11,7 @@ import {
   resolveDataProviderKind,
   setDataProviderRuntimeOverride,
 } from "./providers/providerConfig.ts";
+import { resolveAgentMcpMode } from "./agentMcpMode.ts";
 import { closeDefaultMcpSession } from "./providers/mcp/mcpClientSession.ts";
 import { buildStaticDataSourceCatalog } from "../shared/agent/buildStaticDataSourceCatalog.ts";
 import { dataSourceManifest } from "./dataSourceManifest.ts";
@@ -34,6 +35,7 @@ export function registerDataRoutes(app: Express): void {
       const config = loadProviderRuntimeConfig();
       // 返回 Provider 状态
       res.status(200).json({
+        agentMcpMode: resolveAgentMcpMode(),
         provider: config.dataProvider,// 当前生效的 Provider
         envProvider: resolveDataProviderKind(),// 环境变量中的 Provider
         providerOverride: getDataProviderRuntimeOverride(),// 进程内生效的 Provider

@@ -13,7 +13,13 @@ import {
 import { readHarnessDiagnostics } from "../src/agent/extractUiSchemaText.js";
 import { commitAgentReportDocument } from "../src/schema/reportDocumentCommit.js";
 import { parseGenerationMode, resolvePreferBusinessReport } from "../shared/agent/generationMode.ts";
+import {
+  buildAgentMcpGoalContext,
+  mergeGoalWithAgentMcpContext,
+} from "./agentMcpGoalContext.ts";
+import { resolveAgentMcpMode } from "./agentMcpMode.ts";
 import { composeHarnessGoal } from "./composeAgentGoal.js";
+import { resolveActiveDataProviderKind } from "./providers/providerConfig.ts";
 import {
   asRecord,
   chatTimeoutMs,
@@ -305,20 +311,44 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
   }
 
   const messageText = body.message.trim();
-  const preferBusinessReport = resolvePreferBusinessReport({// 解析是否优先报告
+  let agentMcpMode;
+  try {
+    agentMcpMode = resolveAgentMcpMode();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    res.status(503).json({
+      conversationId,
+      error: message,
+      currentSchemaForwarded: false,
+    });
+    return;
+  }
+  const runtimeDataProvider = resolveActiveDataProviderKind();
+
+  const preferBusinessReport = resolvePreferBusinessReport({
     generationMode,
     message: messageText,
   });
-  const goal = composeHarnessGoal(messageText, body.currentSchema, {// 组装目标
+  const baseGoal = composeHarnessGoal(messageText, body.currentSchema, {
     generationMode,
+    agentMcpMode,
   });
-  const schemaEmbedded = goal !== body.message.trim();// 判断是否包含 Schema  
-  const reportGoalHints = goal.includes("get_business_report_definition");// 判断是否包含业务报告目标
+  const mcpContext = await buildAgentMcpGoalContext(agentMcpMode);
+  const goal = mergeGoalWithAgentMcpContext(baseGoal, mcpContext);
+  const schemaEmbedded = goal !== body.message.trim();
+  const reportGoalHints = goal.includes("get_business_report_definition");
 
   const chatUrl = `${baseUrl.base}/api/conversations/${encodeURIComponent(conversationId)}/chat`;
   console.log(
-    `[agent-proxy] chat conversation=${conversationId} generationMode=${generationMode ?? "-"} preferReport=${preferBusinessReport} reportGoalHints=${reportGoalHints} currentSchemaEmbeddedInGoal=${schemaEmbedded} goalLength=${goal.length}`,
+    `[agent-proxy] chat conversation=${conversationId} agentMcpMode=${agentMcpMode} runtimeDataProvider=${runtimeDataProvider} localAgentMcpPrefetch=${mcpContext.localAgentMcpPrefetchSucceeded} catalogOrigin=${mcpContext.catalogOrigin ?? "-"} generationMode=${generationMode ?? "-"} preferReport=${preferBusinessReport} reportGoalHints=${reportGoalHints} currentSchemaEmbeddedInGoal=${schemaEmbedded} goalLength=${goal.length}${mcpContext.prefetchError ? ` prefetchError=${mcpContext.prefetchError.slice(0, 120)}` : ""}`,
   );
+
+  const agentMcpDiagnostics = {
+    agentMcpMode,
+    runtimeDataProvider,
+    localAgentMcpPrefetch: mcpContext.localAgentMcpPrefetchSucceeded,
+    catalogOrigin: mcpContext.catalogOrigin,
+  };
 
   // 发送聊天请求
   const fetched = await fetchHarness(chatUrl, {
@@ -348,6 +378,7 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
       error: readUpstreamError(parsed.body) ?? `Harness HTTP ${fetched.response.status}`,
       metadata: readHarnessDiagnostics(parsed.body),
       currentSchemaForwarded: false,
+      ...agentMcpDiagnostics,
     });
     return;
   }
@@ -386,12 +417,14 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
       reportGoalHints,
       businessReportToolInTrace: calledBusinessReportTool,
       traceTools,
+      harnessToolCalls: traceTools,
+      ...agentMcpDiagnostics,
     });
     return;
   }
 
   console.log(
-    `[agent-proxy] extracted conversation=${conversationId} artifactType=${extracted.artifactType} source=${extracted.source} preferReport=${preferBusinessReport} ${formatToolCallDiagnostic(upstreamMeta)} traceTools=${traceTools.join(",") || "-"} businessReportToolInTrace=${calledBusinessReportTool}`,
+    `[agent-proxy] extracted conversation=${conversationId} artifactType=${extracted.artifactType} source=${extracted.source} agentMcpMode=${agentMcpMode} runtimeDataProvider=${runtimeDataProvider} preferReport=${preferBusinessReport} ${formatToolCallDiagnostic(upstreamMeta)} traceTools=${traceTools.join(",") || "-"} businessReportToolInTrace=${calledBusinessReportTool}`,
   );
 
   // 如果提取的产物类型为业务报告，则提交业务报告
@@ -407,6 +440,7 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
         reportRepair: committed.diagnostics,
         metadata: extracted.metadata,
         currentSchemaForwarded: schemaEmbedded,
+        ...agentMcpDiagnostics,
       });
       return;
     }
@@ -426,6 +460,8 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
       metadata: extracted.metadata,
       currentSchemaForwarded: schemaEmbedded,
       reportWarnings: committed.warnings,
+      harnessToolCalls: traceTools,
+      ...agentMcpDiagnostics,
     });
     return;
   }
@@ -440,6 +476,8 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
       metadata: extracted.metadata,
       currentSchemaForwarded: schemaEmbedded,
       preferBusinessReport: true,
+      harnessToolCalls: traceTools,
+      ...agentMcpDiagnostics,
     });
     return;
   }
@@ -458,6 +496,8 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     status: "done",
     metadata: extracted.metadata,
     currentSchemaForwarded: schemaEmbedded,
+    harnessToolCalls: traceTools,
+    ...agentMcpDiagnostics,
   });
 }
 
