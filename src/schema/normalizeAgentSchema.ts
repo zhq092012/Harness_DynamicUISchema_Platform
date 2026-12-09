@@ -1,5 +1,121 @@
 import type { UISchema, UISchemaComponent } from "@/schema/uiSchema";
 
+/**
+ * 从 bindings 中选取用于生成 id 的 path（优先 value/data）。
+ */
+function pickBindingPathForId(bindings: Record<string, unknown> | undefined): string | undefined {
+  if (!bindings) return undefined;
+  for (const key of ["value", "data", "geojson", "tracks", "graph"] as const) {
+    const ref = bindings[key];
+    if (ref && typeof ref === "object" && "path" in ref) {
+      const path = (ref as { path?: unknown }).path;
+      if (typeof path === "string" && path.trim()) {
+        return path.trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 为缺少 id 的组件生成稳定且尽量可读的 id（同页内唯一）。
+ */
+function inferMissingComponentId(
+  comp: Record<string, unknown>,
+  index: number,
+  usedIds: Set<string>,
+): string {
+  const type = typeof comp.type === "string" && comp.type.trim() ? comp.type.trim() : "component";
+  const props =
+    comp.props && typeof comp.props === "object"
+      ? (comp.props as Record<string, unknown>)
+      : undefined;
+  const bindingPath = pickBindingPathForId(
+    comp.bindings && typeof comp.bindings === "object"
+      ? (comp.bindings as Record<string, unknown>)
+      : undefined,
+  );
+
+  const candidates: string[] = [];
+  if (bindingPath) {
+    const pathSlug = bindingPath.replace(/\./g, "-").replace(/[^a-zA-Z0-9-]+/g, "");
+    if (pathSlug) {
+      candidates.push(`${type}-${pathSlug}`);
+      if (type === "metric-card") {
+        candidates.push(`metric-${pathSlug}`);
+      }
+    }
+  }
+  if (props && typeof props.title === "string" && props.title.trim()) {
+    const ascii = props.title.match(/[a-zA-Z0-9]+/g)?.join("-")?.toLowerCase();
+    if (ascii) {
+      candidates.push(`${type}-${ascii}`);
+    }
+  }
+  candidates.push(`${type}-${index}`);
+
+  for (const candidate of candidates) {
+    if (!usedIds.has(candidate)) {
+      return candidate;
+    }
+  }
+  let fallback = `${type}-${index}`;
+  while (usedIds.has(fallback)) {
+    fallback = `${type}-${index}-${usedIds.size}`;
+  }
+  return fallback;
+}
+
+/**
+ * 修正 Agent 常见结构偏差（name→id、缺 id）后再进入 Zod。
+ * 不掩盖非法 JSON；仅修复已知可安全推断的字段。
+ *
+ * @param json - JSON.parse 结果
+ */
+export function coerceRawAgentUiSchema(json: unknown): unknown {
+  if (!json || typeof json !== "object" || !("components" in json)) {
+    return json;
+  }
+  const root = json as Record<string, unknown>;
+  const list = root.components;
+  if (!Array.isArray(list)) {
+    return json;
+  }
+
+  const usedIds = new Set<string>();
+  const components = list.map((item, index) => {
+    if (!item || typeof item !== "object") {
+      return item;
+    }
+    const comp = { ...(item as Record<string, unknown>) };
+
+    if (typeof comp.name === "string") {
+      delete comp.name;
+    }
+
+    let id =
+      typeof comp.id === "string" && comp.id.trim()
+        ? comp.id.trim()
+        : typeof comp.componentId === "string" && comp.componentId.trim()
+          ? comp.componentId.trim()
+          : "";
+
+    if (!id) {
+      id = inferMissingComponentId(comp, index, usedIds);
+    }
+    while (usedIds.has(id)) {
+      id = `${id}-${index}`;
+    }
+    usedIds.add(id);
+    comp.id = id;
+    delete comp.componentId;
+
+    return comp;
+  });
+
+  return { ...root, components };
+}
+
 /** 时间轴类组件：Agent 常用别名 → Manifest 标准 prop 名 */
 const TIMELINE_BINDING_ALIASES: Record<string, string> = {
   min: "startTime",

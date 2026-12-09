@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeAgentUiSchema } from "../src/schema/normalizeAgentSchema.ts";
-import { parseUiSchema } from "../src/schema/uiSchema.ts";
+import {
+  coerceRawAgentUiSchema,
+  normalizeAgentUiSchema,
+} from "../src/schema/normalizeAgentSchema.ts";
+import { parseUiSchema, parseUiSchemaStructure } from "../src/schema/uiSchema.ts";
 
 test("移除 bindings 与 props 重复的 min/max", () => {
   const raw = {
@@ -73,4 +76,68 @@ test("含 time-slider 时将 Map2D 轨迹切到 simulationMapView", () => {
   assert.equal(map?.bindings?.geojson?.source, "simulationMapView");
   assert.equal(map?.bindings?.tracks?.source, "simulationMapView");
   assert.equal(map?.props.showSatelliteTracks, true);
+});
+
+test("Agent 误用 name 无 id 时 coerce 后可通过结构校验", () => {
+  const raw = {
+    version: "1.0",
+    title: "卫星态势页面",
+    components: [
+      {
+        type: "metric-card",
+        name: "指标卡片",
+        props: { title: "卫星总数", unit: "颗", status: "normal" },
+        bindings: { value: { source: "satelliteOverview", path: "total" } },
+      },
+      {
+        type: "metric-card",
+        name: "指标卡片",
+        props: { title: "正常卫星数", unit: "颗", status: "success" },
+        bindings: { value: { source: "satelliteOverview", path: "normal" } },
+      },
+      {
+        type: "metric-card",
+        name: "指标卡片",
+        props: { title: "异常卫星数", unit: "颗", status: "danger" },
+        bindings: { value: { source: "satelliteOverview", path: "abnormal" } },
+      },
+      {
+        type: "bar-chart",
+        name: "柱状图",
+        props: {
+          title: "卫星类型分布",
+          categoryField: "category",
+          valueField: "count",
+          orientation: "vertical",
+        },
+        bindings: {
+          data: { source: "satelliteTypeStats", path: "rows" },
+          selectedCategory: { source: "uiState", path: "selectedType" },
+        },
+      },
+      {
+        type: "data-table",
+        name: "数据表格",
+        props: {
+          title: "卫星列表",
+          rowKey: "id",
+          columns: [{ field: "id", label: "编号" }],
+        },
+        bindings: {
+          data: { source: "satelliteView", path: "filteredSatellites" },
+          selectedRowId: { source: "uiState", path: "selectedSatelliteId" },
+        },
+      },
+    ],
+  };
+
+  const coerced = coerceRawAgentUiSchema(raw) as { components: { id: string; name?: string }[] };
+  assert.equal(coerced.components[0].id, "metric-card-total");
+  assert.equal(coerced.components[0].name, undefined);
+
+  const structured = parseUiSchemaStructure(JSON.stringify(raw));
+  assert.equal(structured.success, true);
+
+  const parsed = parseUiSchema(JSON.stringify(raw));
+  assert.equal(parsed.success, true);
 });

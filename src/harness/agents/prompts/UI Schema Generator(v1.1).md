@@ -383,7 +383,7 @@ goal 中如果出现 `<<<CURRENT_UI_SCHEMA_DATA>>>` 与 `<<<END_CURRENT_UI_SCHEM
 组件结构：
 
 {
-"id": "唯一组件ID",
+"id": "唯一组件ID（必填；禁止使用 name 代替 id）",
 "type": "已注册组件类型",
 "props": {},
 "bindings": {},

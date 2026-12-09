@@ -77,5 +77,18 @@ test("横向柱状图请求会附加专项约束", () => {
     { version: "1.0", title: "页面", components: [] },
   );
   assert.match(goal, /orientation 设为 horizontal/);
-  assert.match(goal, /不要新增组件/);
+  assert.match(goal, /若用户未要求调整组件清单，则不要新增或删除组件/);
+});
+
+test("零基整页生成不嵌入 CURRENT_UI_SCHEMA_DATA", () => {
+  const message =
+    "生成一个卫星运营监控大屏：顶部 4 个 metric-card 绑定 satelliteOverview；中间柱状图 satelliteTypeStats；底部 data-table 绑定 satelliteView。";
+  const goal = composeHarnessGoal(message, {
+    version: "1.0",
+    title: "卫星态势监控",
+    components: [{ id: "satellite-total", type: "metric-card", props: {}, bindings: {} }],
+  });
+  assert.doesNotMatch(goal, /<<<CURRENT_UI_SCHEMA_DATA>>>/);
+  assert.match(goal, /零基生成整页 UI Schema/);
+  assert.match(goal, /4 个 metric-card|按用户描述组装全部 components/);
 });

@@ -3,7 +3,7 @@
  */
 import { z } from "zod";
 import { componentLayoutSchema, pageLayoutSchema } from "@/schema/layoutSchema";
-import { normalizeAgentUiSchema } from "@/schema/normalizeAgentSchema";
+import { coerceRawAgentUiSchema, normalizeAgentUiSchema } from "@/schema/normalizeAgentSchema";
 import { validateUILayoutSemantics } from "@/runtime/layoutValidation";
 import { validateUISchemaSemantics } from "@/schema/schemaValidator";
 
@@ -119,10 +119,12 @@ export function parseUiSchemaStructure(raw: string): ParseUiSchemaStructureResul
     return { success: false, errors: [`JSON 格式错误: ${message}`] };
   }
 
+  const coerced =
+    json !== null && typeof json === "object" ? coerceRawAgentUiSchema(json) : json;
   const normalized =
-    json !== null && typeof json === "object" && "components" in json
-      ? normalizeAgentUiSchema(json as UISchema)
-      : json;
+    coerced !== null && typeof coerced === "object" && "components" in coerced
+      ? normalizeAgentUiSchema(coerced as UISchema)
+      : coerced;
 
   const result = uiSchemaSchema.safeParse(normalized);
   if (!result.success) {
@@ -151,10 +153,12 @@ export function parseUiSchema(raw: string): ParseUiSchemaResult {
     return { success: false, errors: [`JSON 格式错误: ${message}`] };
   }
 
+  const coerced =
+    json !== null && typeof json === "object" ? coerceRawAgentUiSchema(json) : json;
   const normalized =
-    json !== null && typeof json === "object" && "components" in json
-      ? normalizeAgentUiSchema(json as UISchema)
-      : json;
+    coerced !== null && typeof coerced === "object" && "components" in coerced
+      ? normalizeAgentUiSchema(coerced as UISchema)
+      : coerced;
 
   const result = uiSchemaSchema.safeParse(normalized);
   if (!result.success) {

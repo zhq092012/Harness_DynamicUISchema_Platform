@@ -41,6 +41,7 @@ import {
   type GenerationMode,// 生成模式
   GENERATION_MODES,// 生成模式列表
 } from "@/agent/generationMode";
+import { shouldUseBaselineForAgentSchemaCommit } from "@/agent/uiSchemaGoalMode";
 
 /** Agent 类型 */
 import type {
@@ -898,13 +899,16 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     generationMode.value,
     currentConversationTitle.value,
   );
-  // 获取基准 Schema
   const baselineSchema = resolveBaselineSchema(lastGoodSchemaText.value, activeSchema.value);
-  // 生成页面
+  const useBaselineForCommit = shouldUseBaselineForAgentSchemaCommit(
+    message,
+    baselineSchema != null,
+  );
+  const schemaForAgentGoal = useBaselineForCommit ? baselineSchema : null;
   const result = await agentClient.generatePage({
     message,
     conversationId: harnessId,
-    currentSchema: baselineSchema,
+    currentSchema: schemaForAgentGoal,
     generationMode: generationMode.value,
   });
 
@@ -946,7 +950,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       result.assistantMessage ??
       `Agent 未返回有效 Schema（模式: ${result.adapterMode}）`;
     /** 如果基准 Schema 存在，则修复 */
-    if (baselineSchema) {
+    if (useBaselineForCommit && baselineSchema) {
       const fallback = repairFromBaselineIntentOnly(baselineSchema, message, {
         toolCalls: result.metadata?.toolCalls,
         currentSchemaEmbeddedInGoal: result.currentSchemaEmbeddedInGoal,
@@ -1010,7 +1014,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   /** 提交 Agent Schema 增量 */
   const commitResult = commitAgentSchemaIncrementally(
     result.uiSchemaText,
-    baselineSchema,
+    useBaselineForCommit ? baselineSchema : null,
     message,
     {
       toolCalls: result.metadata?.toolCalls,
