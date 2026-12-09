@@ -18,6 +18,7 @@ import {
   PIE_CHART_DONUT_UI_SCHEMA_JSON,
   PIE_CHART_TEST_UI_SCHEMA_JSON,
 } from "@/schema/uiSchema";
+import { SATELLITE_OPERATIONS_REPORT_JSON } from "@/examples/reports/satelliteOperationsReport";
 
 /** 内置本地示例 Schema 的标识，与右侧「示例」面板按钮一一对应 */
 export type LocalExamplePresetId =
@@ -50,7 +51,12 @@ export type LocalExamplePresetId =
   /** 通信关系图谱 */
   | "graph-view"
   /** 地图与表格联动 */
-  | "map-linkage";
+  | "map-linkage"
+  /** 业务报告 ReportDocument（卫星运行情况） */
+  | "report-satellite-ops";
+
+/** 产物为 business-report 的本地示例 id */
+export const LOCAL_REPORT_EXAMPLE_PRESET_IDS = ["report-satellite-ops"] as const satisfies readonly LocalExamplePresetId[];
 
 /** 本地示例 id 与内置 JSON 映射（用于示例按钮高亮判定） */
 export const LOCAL_EXAMPLE_JSON_BY_ID: Record<LocalExamplePresetId, string> = {
@@ -69,4 +75,14 @@ export const LOCAL_EXAMPLE_JSON_BY_ID: Record<LocalExamplePresetId, string> = {
   "map-satellite": MAP_2D_SATELLITE_UI_SCHEMA_JSON,
   "graph-view": GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA_JSON,
   "map-linkage": MAP_2D_LINKAGE_UI_SCHEMA_JSON,
+  "report-satellite-ops": SATELLITE_OPERATIONS_REPORT_JSON,
 };
+
+/**
+ * 判断示例 id 是否为 ReportDocument（非 UISchema）。
+ *
+ * @param id - 本地示例标识
+ */
+export function isLocalReportExamplePresetId(id: LocalExamplePresetId): boolean {
+  return (LOCAL_REPORT_EXAMPLE_PRESET_IDS as readonly string[]).includes(id);
+}

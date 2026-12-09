@@ -16,15 +16,22 @@ import {
   getPreviousSchemaText,
   loadSessionSchemaStore,
   rememberConversationGenerationMode,
+  rememberConversationSchemaPanel,
   resetConversationPageState,
+  type ConversationLocalState,
   saveSessionSchemaStore,
   setActiveConversation,
   type SchemaVersionRecord,
   type SessionSchemaStore,
 } from "@/agent/sessionSchemaStore";
 
-/** 提取最新 Schema 消息 */
-import { findLatestSchemaInMessages } from "@/agent/tryExtractSchemaFromMessage";
+/** 会话 Schema 面板恢复 */
+import {
+  candidateToSnapshot,
+  resolveConversationSchemaPanel,
+  type ConversationSchemaPanelSnapshot,
+} from "@/agent/conversationSchemaPanel";
+import { tryExtractSchemaCandidateFromContent } from "@/agent/tryExtractSchemaFromMessage";
 import {
   resolveGenerationModeForConversation,
   resolveUserPromptForConversation,
@@ -46,6 +53,7 @@ import type {
 import { satelliteMapData } from "@/data/mockData";
 import { useAppDataProviderLab } from "@/composables/app/useAppDataProviderLab";
 import { useAppLocalExampleSchemas } from "@/composables/app/useAppLocalExampleSchemas";
+import { normalizeSchemaTextForCompare } from "@/composables/app/schemaTextCompare";
 import { useAppMockLab } from "@/composables/app/useAppMockLab";
 
 /** 会话管理面板 */
@@ -99,6 +107,16 @@ const agentReportDocumentJson = ref<string | null>(null);
 
 /** 报告解析结果（供状态栏） */
 const lastReportParseResult = ref<ReturnType<typeof parseReportDocument> | null>(null);
+
+/** 从 Report JSON 文本刷新解析与渲染 */
+function applyReportFromText(): void {
+  const text = agentReportDocumentJson.value?.trim() ?? "";
+  if (!text) {
+    lastReportParseResult.value = null;
+    return;
+  }
+  lastReportParseResult.value = parseReportDocument(text);
+}
 
 /** 是否需要升级到含图表/表格/事件联动的默认 Schema */
 function needsSchemaUpgrade(raw: string): boolean {
@@ -177,6 +195,8 @@ const harnessMessages = ref<HarnessConversationMessage[]>([]);
 
 /** 当前会话本地 Schema 历史 */
 const schemaHistory = ref<SchemaVersionRecord[]>([]);
+/** 右侧版本列表当前选中的 versionId（点击或新生成时更新，不依赖 JSON 文本比对） */
+const selectedSchemaVersionId = ref<string | null>(null);
 
 /** 最近一轮诊断信息 */
 const lastMetadata = ref<AgentTurnMetadata | undefined>();
@@ -296,6 +316,45 @@ function applySchemaFromText(applyToView = true): ParseUiSchemaResult {
 }
 
 /**
+ * 将恢复的 Schema 快照写入右栏编辑器，并按会话内「当前生效页」决定预览区。
+ *
+ * @param snapshot - 面板 JSON 与校验结果
+ * @param bucket - 本地会话桶，用于读取 last good 预览
+ */
+function applySchemaPanelSnapshot(
+  snapshot: ConversationSchemaPanelSnapshot,
+  bucket?: ConversationLocalState | null,
+): void {
+  renderArtifact.value = "ui-schema";
+  schemaText.value = snapshot.schemaText;
+  schemaAdvancedEdit.value = false;
+  lastParseResult.value = snapshot.parseResult;
+  schemaLegacyWarnings.value = [];
+  rejectedAgentSchemaText.value = snapshot.parseResult.success ? "" : snapshot.schemaText;
+
+  const previewText = bucket?.currentSchemaText?.trim() ?? "";
+  if (previewText) {
+    lastGoodSchemaText.value = previewText;
+    const previewParse = parseUiSchema(previewText);
+    if (previewParse.success) {
+      commitSchema(previewParse.data);
+      generateStatus.value = snapshot.parseResult.success ? "success" : "error";
+      return;
+    }
+  }
+
+  if (snapshot.parseResult.success) {
+    lastGoodSchemaText.value = snapshot.schemaText;
+    commitSchema(snapshot.parseResult.data);
+    generateStatus.value = "success";
+    return;
+  }
+
+  activeSchema.value = null;
+  generateStatus.value = "error";
+}
+
+/**
  * Agent 增量提交失败时，若整页 Schema 合法则仍渲染（避免左侧有 JSON、右侧空白）。
  *
  * @param agentSchemaText - Agent 返回的 JSON 文本
@@ -329,6 +388,16 @@ function tryRenderFullAgentSchema(
   ]
     .filter(Boolean)
     .join(" ");
+  const harnessId = harnessConversationId.value;
+  if (harnessId) {
+    rememberConversationSchemaPanel(
+      sessionStore.value,
+      harnessId,
+      agentSchemaText,
+      commitErrors,
+      currentConversationTitle.value,
+    );
+  }
   return true;
 }
 
@@ -379,8 +448,11 @@ const localExamples = useAppLocalExampleSchemas({
   lastGoodSchemaText,
   agentStatusMessage,
   renderArtifact,
+  agentReportDocumentJson,
   schemaHistory,
+  selectedSchemaVersionId,
   applySchemaFromText,
+  applyReportFromText,
   syncMapFormFromSchema: mockLab.syncMapFormFromSchema,
   syncMapGeoFormFromMock: mockLab.syncMapGeoFormFromMock,
 });
@@ -454,6 +526,7 @@ const {
   onLoadMapSatelliteSchema,
   onLoadMapLinkageSchema,
   onLoadGraphViewSchema,
+  onLoadSatelliteOperationsReportSchema,
   onClearSatelliteSelection,
   isLocalExampleActive,
   isSchemaVersionActive,
@@ -480,8 +553,42 @@ function clearPageSchemaState(): void {
   lastParseResult.value = null;
   lastMetadata.value = undefined;
   schemaHistory.value = [];
+  selectedSchemaVersionId.value = null;
   harnessMessages.value = [];
   generateStatus.value = "idle";
+}
+
+/**
+ * 若编辑区 JSON 与某条历史版本一致，则同步选中态。
+ */
+function syncSelectedSchemaVersionFromEditor(): void {
+  if (renderArtifact.value !== "ui-schema") {
+    return;
+  }
+  const current = normalizeSchemaTextForCompare(schemaText.value);
+  if (!current) {
+    return;
+  }
+  for (const round of schemaHistory.value) {
+    if (normalizeSchemaTextForCompare(round.uiSchemaText) === current) {
+      selectedSchemaVersionId.value = round.versionId;
+      return;
+    }
+  }
+}
+
+/**
+ * 会话历史默认选中最后一条成功版本。
+ *
+ * @param history - 本会话 schema 版本列表
+ */
+function applyDefaultSchemaVersionSelection(history: SchemaVersionRecord[]): void {
+  if (history.length === 0) {
+    selectedSchemaVersionId.value = null;
+    return;
+  }
+  selectedSchemaVersionId.value = history[history.length - 1]?.versionId ?? null;
+  syncSelectedSchemaVersionFromEditor();
 }
 
 /**
@@ -494,15 +601,11 @@ function applyLocalConversationState(conversationId: string, title: string): voi
   const bucket = ensureConversationState(sessionStore.value, conversationId, title);
   /** 设置 Schema 历史 */
   schemaHistory.value = [...bucket.schemaHistory];
-  /** 如果当前有 Schema 文本，则应用 */
-  if (bucket.currentSchemaText) {
-    /** 设置 Schema 文本 */
-    schemaText.value = bucket.currentSchemaText;
-    /** 设置最近一次好的 Schema 文本 */
-    lastGoodSchemaText.value = bucket.currentSchemaText;
-    /** 应用 Schema */
-    applySchemaFromText(true);
-    /** 返回 */
+  applyDefaultSchemaVersionSelection(schemaHistory.value);
+  const snapshot = resolveConversationSchemaPanel({ bucket, messages: [] });
+  if (snapshot) {
+    applySchemaPanelSnapshot(snapshot, bucket);
+    syncSelectedSchemaVersionFromEditor();
     return;
   }
   /** 否则清空页面 Schema 状态 */
@@ -635,19 +738,27 @@ async function onSelectConversation(conversationId: string): Promise<void> {
   if (restoredMode) {
     generationMode.value = restoredMode;
   }
-  /** 如果本地 Schema 文本为空，则从消息中查找最新 Schema */
-  if (!bucket.currentSchemaText) {
-    const fromMessages = findLatestSchemaInMessages(detail.messages ?? []);
-    if (fromMessages) {
-      schemaText.value = fromMessages;
-      lastGoodSchemaText.value = fromMessages;
-      applySchemaFromText(true);
-      agentStatusMessage.value = "已从 Harness 历史消息恢复最近一份 Schema";
+  const schemaSnapshot = resolveConversationSchemaPanel({
+    bucket,
+    messages: detail.messages ?? [],
+  });
+  if (schemaSnapshot) {
+    applySchemaPanelSnapshot(schemaSnapshot, bucket);
+    activeRightPanel.value = "schema";
+    rightRailExpanded.value = true;
+    if (schemaSnapshot.parseResult.success) {
+      agentStatusMessage.value = bucket.currentSchemaText
+        ? `已恢复会话 ${conversationId} 的 Schema`
+        : "已从 Harness 历史消息恢复最近一份 Schema";
     } else {
-      agentStatusMessage.value = "该会话暂无本地 Schema，且消息中未找到可校验的 UI Schema";
+      const reason =
+        schemaSnapshot.persistedRenderErrors.join("；") ||
+        schemaSnapshot.parseResult.errors.join("；");
+      agentStatusMessage.value = `已恢复最近一份 Agent Schema（校验未通过）：${reason}`;
     }
   } else {
-    agentStatusMessage.value = `已恢复会话 ${conversationId} 的本地 Schema 历史`;
+    agentStatusMessage.value = "该会话暂无 Schema，且消息中未找到可识别的 UI Schema JSON";
+    generateStatus.value = "idle";
   }
   if (restoredPrompt || restoredMode) {
     const parts: string[] = [];
@@ -659,7 +770,11 @@ async function onSelectConversation(conversationId: string): Promise<void> {
     }
     agentStatusMessage.value = `${agentStatusMessage.value}；已复原左侧${parts.join("与")}`;
   }
-  generateStatus.value = activeSchema.value ? "success" : "idle";
+  if (schemaSnapshot && !schemaSnapshot.parseResult.success) {
+    generateStatus.value = "error";
+  } else {
+    generateStatus.value = activeSchema.value ? "success" : "idle";
+  }
 }
 
 /**
@@ -727,6 +842,9 @@ function summarizeSchema(raw: string): { types: string[]; ids: string[] } {
  * @param record - 本地版本记录
  */
 function onActivateSchemaVersion(record: SchemaVersionRecord): void {
+  selectedSchemaVersionId.value = record.versionId;
+  renderArtifact.value = "ui-schema";
+  agentReportDocumentJson.value = null;
   if (record.generationMode) {
     generationMode.value = record.generationMode;
   }
@@ -859,7 +977,31 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       ].join("；");
       return;
     }
-    /** 设置拒绝的 Schema 文本为空 */
+    const assistantCandidate = tryExtractSchemaCandidateFromContent(
+      result.assistantMessage ?? result.message ?? "",
+    );
+    if (assistantCandidate) {
+      const errors = assistantCandidate.parseResult.success
+        ? [extractError]
+        : [...assistantCandidate.parseResult.errors, extractError];
+      rememberConversationSchemaPanel(
+        sessionStore.value,
+        harnessId,
+        assistantCandidate.schemaText,
+        errors,
+        currentConversationTitle.value,
+      );
+      applySchemaPanelSnapshot(
+        candidateToSnapshot(assistantCandidate, errors),
+        sessionStore.value.conversations[harnessId],
+      );
+      activeRightPanel.value = "schema";
+      rightRailExpanded.value = true;
+      rejectedAgentSchemaText.value = assistantCandidate.schemaText;
+      generateStatus.value = "error";
+      agentStatusMessage.value = extractError;
+      return;
+    }
     rejectedAgentSchemaText.value = "";
     generateStatus.value = "error";
     agentStatusMessage.value = extractError;
@@ -886,11 +1028,6 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       rejectedAgentSchemaText.value = "";
       return;
     }
-    /** 设置 Schema 文本为最近一次好的 Schema 文本 */
-    schemaText.value = lastGoodSchemaText.value;
-    applySchemaFromText(true);
-    /** 设置生成状态为错误 */
-    generateStatus.value = "error";
     /** 获取诊断 */
     const diag = commitResult.diagnostics;
     const detailParts = [
@@ -916,7 +1053,27 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
         : `currentSchemaEmbeddedInGoal=${diag.currentSchemaEmbeddedInGoal}`,
       `toolCalls=${result.metadata?.toolCalls ?? "—"} steps=${result.metadata?.steps ?? "—"}`,
     ].filter(Boolean);
-    agentStatusMessage.value = `Schema 校验未通过，已保留上一版页面：${detailParts.join("；")}`;
+    rememberConversationSchemaPanel(
+      sessionStore.value,
+      harnessId,
+      result.uiSchemaText,
+      detailParts,
+      currentConversationTitle.value,
+    );
+    applySchemaPanelSnapshot(
+      {
+        schemaText: result.uiSchemaText,
+        parseResult: parseUiSchema(result.uiSchemaText),
+        persistedRenderErrors: detailParts,
+      },
+      sessionStore.value.conversations[harnessId],
+    );
+    activeRightPanel.value = "schema";
+    rightRailExpanded.value = true;
+    generateStatus.value = "error";
+    agentStatusMessage.value = lastGoodSchemaText.value.trim()
+      ? `Schema 校验未通过，Schema 面板已展示 Agent 原文；预览区仍显示上一版通过校验的页面：${detailParts.join("；")}`
+      : `Schema 校验未通过：${detailParts.join("；")}`;
     return;
   }
   /** 设置拒绝的 Schema 文本为使用本地修复 */
@@ -951,6 +1108,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   });
   /** 设置 Schema 历史 */
   schemaHistory.value = [...sessionStore.value.conversations[harnessId].schemaHistory];
+  selectedSchemaVersionId.value = version.versionId;
   activeRightPanel.value = "schema";
   rightRailExpanded.value = true;
   /** 拉取会话详情 */
@@ -1097,16 +1255,6 @@ const artifactEditorText = computed({
   },
 });
 
-/** 从 Report JSON 文本刷新解析与渲染 */
-function applyReportFromText(): void {
-  const text = agentReportDocumentJson.value?.trim() ?? "";
-  if (!text) {
-    lastReportParseResult.value = null;
-    return;
-  }
-  lastReportParseResult.value = parseReportDocument(text);
-}
-
 /** 组件类型 */
 const componentTypes = computed(() => {
   /** 如果 Schema 不存在，则返回空数组 */
@@ -1225,6 +1373,7 @@ const componentTypes = computed(() => {
               <li v-for="(round, index) in schemaHistory" :key="round.versionId">
                 <button type="button" class="app__schema-version-btn"
                   :class="{ 'app__schema-version-btn--active': isSchemaVersionActive(round.versionId) }"
+                  :aria-current="isSchemaVersionActive(round.versionId) ? 'true' : undefined"
                   @click="onActivateSchemaVersion(round)">
                   <span class="app__schema-version-btn__title">v{{ index + 1 }}</span>
                   <span class="app__schema-version-btn__meta">
@@ -1234,6 +1383,13 @@ const componentTypes = computed(() => {
               </li>
             </ul>
           </section>
+          <p
+            v-if="renderArtifact === 'ui-schema' && schemaText.trim() && !validationSummary.ok"
+            class="app__schema-hint app__err"
+            role="alert"
+          >
+            渲染失败：{{ validationSummary.message }}
+          </p>
           <div class="app__panel-head app__panel-head--in-rail">
             <!-- 如果渲染产物为 UI Schema，则显示高级编辑模式切换 -->
             <label v-if="renderArtifact === 'ui-schema'" class="app__switch">
@@ -1285,8 +1441,15 @@ const componentTypes = computed(() => {
         </template>
         <!-- 工具面板 -->
         <template #tools>
-          <p class="app__patch-note">本地加载示例页面，不经过 Agent。加载后左侧 JSON 与右侧预览会同步更新。</p>
+          <p class="app__patch-note">
+            本地加载示例页面或业务报告，不经过 Agent。加载后右侧 Schema JSON 与中间预览会同步更新。
+          </p>
           <div class="app__actions app__actions--wrap app__example-grid">
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('report-satellite-ops') }"
+              @click="onLoadSatelliteOperationsReportSchema">
+              业务报告（卫星运行情况）
+            </button>
             <button type="button" class="app__btn app__btn--chip"
               :class="{ 'app__btn--active': isLocalExampleActive('default') }" @click="onLoadDefaultSchema">
               本地默认页（不经 Agent）
@@ -1868,8 +2031,9 @@ code {
 }
 
 .app__schema-version-btn--active {
-  background: var(--color-primary-subtle);
+  background: var(--color-primary-subtle, var(--color-surface-active));
   color: var(--color-text-primary);
+  box-shadow: inset 0 0 0 2px var(--color-primary);
 }
 
 .app__schema-version-btn--active .app__schema-version-btn__title {

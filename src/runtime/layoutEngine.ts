@@ -9,14 +9,17 @@ import {
 /** 与 SchemaRenderer 1.0 默认样式一致的间距（px） */
 export const LEGACY_GRID_GAP_PX = 14;
 
-/** 与 SchemaRenderer 1.0 auto-fit 一致的最小列宽（px） */
+/** 与 SchemaRenderer 1.0 auto-fit 一致的最小列宽（px）；显式 auto-fit 策略时仍可能使用 */
 export const LEGACY_GRID_MIN_CELL_PX = 200;
+
+/** 未配置 layout.columns 时的默认列数：最多 4 个指标卡等同宽并排，换行不拉伸整行 */
+export const LEGACY_DEFAULT_PAGE_COLUMNS = 4;
 
 /**
  * 页面栅格解析模式。
  */
 export type PageGridMode =
-  /** 未配置固定列数：repeat(auto-fit, minmax(200px, 1fr)) */
+  /** repeat(auto-fit, minmax(200px, 1fr))；仅显式策略启用 */
   | "auto-fit"
   /** 配置了 columns 或断点列数：repeat(N, minmax(0, 1fr)) */
   | "fixed-columns";
@@ -129,19 +132,13 @@ export function resolveEffectivePageLayout(
   }
 
   const gapCss = formatLayoutGap(gap);
-  if (columns === undefined) {
-    return {
-      mode: "auto-fit",
-      gapCss,
-      gridTemplateColumns: `repeat(auto-fit, minmax(${LEGACY_GRID_MIN_CELL_PX}px, 1fr))`,
-    };
-  }
+  const effectiveColumns = columns ?? LEGACY_DEFAULT_PAGE_COLUMNS;
 
   return {
     mode: "fixed-columns",
-    columns,
+    columns: effectiveColumns,
     gapCss,
-    gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+    gridTemplateColumns: `repeat(${effectiveColumns}, minmax(0, 1fr))`,
   };
 }
 

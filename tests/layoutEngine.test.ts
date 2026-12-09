@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  LEGACY_DEFAULT_PAGE_COLUMNS,
   LEGACY_GRID_GAP_PX,
-  LEGACY_GRID_MIN_CELL_PX,
   resolveComponentLayoutItem,
   resolveEffectivePageLayout,
   resolveSchemaLayout,
@@ -28,13 +28,14 @@ describe("UI Schema Layout Protocol", () => {
     assert.equal(validateUISchemaSemantics(parsed.data).success, true);
   });
 
-  it("1.0 默认栅格：auto-fit 与 LEGACY gap", () => {
+  it("1.0 默认栅格：4 列固定与 LEGACY gap", () => {
     const resolved = resolveSchemaLayout(DEFAULT_UI_SCHEMA);
-    assert.equal(resolved.page.mode, "auto-fit");
+    assert.equal(resolved.page.mode, "fixed-columns");
+    assert.equal(resolved.page.columns, LEGACY_DEFAULT_PAGE_COLUMNS);
     assert.equal(resolved.page.gapCss, `${LEGACY_GRID_GAP_PX}px`);
-    assert.match(
+    assert.equal(
       resolved.page.gridTemplateColumns,
-      new RegExp(String(LEGACY_GRID_MIN_CELL_PX)),
+      `repeat(${LEGACY_DEFAULT_PAGE_COLUMNS}, minmax(0, 1fr))`,
     );
     const bar = resolved.itemsById["satellite-type-bar"];
     assert.ok(bar?.legacyFullRow);

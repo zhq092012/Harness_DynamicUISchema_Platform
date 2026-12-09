@@ -36,6 +36,10 @@ export interface ConversationLocalState {
   title: string;
   /** 当前生效 Schema JSON；无则为 null */
   currentSchemaText: string | null;
+  /** Schema 面板最近一次展示的 Agent JSON（含校验未通过） */
+  lastSchemaPanelText?: string | null;
+  /** 最近一次 Schema 校验/渲染失败原因；成功轮次应清空 */
+  lastSchemaRenderErrors?: string[];
   /** 该会话最近一次 Agent 生成时用户选择的生成模式 */
   lastGenerationMode?: GenerationMode;
   /** 按时间顺序的版本历史 */
@@ -173,6 +177,8 @@ export function appendSchemaVersion(
   };
   bucket.schemaHistory.push(record);
   bucket.currentSchemaText = payload.uiSchemaText;
+  bucket.lastSchemaPanelText = payload.uiSchemaText;
+  bucket.lastSchemaRenderErrors = [];
   bucket.updatedAt = record.createdAt;
   store.activeConversationId = payload.conversationId;
   saveSessionSchemaStore(store);
@@ -196,6 +202,8 @@ export function resetConversationPageState(
     conversationId,
     title,
     currentSchemaText: null,
+    lastSchemaPanelText: null,
+    lastSchemaRenderErrors: [],
     schemaHistory: [],
     createdAt: now,
     updatedAt: now,
@@ -214,6 +222,33 @@ export function resetConversationPageState(
  */
 export function setActiveConversation(store: SessionSchemaStore, conversationId: string): void {
   store.activeConversationId = conversationId;
+  saveSessionSchemaStore(store);
+}
+
+/**
+ * 记录 Schema 面板展示的 Agent 输出及失败原因（生成失败或仅校验未通过时调用）。
+ *
+ * @param store - 仓库
+ * @param conversationId - Harness 会话 id
+ * @param schemaText - Agent 返回或面板中的 JSON
+ * @param renderErrors - 人类可读失败原因；空数组表示清除错误记录
+ * @param title - 可选标题
+ */
+export function rememberConversationSchemaPanel(
+  store: SessionSchemaStore,
+  conversationId: string,
+  schemaText: string,
+  renderErrors: string[],
+  title?: string,
+): void {
+  const trimmed = schemaText.trim();
+  if (!trimmed) {
+    return;
+  }
+  const bucket = ensureConversationState(store, conversationId, title ?? "新会话");
+  bucket.lastSchemaPanelText = trimmed;
+  bucket.lastSchemaRenderErrors = renderErrors.length ? [...renderErrors] : [];
+  bucket.updatedAt = new Date().toISOString();
   saveSessionSchemaStore(store);
 }
 

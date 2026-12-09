@@ -6,7 +6,9 @@ import { resolveAction } from "@/runtime/ActionRegistry";
 import type { SchemaVersionRecord } from "@/agent/sessionSchemaStore";
 import type { ParseUiSchemaResult } from "@/schema/uiSchema";
 import {
+  isLocalReportExamplePresetId,
   LOCAL_EXAMPLE_JSON_BY_ID,
+  LOCAL_REPORT_EXAMPLE_PRESET_IDS,
   type LocalExamplePresetId,
 } from "@/composables/app/localExamplePresets";
 import { normalizeSchemaTextForCompare } from "@/composables/app/schemaTextCompare";
@@ -18,8 +20,14 @@ export interface UseAppLocalExampleSchemasOptions {
   lastGoodSchemaText: Ref<string>;
   agentStatusMessage: Ref<string>;
   renderArtifact: Ref<"ui-schema" | "business-report">;
+  /** 报告模式下的 JSON 编辑器内容 */
+  agentReportDocumentJson: Ref<string | null>;
   schemaHistory: Ref<SchemaVersionRecord[]>;
+  /** 显式选中的版本 id，优先于编辑区 JSON 比对 */
+  selectedSchemaVersionId: Ref<string | null>;
   applySchemaFromText: (applyToView?: boolean) => ParseUiSchemaResult;
+  /** 解析 agentReportDocumentJson 并刷新报告预览 */
+  applyReportFromText: () => void;
   /** 加载地图类示例后同步 map-2d 视角表单 */
   syncMapFormFromSchema: () => void;
   /** 加载含 geojson 绑定的示例后同步业务点表单 */
@@ -32,10 +40,27 @@ export interface UseAppLocalExampleSchemasOptions {
  */
 export function useAppLocalExampleSchemas(options: UseAppLocalExampleSchemasOptions) {
   function loadExampleJson(json: string, statusMessage: string, afterLoad?: () => void): void {
+    options.renderArtifact.value = "ui-schema";
+    options.agentReportDocumentJson.value = null;
+    options.selectedSchemaVersionId.value = null;
     options.schemaText.value = json;
     options.lastGoodSchemaText.value = json;
     options.applySchemaFromText(true);
     afterLoad?.();
+    options.agentStatusMessage.value = statusMessage;
+  }
+
+  /**
+   * 加载本地 ReportDocument 示例并切换到业务报告渲染。
+   *
+   * @param json - ReportDocument JSON
+   * @param statusMessage - 状态栏提示
+   */
+  function loadReportExampleJson(json: string, statusMessage: string): void {
+    options.renderArtifact.value = "business-report";
+    options.agentReportDocumentJson.value = json;
+    options.selectedSchemaVersionId.value = null;
+    options.applyReportFromText();
     options.agentStatusMessage.value = statusMessage;
   }
 
@@ -132,6 +157,14 @@ export function useAppLocalExampleSchemas(options: UseAppLocalExampleSchemasOpti
     );
   }
 
+  /** 加载卫星运行情况业务报告（ReportDocument 模板 + Mock 绑定）。 */
+  function onLoadSatelliteOperationsReportSchema(): void {
+    loadReportExampleJson(
+      LOCAL_EXAMPLE_JSON_BY_ID["report-satellite-ops"],
+      "已加载示例业务报告「卫星运行情况报告」（business-report）",
+    );
+  }
+
   /** 通过已注册 Action 清除卫星选中（联调 uiState，不直接改 Store）。 */
   function onClearSatelliteSelection(): void {
     const action = resolveAction("clearSatelliteSelection");
@@ -153,6 +186,18 @@ export function useAppLocalExampleSchemas(options: UseAppLocalExampleSchemasOpti
    * 返回匹配的示例 id；非 UI 页面或内容不一致时为 null。
    */
   const activeLocalExampleId = computed((): LocalExamplePresetId | null => {
+    if (options.renderArtifact.value === "business-report") {
+      const current = normalizeSchemaTextForCompare(options.agentReportDocumentJson.value ?? "");
+      if (!current) {
+        return null;
+      }
+      for (const id of LOCAL_REPORT_EXAMPLE_PRESET_IDS) {
+        if (normalizeSchemaTextForCompare(LOCAL_EXAMPLE_JSON_BY_ID[id]) === current) {
+          return id;
+        }
+      }
+      return null;
+    }
     if (options.renderArtifact.value !== "ui-schema") {
       return null;
     }
@@ -163,6 +208,9 @@ export function useAppLocalExampleSchemas(options: UseAppLocalExampleSchemasOpti
     for (const [id, json] of Object.entries(LOCAL_EXAMPLE_JSON_BY_ID) as Array<
       [LocalExamplePresetId, string]
     >) {
+      if (isLocalReportExamplePresetId(id)) {
+        continue;
+      }
       if (normalizeSchemaTextForCompare(json) === current) {
         return id;
       }
@@ -194,6 +242,10 @@ export function useAppLocalExampleSchemas(options: UseAppLocalExampleSchemasOpti
   }
 
   function isSchemaVersionActive(versionId: string): boolean {
+    const selected = options.selectedSchemaVersionId.value;
+    if (selected) {
+      return selected === versionId;
+    }
     return activeSchemaVersionId.value === versionId;
   }
 
@@ -213,6 +265,7 @@ export function useAppLocalExampleSchemas(options: UseAppLocalExampleSchemasOpti
     onLoadMapSatelliteSchema,
     onLoadMapLinkageSchema,
     onLoadGraphViewSchema,
+    onLoadSatelliteOperationsReportSchema,
     onClearSatelliteSelection,
     isLocalExampleActive,
     isSchemaVersionActive,

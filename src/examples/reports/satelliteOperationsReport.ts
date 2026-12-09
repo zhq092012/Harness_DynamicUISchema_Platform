@@ -67,23 +67,13 @@ export const SATELLITE_OPERATIONS_REPORT: ReportDocument = {
               unit: "颗",
               status: "warning",
             },
-          ],
-        },
-        {
-          id: "overview-metric-total",
-          type: "component",
-          component: {
-            id: "report-metric-total",
-            type: "metric-card",
-            props: {
-              title: "卫星总数",
+            {
+              label: "测控在线",
+              value: 115,
               unit: "颗",
               status: "normal",
             },
-            bindings: {
-              value: { source: "satelliteOverview", path: "total" },
-            },
-          },
+          ],
         },
         {
           id: "overview-type-chart",

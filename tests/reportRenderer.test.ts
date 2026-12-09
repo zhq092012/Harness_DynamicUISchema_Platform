@@ -23,13 +23,13 @@ describe("ReportRenderer 支撑逻辑", () => {
     assert.ok(counts.list >= 1);
     assert.ok(counts.callout >= 1);
     assert.ok(counts["metric-group"] >= 1);
-    assert.ok(counts.component >= 3);
+    assert.ok(counts.component >= 2);
     assert.ok(counts.divider >= 1);
   });
 
   it("嵌入组件 id 唯一且可被 EventEngine 绑定", () => {
     const ids = collectEmbeddedComponentIds(SATELLITE_OPERATIONS_REPORT);
-    assert.ok(ids.length >= 3);
+    assert.ok(ids.length >= 2);
     const graphBlock = SATELLITE_OPERATIONS_REPORT.sections
       .flatMap((s) => s.blocks)
       .find((b) => b.type === "component" && b.component.type === "graph-view");

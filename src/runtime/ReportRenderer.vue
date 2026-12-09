@@ -4,6 +4,7 @@
  */
 import { computed } from "vue";
 import SchemaComponentInstance from "@/runtime/SchemaComponentInstance.vue";
+import { LEGACY_DEFAULT_PAGE_COLUMNS } from "@/runtime/layoutEngine";
 import type {
   ReportBlock,// 报告块
   ReportDocument,// 报告文档
@@ -36,6 +37,23 @@ const optionalMetaRows = computed(() => {
  *
  * @param item - 指标项
  */
+/** 报告内指标类栅格列数（与页面 Schema 默认一致，避免末行单卡拉满全宽） */
+const reportMetricGridColumns = LEGACY_DEFAULT_PAGE_COLUMNS;
+
+/**
+ * 嵌入组件块容器 class：metric-card 等窄组件不占整行。
+ *
+ * @param block - 报告块
+ */
+function reportComponentBlockClass(block: ReportBlock): Record<string, boolean> {
+  if (block.type !== "component") {
+    return {};
+  }
+  return {
+    "report-renderer__component--metric-slot": block.component.type === "metric-card",
+  };
+}
+
 function formatMetricValue(item: ReportMetricItem): string {
   if (item.value === null) {
     return "数据缺失";
@@ -145,7 +163,11 @@ function metricStatusClass(status?: string): string {
             </dl>
           </div>
 
-          <div v-else-if="block.type === 'component'" class="report-renderer__component">
+          <div
+            v-else-if="block.type === 'component'"
+            class="report-renderer__component"
+            :class="reportComponentBlockClass(block)"
+          >
             <!-- 渲染 Schema 组件 -->
             <SchemaComponentInstance :instance="block.component" />
           </div>
@@ -326,7 +348,7 @@ function metricStatusClass(status?: string): string {
 
 .report-renderer__metric-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(v-bind(reportMetricGridColumns), minmax(0, 1fr));
   gap: 12px;
   margin: 0;
 }
@@ -375,6 +397,17 @@ function metricStatusClass(status?: string): string {
 
 .report-renderer__component {
   width: 100%;
+  min-width: 0;
+}
+
+.report-renderer__component--metric-slot {
+  display: grid;
+  grid-template-columns: repeat(v-bind(reportMetricGridColumns), minmax(0, 1fr));
+  gap: 12px;
+}
+
+.report-renderer__component--metric-slot > .schema-component-instance {
+  grid-column: span 1;
   min-width: 0;
 }
 

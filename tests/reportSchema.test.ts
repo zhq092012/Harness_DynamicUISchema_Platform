@@ -82,7 +82,7 @@ describe("Report Schema 校验", () => {
 
   it("7. 未注册组件类型时失败", () => {
     const bad = cloneReport(SATELLITE_OPERATIONS_REPORT);
-    const block = bad.sections[0].blocks.find((b) => b.id === "overview-metric-total");
+    const block = bad.sections[0].blocks.find((b) => b.id === "overview-type-chart");
     assert.ok(block && block.type === "component");
     block.component.type = "report-only-chart";
     const result = parseReportDocument(JSON.stringify(bad));
@@ -95,10 +95,10 @@ describe("Report Schema 校验", () => {
 
   it("8. 非法组件 Props 或 bindings 能够定位错误", () => {
     const bad = cloneReport(SATELLITE_OPERATIONS_REPORT);
-    const block = bad.sections[0].blocks.find((b) => b.id === "overview-metric-total");
+    const block = bad.sections[0].blocks.find((b) => b.id === "overview-type-chart");
     assert.ok(block && block.type === "component");
     block.component.bindings = {
-      data: { source: "satelliteOverview", path: "total" },
+      value: { source: "satelliteOverview", path: "total" },
     };
     const result = parseReportDocument(JSON.stringify(bad));
     assert.equal(result.success, false);
