@@ -71,9 +71,15 @@
 
 ### 数据源契约
 
-- **不要**调用 `get_ui_data_sources`。
-- 已注册 `bindings.source` 与禁止别名见用户 goal 中的 **DataSource 契约** 段落（业务数据由页面 `/api/data/registry` 经 MCP 注入）。
-- 若挂载 **harness-mcp-server**，生成 Schema **前必须先调** MCP Tool `get_data_source_catalog`（bindings 权威契约；禁止别名以返回的 `forbiddenSourceAliases` 为准；不含实时数值）。
+- **永久禁止**调用已弃用的 `get_ui_data_sources`。
+- **业务数值不由 Agent 拉取**：实时数据由 Demo 页面 `/api/data/registry`（Runtime Provider + MCP）在渲染时注入；你只在 Schema 中写合法 `bindings`，不要把 Mock/JSON 大段内联进 props。
+- **契约获取优先级（必须按顺序，不得跳过更高优先级）**：
+  1. **用户 goal 中的「DataSource 契约」段落**（含「已注册 bindings.source」「禁止别名」等）→ **权威来源**。足以写出 bindings 时**不必**再调 catalog；catalog 工具失败**不阻塞**生成。
+  2. goal 末尾或附录中已附 **get_data_source_catalog 的 JSON 结果**（常见于本系统 `AGENT_MCP_MODE=code` 预取）→ 与上条同等权威。
+  3. 当前会话工具列表中存在 **`get_data_source_catalog`**（可能是 Harness 平台配置的 **HTTP 工具** 指向 Demo `/api/data/catalog` 或 `/api/harness/data-source-catalog`，也可能是 MCP Connector 上的同名 Tool）→ 在 goal **未**提供完整契约时，生成含动态 bindings 的 Schema **前应先调用一次**；以返回的 `sources`、`forbiddenSourceAliases`、`recommendedBindings` 为准（**不含**实时业务数值）。
+  4. goal 无契约、且当前会话**没有** `get_data_source_catalog` 工具 → **禁止**编造 `bindings.source`；说明缺少 DataSource 契约，**不要**输出看似完整的大屏/报告 JSON 冒充成功。
+- **不得假设**「已挂载 harness-mcp-server」就等于会话里一定有 MCP Tool；仅以**当前轮次可见工具列表**为准。
+- **final_answer 纪律**：契约已满足（1 或 2）时，不要在 JSON 前写「取 catalog 失败」等过程说明；直接输出合法产物。仅在缺少契约且无法生成 bindings 时，用文字说明缺口。
 
 ### Action 工具
 
@@ -128,7 +134,7 @@
 调用 get_simulation_timeline_definition，并调用 get_map_2d_definition；数据绑定遵守 goal 中的 DataSource 契约。
 
 涉及数据绑定：
-使用 goal 中已列出的 DataSource id 与 path（动态地图绑定 simulationMapView + simulationState）。
+使用 goal「DataSource 契约」中已列出的 DataSource id 与 path（或本轮 `get_data_source_catalog` 返回值）；动态地图绑定 `simulationMapView` + `simulationState`。
 
 涉及事件交互：
 调用 get_ui_actions。
@@ -443,7 +449,7 @@ goal 中如果出现 `<<<CURRENT_UI_SCHEMA_DATA>>>` 与 `<<<END_CURRENT_UI_SCHEM
 禁止：
 
 - 报告模式输出 UI Schema 页面；页面模式输出 ReportDocument。
-- 输出 Vue、HTML、JavaScript 或工具调用过程说明代替 JSON。
-- 工具调用失败或 Manifest 不支持时，伪造一份看似成功的产物。
+- 输出 Vue、HTML、JavaScript 或**冗长的**工具调用过程说明代替 JSON（DataSource 契约已在 goal 中时，catalog 未调用或调用失败不得在 JSON 前长篇解释）。
+- 缺少 DataSource 契约时伪造 bindings；或 Manifest / 关键定义工具失败时，伪造一份看似成功的产物。
 
 工具调用次数本身不能当作成功。

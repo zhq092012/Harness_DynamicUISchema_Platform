@@ -43,9 +43,13 @@ export function registerDataRoutes(app: Express): void {
           /** 是否支持 POST /api/data/provider 进程内切换 */
           runtimeProviderSwitch: true,
         },
-        mcpTransport: config.mcp.transport,// MCP Transport 类型
-        mcpFallbackToMock: config.mcpFallbackToMock,// 是否允许 MCP 降级到 Mock
-        toolMapping: config.mcp.tools,// MCP 工具
+        mcpTransport: config.mcp.transport,
+        /** 原始环境变量 MCP_TRANSPORT（便于核对 .env 是否生效） */
+        mcpTransportEnv: process.env.MCP_TRANSPORT?.trim() || "stdio",
+        mcpHttpUrl: config.mcp.transport === "streamable-http" ? config.mcp.http.url || null : null,
+        mcpHttpAuthConfigured: Boolean(config.mcp.http.headers?.Authorization?.trim()),
+        mcpFallbackToMock: config.mcpFallbackToMock,
+        toolMapping: config.mcp.tools,
         lastRefreshAt,// 最近一次刷新时间
         lastEffectiveProvider,// 最近一次生效的 Provider
         lastError,// 最近一次错误信息

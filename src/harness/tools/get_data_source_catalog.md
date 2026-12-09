@@ -11,7 +11,9 @@
 
 ## 用途描述
 
-获取 **bindings.source / path** 权威契约：`sources`、`forbiddenSourceAliases`、`recommendedBindings`、`clientDerivedSources`。生成 UI Schema **前**须调用（替代已弃用的 `get_ui_data_sources`）。**不含**业务实时数值。
+获取 **bindings.source / path** 权威契约：`sources`、`forbiddenSourceAliases`、`recommendedBindings`、`clientDerivedSources`。**不含**业务实时数值。
+
+调用时机：**用户 goal 已含完整「DataSource 契约」段落时不必调用**；goal 不足且当前 Agent 已注册本工具时再调用（替代已弃用的 `get_ui_data_sources`）。
 
 ## 参数
 

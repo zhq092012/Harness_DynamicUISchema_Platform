@@ -53,6 +53,98 @@ export interface ProviderRuntimeConfig {
 }
 
 /**
+ * 解析 MCP_TRANSPORT 环境变量。
+ *
+ * @param raw - process.env.MCP_TRANSPORT；空白时默认 stdio
+ */
+export function parseMcpTransportKind(raw: string | undefined): McpTransportKind {
+  const transportRaw = (raw?.trim() || "stdio").toLowerCase();
+  if (transportRaw === "streamable-http" || transportRaw === "http") {
+    return "streamable-http";
+  }
+  if (transportRaw === "stdio") {
+    return "stdio";
+  }
+  throw new Error(`未知的 MCP_TRANSPORT: ${raw}（支持 stdio | streamable-http | http）`);
+}
+
+/**
+ * 合并 HTTP Bearer：优先 MCP_HTTP_HEADERS_JSON，其次 MCP_HTTP_BEARER_TOKEN。
+ *
+ * @param headersJson - MCP_HTTP_HEADERS_JSON 原值
+ * @param bearerToken - MCP_HTTP_BEARER_TOKEN 原值
+ */
+function resolveMcpHttpHeaders(
+  headersJson: string | undefined,
+  bearerToken: string | undefined,
+): Record<string, string> | undefined {
+  const token = bearerToken?.trim();
+  if (headersJson?.trim()) {
+    try {
+      const parsed = JSON.parse(headersJson) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const headers = Object.fromEntries(
+          Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [k, String(v)]),
+        );
+        if (token && !headers.Authorization?.trim()) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+        return headers;
+      }
+    } catch {
+      throw new Error("MCP_HTTP_HEADERS_JSON 不是合法 JSON 对象");
+    }
+  }
+  if (token) {
+    return { Authorization: `Bearer ${token}` };
+  }
+  return undefined;
+}
+
+/**
+ * 由 MCP_SERVER_URL 或 MCP_HTTP_* 片段拼出 Streamable HTTP 端点。
+ * 与服务端 harness-mcp-server 的 MCP_HTTP_HOST/PORT/PATH 命名对齐。
+ * 注意：服务端监听 0.0.0.0 时，客户端应连 127.0.0.1 或局域网 IP（可用 MCP_HTTP_CONNECT_HOST 覆盖）。
+ *
+ * @param options.serverUrl - 完整 URL，优先
+ * @param options.connectHost - MCP_HTTP_CONNECT_HOST，覆盖 host
+ * @param options.host - MCP_HTTP_HOST
+ * @param options.port - MCP_HTTP_PORT
+ * @param options.path - MCP_HTTP_PATH
+ */
+export function resolveMcpHttpServerUrl(options: {
+  serverUrl?: string;
+  connectHost?: string;
+  host?: string;
+  port?: string;
+  path?: string;
+}): string {
+  const explicit = options.serverUrl?.trim();
+  if (explicit) {
+    return explicit;
+  }
+
+  const connectHost = options.connectHost?.trim();
+  let host = (connectHost || options.host?.trim() || "127.0.0.1").trim();
+  if (host === "0.0.0.0") {
+    host = "127.0.0.1";
+  }
+
+  const portRaw = options.port?.trim() || "5182";
+  const port = Number(portRaw);
+  if (!Number.isFinite(port) || port <= 0 || port > 65535) {
+    throw new Error(`MCP_HTTP_PORT 无效: ${portRaw}`);
+  }
+
+  let path = options.path?.trim() || "/mcp";
+  if (!path.startsWith("/")) {
+    path = `/${path}`;
+  }
+
+  return `http://${host}:${port}${path}`;
+}
+
+/**
  * 解析逗号分隔的 MCP_SERVER_ARGS。
  *
  * @param raw - 环境变量原值
@@ -116,17 +208,7 @@ export function resolveActiveDataProviderKind(): DataProviderKind {
 export function loadProviderRuntimeConfig(): ProviderRuntimeConfig {
   // 获取当前生效的 Provider
   const dataProvider = resolveActiveDataProviderKind();
-  // 获取 MCP Transport 类型
-  const transportRaw = (process.env.MCP_TRANSPORT?.trim() || "stdio").toLowerCase();
-  // 转换为 MCP Transport 类型 （stdio 或 streamable-http）
-  const transport: McpTransportKind =
-    transportRaw === "streamable-http" || transportRaw === "http"
-      ? "streamable-http"
-      : transportRaw === "stdio"
-        ? "stdio"
-        : (() => {
-          throw new Error(`未知的 MCP_TRANSPORT: ${transportRaw}`);
-        })();
+  const transport = parseMcpTransportKind(process.env.MCP_TRANSPORT);
 
   // 获取 MCP 超时时间 （默认 15 秒）
   const timeoutMs = Number(process.env.MCP_TIMEOUT_MS ?? 15000);
@@ -134,20 +216,24 @@ export function loadProviderRuntimeConfig(): ProviderRuntimeConfig {
     throw new Error("MCP_TIMEOUT_MS 必须为正整数");
   }
 
-  // 获取 MCP HTTP Headers JSON
-  const headersJson = process.env.MCP_HTTP_HEADERS_JSON?.trim();
-  let httpHeaders: Record<string, string> | undefined;
-  if (headersJson) {
-    try {
-      const parsed = JSON.parse(headersJson) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        httpHeaders = Object.fromEntries(
-          Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [k, String(v)]),
-        );
-      }
-    } catch {
-      throw new Error("MCP_HTTP_HEADERS_JSON 不是合法 JSON 对象");
-    }
+  const httpHeaders = resolveMcpHttpHeaders(
+    process.env.MCP_HTTP_HEADERS_JSON,
+    process.env.MCP_HTTP_BEARER_TOKEN,
+  );
+  const httpUrl =
+    transport === "streamable-http"
+      ? resolveMcpHttpServerUrl({
+          serverUrl: process.env.MCP_SERVER_URL,
+          connectHost: process.env.MCP_HTTP_CONNECT_HOST,
+          host: process.env.MCP_HTTP_HOST,
+          port: process.env.MCP_HTTP_PORT,
+          path: process.env.MCP_HTTP_PATH,
+        })
+      : "";
+  if (transport === "streamable-http" && !httpUrl) {
+    throw new Error(
+      "MCP_TRANSPORT=streamable-http 时需要 MCP_SERVER_URL 或 MCP_HTTP_HOST/PORT/PATH",
+    );
   }
 
   // 获取 MCP Server 环境变量 JSON
@@ -192,9 +278,9 @@ export function loadProviderRuntimeConfig(): ProviderRuntimeConfig {
         cwd: process.env.MCP_SERVER_CWD?.trim() || undefined,// MCP Server 工作目录
         env: stdioEnv,// MCP Server 环境变量
       },
-      http: {// MCP HTTP 配置
-        url: process.env.MCP_SERVER_URL?.trim() || "",// MCP Server URL
-        headers: httpHeaders,// MCP HTTP Headers
+      http: {
+        url: httpUrl,
+        headers: httpHeaders,
       },
     },
   };

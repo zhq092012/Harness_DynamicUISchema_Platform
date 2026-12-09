@@ -1,6 +1,7 @@
 import cors from "cors";
 import express, { type Request, type Response } from "express";
 import { loadLocalEnv } from "./loadEnv.js";
+import { loadProviderRuntimeConfig } from "./providers/providerConfig.js";
 import { registerAgentProxy } from "./agentProxy.js";
 import { registerHarnessSessionsProxy } from "./harnessSessionsProxy.js";
 import { registerDataRoutes } from "./registerDataRoutes.js";
@@ -178,6 +179,17 @@ app.listen(PORT, HOST, () => {
   console.log(
     `[server] Business data: DATA_PROVIDER=${process.env.DATA_PROVIDER?.trim() || "mcp (default)"}`,
   );
+  try {
+    const mcp = loadProviderRuntimeConfig().mcp;
+    const httpHint =
+      mcp.transport === "streamable-http"
+        ? ` url=${mcp.http.url || "(missing)"} auth=${mcp.http.headers?.Authorization ? "yes" : "no"}`
+        : ` command=${mcp.stdio.command}`;
+    console.log(`[server] MCP transport: ${mcp.transport}${httpHint}`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`[server] MCP config error: ${message}`);
+  }
   console.log(`[server] Local: http://127.0.0.1:${PORT}/api/harness/data-sources`);
   console.log(`[server] Agent proxy: POST /api/harness/agent/chat`);
   console.log(`[server] Sessions: GET /api/harness/sessions`);

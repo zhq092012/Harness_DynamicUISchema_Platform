@@ -54,8 +54,10 @@
 - 仿真时间轴：`get_simulation_timeline_definition`
 - 时间滑块：`get_time_slider_definition`
 
-**数据源工具**
-- （勿用）`get_ui_data_sources` — 挂载 harness-mcp-server 时**须先调** MCP `get_data_source_catalog`；否则以用户 goal 契约为准
+**数据源契约（二选一或并存，勿用旧工具）**
+- （永久勿用）`get_ui_data_sources`
+- （可选）`get_data_source_catalog` — Harness **HTTP 工具**（Demo `/api/data/catalog` 或 `/api/harness/data-source-catalog`）或 MCP Connector 同名 Tool；**仅当 goal 未提供完整「DataSource 契约」段落时**须在写 bindings 前调用
+- **优先**用户 goal 中的「DataSource 契约」（已注册 source、禁止别名、推荐 path）；足够时**不必**调 catalog，且不得在 final_answer 因 catalog 不可用而阻塞或长篇说明
 
 **Action 工具**
 - `get_ui_actions`
@@ -66,7 +68,7 @@
 
 先分析用户目标，再按需调用：
 - 每种拟使用组件，必须获取对应组件定义。
-- Schema 中使用任何动态 bindings 时，必须获取 DataSource 契约（MCP `get_data_source_catalog` 或用户 goal 段落）。
+- Schema 中使用任何动态 bindings 时，必须已掌握 DataSource 契约：**优先**用户 goal 段落（或 goal 内预置的 catalog JSON）；goal 不足且会话有 `get_data_source_catalog` 时再调用；两者皆无则说明缺口，禁止编造 source。
 - Schema 中配置任何 events 时，必须获取 Action 清单/定义。
 - 地图场景必须获取 map-2d 定义；轨迹场景还要核对轨迹数据源和时间轴组件定义。
 - 关系图场景必须获取 graph-view 定义及其数据源、Action 定义。

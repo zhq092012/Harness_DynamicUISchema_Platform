@@ -35,8 +35,11 @@ BindingEngine → SchemaRenderer / ReportRenderer
 | `MCP_FALLBACK_TO_MOCK` | `1` 时 MCP 失败显式降级 Mock（响应 `meta.degraded`） | 未设置 |
 | `MCP_TRANSPORT` | `stdio` 或 `streamable-http` | `stdio` |
 | `MCP_SERVER_COMMAND` / `MCP_SERVER_ARGS` / `MCP_SERVER_CWD` | STDIO 子进程 | `node` + 空 args |
-| `MCP_SERVER_URL` | Streamable HTTP 端点 | 空 |
-| `MCP_HTTP_HEADERS_JSON` | HTTP 认证头（JSON 对象字符串） | 无 |
+| `MCP_SERVER_URL` | Streamable HTTP 完整端点（优先于 HOST/PORT/PATH） | 空 |
+| `MCP_HTTP_BEARER_TOKEN` | Bearer 令牌（与 harness-mcp-server 一致） | 无 |
+| `MCP_HTTP_HOST` / `MCP_HTTP_PORT` / `MCP_HTTP_PATH` | 拼装 `http://host:port/path` | `127.0.0.1` / `5182` / `/mcp` |
+| `MCP_HTTP_CONNECT_HOST` | 客户端连接主机（服务端监听 `0.0.0.0` 时用） | 无 |
+| `MCP_HTTP_HEADERS_JSON` | 额外 HTTP 头（JSON）；可与 Bearer 合并 | 无 |
 | `MCP_SERVER_ENV_JSON` | STDIO 子进程额外 env | 无 |
 | `MCP_TOOL_SATELLITE_LIST` 等 | Tool 名称映射 | 见 example |
 | `MCP_METRICS_SATELLITE_ID` | `get_satellite_metrics` 必填 `id` 的默认值；未设则用 `get_satellite_list` 首条 | 无 |
@@ -56,24 +59,39 @@ npm run dev       # 端口 5173，代理 /api/data 与 /api/harness
 DATA_PROVIDER=mock
 ```
 
-### MCP STDIO 示例
+### MCP 传输切换（stdio / HTTP 二选一）
+
+在 `.env` 中**同时保留**两套参数，只改 `MCP_TRANSPORT` 并**重启** `npm run server`：
+
+| `MCP_TRANSPORT` | 使用的配置 |
+|-----------------|------------|
+| `stdio` | `MCP_SERVER_COMMAND` / `ARGS` / `CWD` / `MCP_SERVER_ENV_JSON` |
+| `streamable-http` 或 `http` | `MCP_SERVER_URL` + `MCP_HTTP_HEADERS_JSON` |
+
+`GET /api/data/status` 的 `mcpTransport` 应为 `streamable-http`（HTTP 模式）或 `stdio`。
+
+**STDIO 示例**
 
 ```env
 DATA_PROVIDER=mcp
 MCP_TRANSPORT=stdio
 MCP_SERVER_COMMAND=node
 MCP_SERVER_ARGS=dist/index.js
-MCP_SERVER_CWD=C:/path/to/your-mcp-server
+MCP_SERVER_CWD=C:/path/to/harness-mcp-server
 ```
 
-### MCP Streamable HTTP 示例
+**Streamable HTTP 示例**（与 harness-mcp-server `npm run start:http`、Harness 平台 Connector 一致）
 
 ```env
 DATA_PROVIDER=mcp
 MCP_TRANSPORT=streamable-http
-MCP_SERVER_URL=http://127.0.0.1:3000/mcp
-MCP_HTTP_HEADERS_JSON={"Authorization":"Bearer YOUR_TOKEN"}
+MCP_HTTP_BEARER_TOKEN=harness-mcp-server-token
+MCP_HTTP_HOST=192.168.52.43
+MCP_HTTP_PORT=5182
+MCP_HTTP_PATH=/mcp
 ```
+
+客户端勿将 `MCP_HTTP_HOST` 设为 `0.0.0.0`（仅服务端监听地址）；本机连本机可用 `127.0.0.1` 或 `MCP_HTTP_CONNECT_HOST`。
 
 ## Agent 与 MCP 分工
 

@@ -97,7 +97,9 @@ class SdkMcpSession implements McpSession {
       });
     } else {
       if (!mcp.http.url) {
-        throw new Error("MCP streamable-http 模式需要 MCP_SERVER_URL");
+        throw new Error(
+          "MCP streamable-http 模式需要 MCP_SERVER_URL 或 MCP_HTTP_HOST/PORT/PATH",
+        );
       }
       this.transport = new StreamableHTTPClientTransport(new URL(mcp.http.url), {
         requestInit: mcp.http.headers ? { headers: mcp.http.headers } : undefined,

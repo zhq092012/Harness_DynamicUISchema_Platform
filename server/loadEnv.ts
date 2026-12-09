@@ -1,14 +1,29 @@
 import fs from "node:fs";
 import path from "node:path";
 
+export interface LoadLocalEnvOptions {
+  /**
+   * 为 true 时，`.env` 中的键覆盖 process.env 已有值（本地开发默认）。
+   * 设为 false 或设置环境变量 `LOAD_ENV_NO_OVERRIDE=1` 时保留「先存在的进程环境变量优先」。
+   */
+  override?: boolean;
+}
+
 /**
  * 从项目根目录 `.env` 载入服务端变量。
- * 已存在于 process.env 的键保持不变，避免覆盖进程启动时显式传入的值。
+ * 默认以 `.env` 为准（override），与 README「运行时只读 .env」一致。
  * 不会打印任何变量值。
  *
  * @param envPath - `.env` 文件路径，默认是当前工作目录下的 `.env`
+ * @param options - 是否覆盖已有 process.env
  */
-export function loadLocalEnv(envPath = path.resolve(process.cwd(), ".env")): void {
+export function loadLocalEnv(
+  envPath = path.resolve(process.cwd(), ".env"),
+  options: LoadLocalEnvOptions = {},
+): void {
+  const override =
+    options.override ??
+    (process.env.LOAD_ENV_NO_OVERRIDE === "1" ? false : true);
   if (!fs.existsSync(envPath)) {
     return;
   }
@@ -26,7 +41,10 @@ export function loadLocalEnv(envPath = path.resolve(process.cwd(), ".env")): voi
     }
 
     const key = line.slice(0, separator).trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || process.env[key] !== undefined) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+      continue;
+    }
+    if (!override && process.env[key] !== undefined) {
       continue;
     }
 
