@@ -80,6 +80,15 @@ test("横向柱状图请求会附加专项约束", () => {
   assert.match(goal, /若用户未要求调整组件清单，则不要新增或删除组件/);
 });
 
+test("assistant-chat 模式附加普通对话约束且不嵌入 Schema", () => {
+  const goal = composeHarnessGoal("什么是卫星轨道？", null, {
+    generationMode: "assistant-chat",
+  });
+  assert.match(goal, /assistant-chat/);
+  assert.match(goal, /自然语言或 Markdown/);
+  assert.doesNotMatch(goal, /<<<CURRENT_UI_SCHEMA_DATA>>>/);
+});
+
 test("零基整页生成不嵌入 CURRENT_UI_SCHEMA_DATA", () => {
   const message =
     "生成一个卫星运营监控大屏：顶部 4 个 metric-card 绑定 satelliteOverview；中间柱状图 satelliteTypeStats；底部 data-table 绑定 satelliteView。";

@@ -1,4 +1,8 @@
-import type { HarnessArtifactType } from "@/agent/artifacts";
+import type {
+  ArtifactFallbackInfo,
+  AssistantMessageArtifact,
+  HarnessArtifactType,
+} from "@/agent/artifacts";
 import type { GenerationMode } from "@/agent/generationMode";
 import type { HarnessChatEnvelope, HarnessTurn } from "@/agent/harnessChatEnvelope";
 import type { AgentTurnMetadata } from "@/agent/extractUiSchemaText";
@@ -117,14 +121,23 @@ export interface GetHarnessSessionResult {
  * generatePage 统一响应。
  */
 export interface HarnessAgentResponse {
-  /** final_answer 已解析为 Schema 对象时为 true；Zod 由页面继续校验 */
+  /** 结构化生成任务是否成功；普通对话成功或 fallback 展示时为 false 时见 artifactStatus */
   success: boolean;
   adapterMode: "mock" | "http";
-  /** 本轮产物类型；默认 ui-schema */
+  /** 本轮产物类型 */
   artifactType?: HarnessArtifactType;
+  /** done=正常产物；fallback=结构化失败后的正文回退 */
+  artifactStatus?: "done" | "fallback" | "error";
+  /** 业务模式下的结构化生成是否成功 */
+  generationSucceeded?: boolean;
   conversationId?: string;
   message?: string;
+  /** 代理状态行摘要（兼容旧字段） */
   assistantMessage?: string;
+  /** 普通消息正文产物 */
+  assistantMessageArtifact?: AssistantMessageArtifact;
+  /** 结构化失败回退说明 */
+  fallback?: ArtifactFallbackInfo;
   uiSchemaText?: string;
   /** business-report 时的 JSON 文本 */
   reportDocumentText?: string;

@@ -119,7 +119,8 @@ function resolveGoalModeRouting(
     return {
       preferReport,
       modeTag: [harnessGenerationModeTag(explicitMode)],
-      pageHintsMode: explicitMode === "report" ? undefined : explicitMode,
+      pageHintsMode:
+        explicitMode === "report" ? undefined : explicitMode,
     };
   }
 
@@ -160,6 +161,13 @@ function buildGenerationModePageHints(
       "组件、DataSource、Action 必须来自真实 Manifest；禁止自造 satelliteList、satelliteFuelData 等别名 DataSource。",
       "不得因用户提到卫星就默认开启地图轨迹；无轨迹/回放需求时不要绑定 tracks 或仿真时间轴。",
       "最终只输出一份完整 UI Schema，放在一对闭合的 ```json 代码块内。",
+    ];
+  }
+  if (mode === "assistant-chat") {
+    return [
+      "本次为普通对话（assistant-chat）：用自然语言或 Markdown 直接回答，可含列表、表格、引用与代码块。",
+      "禁止将 UI Schema（version + components[]）或 ReportDocument（type=business-report）作为唯一最终成果。",
+      "完整回答写入 Harness 的 final 或 final_answer 字符串字段，不要依赖未闭合 JSON 代码块。",
     ];
   }
   if (mode === "situation-dashboard") {
@@ -243,6 +251,7 @@ export function composeHarnessGoal(
 ): string {
   const goal = message.trim();
   const explicitMode = options?.generationMode;
+  const assistantChatOnly = explicitMode === "assistant-chat";
   const agentMcpMode = options?.agentMcpMode ?? "code";
   const dataSourceSection = buildDataSourceGoalSection(agentMcpMode);
   const { preferReport, modeTag, pageHintsMode } = resolveGoalModeRouting(explicitMode, goal);
@@ -282,7 +291,8 @@ export function composeHarnessGoal(
   const graphHints = buildGraphViewGoalHints(goal);
 
   const greenfieldPage = isGreenfieldUiSchemaPageRequest(goal);
-  const embedCurrentSchema = currentSchema != null && !greenfieldPage;
+  const embedCurrentSchema =
+    currentSchema != null && !greenfieldPage && !assistantChatOnly;
 
   if (!embedCurrentSchema) {
     return joinPageGoalWithoutCurrentSchema(

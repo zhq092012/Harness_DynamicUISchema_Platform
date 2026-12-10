@@ -19,7 +19,7 @@ export interface UseAppLocalExampleSchemasOptions {
   schemaText: Ref<string>;
   lastGoodSchemaText: Ref<string>;
   agentStatusMessage: Ref<string>;
-  renderArtifact: Ref<"ui-schema" | "business-report">;
+  renderArtifact: Ref<"ui-schema" | "business-report" | "assistant-message">;
   /** 报告模式下的 JSON 编辑器内容 */
   agentReportDocumentJson: Ref<string | null>;
   schemaHistory: Ref<SchemaVersionRecord[]>;

@@ -1,0 +1,348 @@
+/**
+ * 集中式 Harness 单轮产物解析：结合 generationMode、结构化提取与普通正文回退。
+ */
+import type { GenerationMode } from "@/agent/generationMode";
+import {
+  classifyAssistantMessageFormat,
+  extractHarnessAssistantFinalText,
+  readHarnessUpstreamError,
+} from "@/agent/extractAssistantMessage";
+import {
+  extractAgentArtifact,
+  type ExtractAgentArtifactResult,
+} from "@/agent/extractAgentArtifact";
+import { resolveHarnessChatStatus } from "@/agent/harnessChatEnvelope";
+import { isHarnessChatTurnComplete } from "@/agent/resolveHarnessArtifactText";
+import type {
+  ArtifactFallbackInfo,
+  AssistantMessageArtifact,
+  HarnessArtifactType,
+} from "@/agent/artifacts";
+import type { AgentTurnMetadata } from "@/agent/extractUiSchemaText";
+import type { ReportDocument } from "@/schema/reportSchema";
+import { commitAgentReportDocument } from "@/schema/reportDocumentCommit";
+import { parseUiSchemaStructure } from "@/schema/uiSchema";
+
+/** 解析阶段 */
+export type ArtifactResolvePhase =
+  | "upstream-error"
+  | "structured-extract"
+  | "structured-validate"
+  | "assistant-text"
+  | "final-failure";
+
+/** 产物解析结果状态 */
+export type ArtifactResolveStatus = "done" | "fallback" | "error";
+
+/**
+ * 成功解析到某一种产物。
+ */
+export interface ResolveHarnessTurnArtifactSuccess {
+  ok: true;
+  artifactType: HarnessArtifactType;
+  status: ArtifactResolveStatus;
+  generationSucceeded: boolean;
+  generationMode?: GenerationMode;
+  metadata?: AgentTurnMetadata;
+  uiSchemaText?: string;
+  reportDocumentText?: string;
+  reportDocument?: ReportDocument;
+  assistantMessage?: AssistantMessageArtifact;
+  fallback?: ArtifactFallbackInfo;
+  structuredExtract?: ExtractAgentArtifactSuccess;
+  assistantTextSource?: "final" | "final_answer" | "turn_assistant";
+}
+
+type ExtractAgentArtifactSuccess = ExtractAgentArtifactResult & { ok: true };
+
+/**
+ * 解析失败。
+ */
+export interface ResolveHarnessTurnArtifactFailure {
+  ok: false;
+  status: "error";
+  error: string;
+  phase: ArtifactResolvePhase;
+  generationMode?: GenerationMode;
+  metadata?: AgentTurnMetadata;
+  triedAssistantFallback: boolean;
+  structuredErrors?: string[];
+  responseSummary?: string;
+}
+
+export type ResolveHarnessTurnArtifactResult =
+  | ResolveHarnessTurnArtifactSuccess
+  | ResolveHarnessTurnArtifactFailure;
+
+/** {@link resolveHarnessTurnArtifact} 入参 */
+export interface ResolveHarnessTurnArtifactOptions {
+  /** 当前业务模式 */
+  generationMode?: GenerationMode;
+  /** 报告模式优先 ReportDocument */
+  preferBusinessReport?: boolean;
+  /** 仅在报告模式首次结构化失败时合并会话详情重试 */
+  mergedBodyForReportRetry?: Record<string, unknown>;
+}
+
+function buildAssistantSuccess(options: {
+  content: string;
+  source: "final" | "final_answer" | "turn_assistant";
+  generationMode?: GenerationMode;
+  generationSucceeded: boolean;
+  status: "done" | "fallback";
+  fallback?: ArtifactFallbackInfo;
+  metadata?: AgentTurnMetadata;
+}): ResolveHarnessTurnArtifactSuccess {
+  return {
+    ok: true,
+    artifactType: "assistant-message",
+    status: options.status,
+    generationSucceeded: options.generationSucceeded,
+    generationMode: options.generationMode,
+    metadata: options.metadata,
+    assistantMessage: {
+      format: classifyAssistantMessageFormat(options.content),
+      content: options.content,
+    },
+    fallback: options.fallback,
+    assistantTextSource: options.source,
+  };
+}
+
+function tryStructured(
+  body: unknown,
+  preferBusinessReport: boolean,
+): ExtractAgentArtifactResult {
+  return extractAgentArtifact(body, { preferBusinessReport });
+}
+
+/**
+ * 解析单轮 Harness chat 响应产物。
+ *
+ * @param chatBody - 当前 chat 响应 JSON（不用历史回合冒充本轮结构化产物）
+ * @param options - 模式与报告重试体
+ */
+export function resolveHarnessTurnArtifact(
+  chatBody: unknown,
+  options?: ResolveHarnessTurnArtifactOptions,
+): ResolveHarnessTurnArtifactResult {
+  const generationMode = options?.generationMode;
+  const preferBusinessReport = options?.preferBusinessReport ?? false;
+
+  if (chatBody === null || typeof chatBody !== "object" || Array.isArray(chatBody)) {
+    return {
+      ok: false,
+      status: "error",
+      error: "Harness 响应不是 JSON 对象",
+      phase: "final-failure",
+      generationMode,
+      triedAssistantFallback: false,
+    };
+  }
+
+  const record = chatBody as Record<string, unknown>;
+  const upstreamError = readHarnessUpstreamError(record.error);
+  const harnessStatus = resolveHarnessChatStatus(record);
+
+  if (upstreamError) {
+    return {
+      ok: false,
+      status: "error",
+      error: `Harness error: ${upstreamError}`,
+      phase: "upstream-error",
+      generationMode,
+      metadata: undefined,
+      triedAssistantFallback: false,
+    };
+  }
+
+  if (!isHarnessChatTurnComplete(harnessStatus)) {
+    return {
+      ok: false,
+      status: "error",
+      error: harnessStatus
+        ? `Harness status 为 ${harnessStatus}；当前仅支持 status=done`
+        : "Harness 响应缺少 status=done",
+      phase: "upstream-error",
+      generationMode,
+      triedAssistantFallback: false,
+    };
+  }
+
+  if (generationMode === "assistant-chat") {
+    const text = extractHarnessAssistantFinalText(record);
+    if (!text.ok) {
+      return {
+        ok: false,
+        status: "error",
+        error: "普通对话模式下未找到非空的 final / final_answer / 本轮 assistant 正文",
+        phase: "assistant-text",
+        generationMode,
+        triedAssistantFallback: false,
+      };
+    }
+    return buildAssistantSuccess({
+      content: text.content,
+      source: text.source,
+      generationMode,
+      generationSucceeded: true,
+      status: "done",
+    });
+  }
+
+  let structured = tryStructured(record, preferBusinessReport);
+  if (
+    !structured.ok &&
+    preferBusinessReport &&
+    options?.mergedBodyForReportRetry
+  ) {
+    structured = tryStructured(options.mergedBodyForReportRetry, true);
+  }
+
+  if (structured.ok) {
+    if (structured.artifactType === "business-report") {
+      const committed = commitAgentReportDocument(structured.artifactText);
+      if (committed.ok && committed.data) {
+        return {
+          ok: true,
+          artifactType: "business-report",
+          status: "done",
+          generationSucceeded: true,
+          generationMode,
+          metadata: structured.metadata,
+          reportDocumentText: committed.reportText,
+          reportDocument: committed.data,
+          structuredExtract: structured,
+        };
+      }
+      const structuredErrors = committed.errors;
+      const text = extractHarnessAssistantFinalText(record);
+      if (text.ok) {
+        return buildAssistantSuccess({
+          content: text.content,
+          source: text.source,
+          generationMode,
+          generationSucceeded: false,
+          status: "fallback",
+          fallback: {
+            from: "business-report",
+            reason: "report-artifact-invalid",
+          },
+          metadata: structured.metadata,
+        });
+      }
+      return {
+        ok: false,
+        status: "error",
+        error: `ReportDocument 校验未通过：${structuredErrors.join("；")}`,
+        phase: "structured-validate",
+        generationMode,
+        metadata: structured.metadata,
+        triedAssistantFallback: true,
+        structuredErrors,
+      };
+    }
+
+    if (structured.artifactType === "ui-schema") {
+      if (preferBusinessReport) {
+        const text = extractHarnessAssistantFinalText(record);
+        if (text.ok) {
+          return buildAssistantSuccess({
+            content: text.content,
+            source: text.source,
+            generationMode,
+            generationSucceeded: false,
+            status: "fallback",
+            fallback: {
+              from: "business-report",
+              reason: "report-expected-but-got-ui-schema",
+            },
+            metadata: structured.metadata,
+          });
+        }
+        return {
+          ok: false,
+          status: "error",
+          error:
+            "报告任务收到 UI Schema 页面（components[]），且无可用 assistant 正文回退",
+          phase: "structured-validate",
+          generationMode,
+          metadata: structured.metadata,
+          triedAssistantFallback: true,
+        };
+      }
+
+      const parsed = parseUiSchemaStructure(structured.artifactText);
+      if (parsed.success) {
+        return {
+          ok: true,
+          artifactType: "ui-schema",
+          status: "done",
+          generationSucceeded: true,
+          generationMode,
+          metadata: structured.metadata,
+          uiSchemaText: structured.artifactText,
+          structuredExtract: structured,
+        };
+      }
+
+      const text = extractHarnessAssistantFinalText(record);
+      if (text.ok) {
+        return buildAssistantSuccess({
+          content: text.content,
+          source: text.source,
+          generationMode,
+          generationSucceeded: false,
+          status: "fallback",
+          fallback: {
+            from: "ui-schema",
+            reason: "ui-schema-invalid",
+          },
+          metadata: structured.metadata,
+        });
+      }
+
+      return {
+        ok: false,
+        status: "error",
+        error: `UI Schema 结构校验未通过：${parsed.errors.join("；")}`,
+        phase: "structured-validate",
+        generationMode,
+        metadata: structured.metadata,
+        triedAssistantFallback: true,
+        structuredErrors: parsed.errors,
+      };
+    }
+  }
+
+  const text = extractHarnessAssistantFinalText(record);
+  if (text.ok) {
+    const from: ArtifactFallbackInfo["from"] = preferBusinessReport
+      ? "business-report"
+      : "ui-schema";
+    return buildAssistantSuccess({
+      content: text.content,
+      source: text.source,
+      generationMode,
+      generationSucceeded: false,
+      status: "fallback",
+      fallback: {
+        from,
+        reason: preferBusinessReport ? "report-artifact-missing" : "ui-schema-invalid",
+      },
+      metadata: structured.ok ? undefined : structured.metadata,
+    });
+  }
+
+  const extractError = structured.ok ? "未知结构化错误" : structured.error;
+  return {
+    ok: false,
+    status: "error",
+    error: extractError,
+    phase: structured.ok ? "final-failure" : "structured-extract",
+    generationMode,
+    metadata: structured.ok ? undefined : structured.metadata,
+    triedAssistantFallback: true,
+    responseSummary: structured.ok ? undefined : structured.responseSummary,
+  };
+}

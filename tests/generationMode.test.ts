@@ -16,10 +16,11 @@ import {
 } from "../server/composeAgentGoal.ts";
 import { classifyArtifactRoot } from "../src/agent/artifacts.ts";
 
-test("parseGenerationMode 接受三种合法值", () => {
+test("parseGenerationMode 接受合法值含 assistant-chat", () => {
   assert.equal(parseGenerationMode("report"), "report");
   assert.equal(parseGenerationMode(" data-dashboard "), "data-dashboard");
   assert.equal(parseGenerationMode("situation-dashboard"), "situation-dashboard");
+  assert.equal(parseGenerationMode("assistant-chat"), "assistant-chat");
   assert.equal(parseGenerationMode("invalid"), undefined);
 });
 

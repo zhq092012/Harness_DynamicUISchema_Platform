@@ -70,6 +70,12 @@ import ThemePreferenceControl from "@/components/ThemePreferenceControl.vue";
 /** 右侧实时渲染区：宽度档位与全屏，内嵌 Schema / Report 渲染器 */
 import PreviewShell from "@/components/preview/PreviewShell.vue";
 /** 报告渲染器 */
+import AssistantMessageRenderer from "@/components/AssistantMessageRenderer.vue";
+import type {
+  ArtifactFallbackInfo,
+  AssistantMessageArtifact,
+  HarnessArtifactType,
+} from "@/agent/artifacts";
 import ReportRenderer from "@/runtime/ReportRenderer.vue";
 /** Schema 渲染器 */
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
@@ -101,7 +107,13 @@ import {
 } from "@/schema/uiSchema";
 
 /** 实时渲染区当前产物：UI 页面或业务报告 */
-const renderArtifact = ref<"ui-schema" | "business-report">("ui-schema");
+const renderArtifact = ref<HarnessArtifactType>("ui-schema");
+/** 普通对话产物 */
+const assistantMessageArtifact = ref<AssistantMessageArtifact | null>(null);
+/** 结构化失败回退信息 */
+const assistantArtifactFallback = ref<ArtifactFallbackInfo | undefined>(undefined);
+/** 本轮结构化生成是否成功 */
+const assistantGenerationSucceeded = ref(true);
 
 /** Agent 生成的 ReportDocument JSON 原文 */
 const agentReportDocumentJson = ref<string | null>(null);
@@ -172,6 +184,8 @@ function generationModeLabel(mode: GenerationMode): string {
       return "态势监控大屏";
     case "report":
       return "报告";
+    case "assistant-chat":
+      return "普通对话";
     default: {
       const _exhaustive: never = mode;
       return _exhaustive;
@@ -903,8 +917,14 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   const useBaselineForCommit = shouldUseBaselineForAgentSchemaCommit(
     message,
     baselineSchema != null,
+    generationMode.value,
   );
-  const schemaForAgentGoal = useBaselineForCommit ? baselineSchema : null;
+  const schemaForAgentGoal =
+    generationMode.value === "assistant-chat"
+      ? null
+      : useBaselineForCommit
+        ? baselineSchema
+        : null;
   const result = await agentClient.generatePage({
     message,
     conversationId: harnessId,
@@ -912,10 +932,29 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     generationMode: generationMode.value,
   });
 
-  /** 设置元数据 */
   lastMetadata.value = result.metadata;
 
-  /** 如果生成产物为业务报告，则应用报告 */
+  if (result.artifactType === "assistant-message" && result.assistantMessageArtifact) {
+    assistantMessageArtifact.value = result.assistantMessageArtifact;
+    assistantArtifactFallback.value = result.fallback;
+    assistantGenerationSucceeded.value = result.generationSucceeded === true;
+    renderArtifact.value = "assistant-message";
+    generateStatus.value = result.generationSucceeded ? "success" : "error";
+    agentStatusMessage.value =
+      result.message ??
+      (result.fallback
+        ? "结构化产物未生成，已展示 Agent 原始回答"
+        : "对话完成");
+    const chatBucket = sessionStore.value.conversations[harnessId];
+    if (chatBucket) {
+      chatBucket.lastAssistantMessageArtifact = result.assistantMessageArtifact;
+      chatBucket.lastAssistantArtifactFallback = result.fallback;
+      chatBucket.updatedAt = new Date().toISOString();
+      saveSessionSchemaStore(sessionStore.value);
+    }
+    return;
+  }
+
   if (result.artifactType === "business-report") {
     /** 如果生成成功且有报告文档文本，则设置报告文档文本 */
     if (result.success && result.reportDocumentText) {
@@ -939,11 +978,14 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   }
   /** 如果生成失败或没有 Schema 文本，则处理错误 */
   if (!result.success || !result.uiSchemaText) {
-    /** 如果生成产物为业务报告，则返回 */
     if (result.artifactType === "business-report") {
       return;
     }
-    /** 获取提取错误 */
+    if (generationMode.value === "assistant-chat") {
+      generateStatus.value = "error";
+      agentStatusMessage.value = result.error ?? "普通对话未返回有效正文";
+      return;
+    }
     const extractError =
       result.error ??
       result.message ??
@@ -1246,11 +1288,17 @@ const reportValidationSummary = computed(() => {
  */
 const artifactEditorText = computed({
   get() {
+    if (renderArtifact.value === "assistant-message") {
+      return assistantMessageArtifact.value?.content ?? "";
+    }
     return renderArtifact.value === "business-report"
       ? agentReportDocumentJson.value ?? ""
       : schemaText.value;
   },
   set(value: string) {
+    if (renderArtifact.value === "assistant-message") {
+      return;
+    }
     if (renderArtifact.value === "business-report") {
       agentReportDocumentJson.value = value;
     } else {
@@ -1283,7 +1331,13 @@ const componentTypes = computed(() => {
         同一 Agent 可生成 <strong>UI Schema 页面</strong>（地图/图表/大屏）或 <strong>ReportDocument 报告</strong>；
         中间为实时渲染；左侧为对话输入；右侧 Tab 可切换 Schema、会话、示例、Mock、日志。本地代理发送 <code>goal</code>（含产物模式标记）。
         当前：<code>{{ agentClientMode }}</code> · 渲染：
-        <code>{{ renderArtifact === "business-report" ? "业务报告" : "UI 页面" }}</code>
+        <code>{{
+          renderArtifact === "business-report"
+            ? "业务报告"
+            : renderArtifact === "assistant-message"
+              ? "普通对话"
+              : "UI 页面"
+        }}</code>
       </p>
     </header>
 
@@ -1350,14 +1404,18 @@ const componentTypes = computed(() => {
           <!-- 预览内容区：Preview Shell 统一容器，内部分支仅切换渲染器 -->
           <PreviewShell>
             <!-- 如果渲染产物为业务报告且有报告文档，则渲染报告 -->
-            <ReportRenderer v-if="renderArtifact === 'business-report' && activeReportDocument"
+            <AssistantMessageRenderer
+              v-if="renderArtifact === 'assistant-message' && assistantMessageArtifact"
+              :message="assistantMessageArtifact"
+              :fallback="assistantArtifactFallback"
+              :generation-succeeded="assistantGenerationSucceeded"
+            />
+            <ReportRenderer v-else-if="renderArtifact === 'business-report' && activeReportDocument"
               :document="activeReportDocument" />
-            <!-- 如果渲染产物为业务报告且没有报告文档，则显示错误信息 -->
             <p v-else-if="renderArtifact === 'business-report'" class="app__empty app__err">
               {{ reportValidationSummary.message }}
             </p>
-            <!-- 如果渲染产物为 UI Schema，则渲染 Schema -->
-            <SchemaRenderer v-else-if="activeSchema" :schema="activeSchema" />
+            <SchemaRenderer v-else-if="renderArtifact === 'ui-schema' && activeSchema" :schema="activeSchema" />
             <!-- 如果渲染产物为 UI Schema 且 Schema 不存在，则显示错误信息 -->
             <p v-else class="app__empty">请输入合法 Schema 后点击「重新校验并渲染」</p>
           </PreviewShell>
@@ -1400,13 +1458,20 @@ const componentTypes = computed(() => {
               <input v-model="schemaAdvancedEdit" type="checkbox" />
               高级：手动编辑 JSON
             </label>
+            <p v-else-if="renderArtifact === 'assistant-message'" class="app__schema-hint">
+              普通对话正文在预览区展示；此处只读副本。
+            </p>
             <label v-else class="app__switch">
               <input v-model="schemaAdvancedEdit" type="checkbox" />
               高级：手动编辑报告 JSON
             </label>
           </div>
           <textarea v-model="artifactEditorText" class="app__textarea app__textarea--rail" spellcheck="false"
-            :readonly="!schemaAdvancedEdit" :aria-label="renderArtifact === 'business-report' ? 'ReportDocument（Agent 输出）' : 'UI Schema（Agent 输出）'
+            :readonly="renderArtifact === 'assistant-message' || !schemaAdvancedEdit" :aria-label="renderArtifact === 'assistant-message'
+              ? '普通对话正文（只读）'
+              : renderArtifact === 'business-report'
+                ? 'ReportDocument（Agent 输出）'
+                : 'UI Schema（Agent 输出）'
               " />
           <div class="app__actions">
             <button type="button" class="app__btn" @click="onRenderClick">重新校验并渲染</button>

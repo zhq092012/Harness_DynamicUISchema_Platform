@@ -7,12 +7,14 @@ export type GenerationMode =
   | "data-dashboard"// 数据仪表盘
   | "situation-dashboard"// 态势仪表盘
   | "report"// 报告
+  | "assistant-chat";// 普通对话
 
 /** 合法 GenerationMode 取值集合。 */
 export const GENERATION_MODES: readonly GenerationMode[] = [
   "data-dashboard",// 数据仪表盘
-  "situation-dashboard",// 态势仪表盘 报告
+  "situation-dashboard",// 态势仪表盘
   "report",// 报告
+  "assistant-chat",// 普通对话
 ] as const;
 
 /**
@@ -104,7 +106,8 @@ export function resolvePreferBusinessReport(options: {
   }
   if (
     options.generationMode === "data-dashboard" ||
-    options.generationMode === "situation-dashboard"
+    options.generationMode === "situation-dashboard" ||
+    options.generationMode === "assistant-chat"
   ) {
     return false;
   }

@@ -4,14 +4,12 @@
 import type { Express, Request, Response } from "express";
 import { isHarnessConversationId } from "../src/agent/conversationId.js";
 import { enrichHarnessBodyForArtifactExtract } from "../src/agent/enrichHarnessExtractBody.js";
-import { extractAgentArtifact } from "../src/agent/extractAgentArtifact.js";
-import { listCurrentTurnAssistantContentsFromRecord } from "../src/agent/harnessChatEnvelope.js";
+import { resolveHarnessTurnArtifact } from "../src/agent/resolveHarnessTurnArtifact.js";
 import {
   formatToolCallDiagnostic,
   readToolNamesFromHarnessTrace,
 } from "../src/agent/harnessResponseDiagnostics.js";
 import { readHarnessDiagnostics } from "../src/agent/extractUiSchemaText.js";
-import { commitAgentReportDocument } from "../src/schema/reportDocumentCommit.js";
 import { parseGenerationMode, resolvePreferBusinessReport } from "../shared/agent/generationMode.ts";
 import {
   buildAgentMcpGoalContext,
@@ -225,42 +223,6 @@ async function fetchConversationDetailRecord(
 }
 
 /**
- * 从 chat 响应提取产物；报告模式或首次失败时合并会话详情中的 messages/turns。
- *
- * @param harnessBase - Harness 源站
- * @param conversationId - 会话 id
- * @param chatBody - chat 原始 JSON
- * @param preferBusinessReport - 是否优先 ReportDocument
- */
-async function extractArtifactWithConversationFallback(
-  harnessBase: string,
-  conversationId: string,
-  chatBody: unknown,
-  preferBusinessReport: boolean,
-) {
-  const baseRecord =
-    chatBody && typeof chatBody === "object" && !Array.isArray(chatBody)
-      ? (chatBody as Record<string, unknown>)
-      : {};
-
-  let record = baseRecord;
-  if (preferBusinessReport) {
-    const detail = await fetchConversationDetailRecord(harnessBase, conversationId);
-    record = enrichHarnessBodyForArtifactExtract(baseRecord, detail);
-  }
-
-  let extracted = extractAgentArtifact(record, { preferBusinessReport });
-  if (!extracted.ok) {
-    const detail = await fetchConversationDetailRecord(harnessBase, conversationId);
-    if (detail) {
-      const merged = enrichHarnessBodyForArtifactExtract(baseRecord, detail);
-      extracted = extractAgentArtifact(merged, { preferBusinessReport });
-    }
-  }
-  return extracted;
-}
-
-/**
  * POST chat 代理：只向 Harness 发送 goal。
  */
 async function handleAgentChat(req: Request, res: Response): Promise<void> {
@@ -304,7 +266,7 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     res.status(400).json({
       conversationId,
       error:
-        "generationMode 非法，允许：data-dashboard | situation-dashboard | report",
+        "generationMode 非法，允许：data-dashboard | situation-dashboard | report | assistant-chat",
       currentSchemaForwarded: false,
     });
     return;
@@ -383,35 +345,44 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  // 解析上游记录
-  const upstreamRecord =
-    parsed.body && typeof parsed.body === "object" && !Array.isArray(parsed.body)
-      ? (parsed.body as Record<string, unknown>)
-      : undefined;
-  const turnAssistants = upstreamRecord
-    ? listCurrentTurnAssistantContentsFromRecord(upstreamRecord)
-    : [];
   const upstreamMeta = readHarnessDiagnostics(parsed.body);// 读取上游诊断
   const traceTools = readToolNamesFromHarnessTrace(upstreamMeta?.trace);// 读取工具名称
   const calledBusinessReportTool = traceTools.includes("get_business_report_definition");// 判断是否包含业务报告工具
 
-  // 提取产物
-  const extracted = await extractArtifactWithConversationFallback(
-    baseUrl.base,
-    conversationId,
-    parsed.body,
+  const baseRecord =
+    parsed.body && typeof parsed.body === "object" && !Array.isArray(parsed.body)
+      ? (parsed.body as Record<string, unknown>)
+      : {};
+
+  let mergedBodyForReportRetry: Record<string, unknown> | undefined;
+  if (preferBusinessReport) {
+    const detail = await fetchConversationDetailRecord(baseUrl.base, conversationId);
+    if (detail) {
+      mergedBodyForReportRetry = enrichHarnessBodyForArtifactExtract(baseRecord, detail);
+    }
+  }
+
+  const resolved = resolveHarnessTurnArtifact(parsed.body, {
+    generationMode,
     preferBusinessReport,
-  );
-  if (!extracted.ok) {
+    mergedBodyForReportRetry,
+  });
+
+  if (!resolved.ok) {
     console.log(
-      `[agent-proxy] extract-fail conversation=${conversationId} preferReport=${preferBusinessReport} reportGoalHints=${reportGoalHints} ${formatToolCallDiagnostic(upstreamMeta)} traceTools=${traceTools.join(",") || "-"} businessReportToolInTrace=${calledBusinessReportTool} turnAssistants=${turnAssistants.length} error=${extracted.error}`,
+      `[agent-proxy] resolve-fail conversation=${conversationId} phase=${resolved.phase} preferReport=${preferBusinessReport} mode=${generationMode ?? "-"} triedFallback=${resolved.triedAssistantFallback} ${formatToolCallDiagnostic(upstreamMeta)} error=${resolved.error}`,
     );
     res.status(422).json({
       conversationId,
-      status: extracted.status,
-      error: extracted.error,
-      metadata: extracted.metadata,
-      responseSummary: extracted.responseSummary,
+      status: "error",
+      artifactStatus: "error",
+      error: resolved.error,
+      phase: resolved.phase,
+      generationMode: resolved.generationMode,
+      metadata: resolved.metadata,
+      responseSummary: resolved.responseSummary,
+      triedAssistantFallback: resolved.triedAssistantFallback,
+      structuredErrors: resolved.structuredErrors,
       currentSchemaForwarded: schemaEmbedded,
       preferBusinessReport,
       reportGoalHints,
@@ -424,79 +395,89 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
   }
 
   console.log(
-    `[agent-proxy] extracted conversation=${conversationId} artifactType=${extracted.artifactType} source=${extracted.source} agentMcpMode=${agentMcpMode} runtimeDataProvider=${runtimeDataProvider} preferReport=${preferBusinessReport} ${formatToolCallDiagnostic(upstreamMeta)} traceTools=${traceTools.join(",") || "-"} businessReportToolInTrace=${calledBusinessReportTool}`,
+    `[agent-proxy] resolved conversation=${conversationId} artifactType=${resolved.artifactType} artifactStatus=${resolved.status} generationSucceeded=${resolved.generationSucceeded} mode=${generationMode ?? "-"}`,
   );
 
-  // 如果提取的产物类型为业务报告，则提交业务报告
-  if (extracted.artifactType === "business-report") {
-    const committed = commitAgentReportDocument(extracted.artifactText);
-    if (!committed.ok || !committed.data) {
+  if (resolved.artifactType === "assistant-message" && resolved.assistantMessage) {
+    res.status(200).json({
+      conversationId,
+      success: resolved.generationSucceeded,
+      artifactType: "assistant-message",
+      artifactStatus: resolved.status,
+      generationSucceeded: resolved.generationSucceeded,
+      generationMode: resolved.generationMode,
+      assistantMessageArtifact: resolved.assistantMessage,
+      assistantMessage: resolved.assistantMessage.content,
+      fallback: resolved.fallback,
+      message: resolved.fallback
+        ? "未生成符合要求的结构化产物，以下为 Agent 原始回答"
+        : "对话完成",
+      status: "done",
+      metadata: resolved.metadata,
+      currentSchemaForwarded: schemaEmbedded,
+      harnessToolCalls: traceTools,
+      ...agentMcpDiagnostics,
+    });
+    return;
+  }
+
+  if (resolved.artifactType === "business-report" && resolved.reportDocument) {
+    res.status(200).json({
+      conversationId,
+      success: true,
+      artifactType: "business-report",
+      artifactStatus: "done",
+      generationSucceeded: true,
+      message: "业务报告生成完成",
+      report: resolved.reportDocument,
+      reportDocumentText: resolved.reportDocumentText,
+      status: "done",
+      metadata: resolved.metadata,
+      currentSchemaForwarded: schemaEmbedded,
+      harnessToolCalls: traceTools,
+      ...agentMcpDiagnostics,
+    });
+    return;
+  }
+
+  if (resolved.artifactType === "ui-schema" && resolved.uiSchemaText) {
+    let uiSchema: Record<string, unknown>;
+    try {
+      uiSchema = JSON.parse(resolved.uiSchemaText) as Record<string, unknown>;
+    } catch {
       res.status(422).json({
         conversationId,
-        artifactType: "business-report",
-        status: "done",
-        error: `ReportDocument 校验未通过：${committed.errors.join("；")}`,
-        reportValidationErrors: committed.errors,
-        reportRepair: committed.diagnostics,
-        metadata: extracted.metadata,
+        error: "UI Schema JSON 解析失败",
         currentSchemaForwarded: schemaEmbedded,
         ...agentMcpDiagnostics,
       });
       return;
     }
-
+    const componentTypes = readComponentTypes(uiSchema);
     console.log(
-      `[agent-proxy] report done conversation=${conversationId} sections=${committed.data.sections.length} repairRounds=${committed.diagnostics.repairRounds}`,
+      `[agent-proxy] done conversation=${conversationId} components=${componentTypes.join(",") || "-"}`,
     );
-
-    // 返回业务报告结果
     res.status(200).json({
       conversationId,
-      artifactType: "business-report",
-      message: "业务报告生成完成",
-      report: committed.data,
-      reportDocumentText: committed.reportText,
-      status: "done",
-      metadata: extracted.metadata,
-      currentSchemaForwarded: schemaEmbedded,
-      reportWarnings: committed.warnings,
-      harnessToolCalls: traceTools,
-      ...agentMcpDiagnostics,
-    });
-    return;
-  }
-
-  if (extracted.artifactType === "ui-schema" && preferBusinessReport) {// 如果提取的产物类型为 UI Schema 且优先报告，则返回错误
-    res.status(422).json({
-      conversationId,
+      success: true,
       artifactType: "ui-schema",
+      artifactStatus: "done",
+      generationSucceeded: true,
+      message: "页面生成完成",
+      uiSchema,
       status: "done",
-      error:
-        "报告任务收到 UI Schema 页面（components[]）。请输出 type=business-report 的 ReportDocument（metadata + sections）。",
-      metadata: extracted.metadata,
+      metadata: resolved.metadata,
       currentSchemaForwarded: schemaEmbedded,
-      preferBusinessReport: true,
       harnessToolCalls: traceTools,
       ...agentMcpDiagnostics,
     });
     return;
   }
 
-  const componentTypes = readComponentTypes(extracted.artifact);// 读取组件类型
-  console.log(
-    `[agent-proxy] done conversation=${conversationId} steps=${extracted.metadata.steps ?? "-"} toolCalls=${extracted.metadata.toolCalls ?? "-"} elapsed=${extracted.metadata.elapsed ?? "-"} components=${componentTypes.join(",") || "-"}`,
-  );
-
-  // 返回 UI Schema 结果
-  res.status(200).json({
+  res.status(422).json({
     conversationId,
-    artifactType: "ui-schema",
-    message: "页面生成完成",
-    uiSchema: extracted.artifact,
-    status: "done",
-    metadata: extracted.metadata,
+    error: "产物解析成功但缺少可返回内容",
     currentSchemaForwarded: schemaEmbedded,
-    harnessToolCalls: traceTools,
     ...agentMcpDiagnostics,
   });
 }

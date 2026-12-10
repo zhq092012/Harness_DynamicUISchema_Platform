@@ -212,7 +212,6 @@ export class HttpAgentAdapter implements AgentClient {
     const currentSchemaEmbeddedInGoal = readCurrentSchemaEmbedded(record);
 
     if (!response.ok) {
-      // 返回错误
       return {
         success: false,
         adapterMode: "http",
@@ -223,6 +222,34 @@ export class HttpAgentAdapter implements AgentClient {
         error: readProxyError(body) ?? `本地代理 HTTP ${response.status}`,
       };
     }
+
+    if (
+      record &&
+      record.artifactType === "assistant-message" &&
+      record.assistantMessageArtifact &&
+      typeof record.assistantMessageArtifact === "object"
+    ) {
+      const artifact = record.assistantMessageArtifact as HarnessAgentResponse["assistantMessageArtifact"];
+      const message =
+        typeof record.message === "string" ? record.message : "对话完成";
+      return {
+        success: true,
+        adapterMode: "http",
+        artifactType: "assistant-message",
+        artifactStatus:
+          record.artifactStatus === "fallback" ? "fallback" : "done",
+        generationSucceeded: record.generationSucceeded === true,
+        conversationId,
+        message,
+        assistantMessage: message,
+        assistantMessageArtifact: artifact,
+        fallback: record.fallback as HarnessAgentResponse["fallback"],
+        status: typeof record.status === "string" ? record.status : "done",
+        metadata: proxyMetadata,
+        currentSchemaEmbeddedInGoal,
+      };
+    }
+
     // 判断响应是否为业务报告
     if (
       record &&
@@ -242,6 +269,8 @@ export class HttpAgentAdapter implements AgentClient {
         success: true,
         adapterMode: "http",
         artifactType: "business-report",
+        artifactStatus: "done",
+        generationSucceeded: true,
         conversationId,
         message,
         assistantMessage: message,
@@ -259,6 +288,8 @@ export class HttpAgentAdapter implements AgentClient {
         success: true,
         adapterMode: "http",
         artifactType: "ui-schema",
+        artifactStatus: "done",
+        generationSucceeded: true,
         conversationId,
         message,
         assistantMessage: message,
@@ -269,7 +300,6 @@ export class HttpAgentAdapter implements AgentClient {
       };
     }
 
-    // 提取 UI Schema 文本
     const extracted = extractUiSchemaText(body);
     // 判断提取是否成功
     if (!extracted.ok) {

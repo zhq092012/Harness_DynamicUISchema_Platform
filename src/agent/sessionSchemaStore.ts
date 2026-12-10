@@ -1,3 +1,4 @@
+import type { ArtifactFallbackInfo, AssistantMessageArtifact } from "@/agent/artifacts";
 import type { GenerationMode } from "@/agent/generationMode";
 import type { AgentTurnMetadata } from "@/agent/types";
 
@@ -42,6 +43,10 @@ export interface ConversationLocalState {
   lastSchemaRenderErrors?: string[];
   /** 该会话最近一次 Agent 生成时用户选择的生成模式 */
   lastGenerationMode?: GenerationMode;
+  /** 最近一次普通对话正文（可选，旧数据无此字段） */
+  lastAssistantMessageArtifact?: AssistantMessageArtifact | null;
+  /** 结构化失败回退说明 */
+  lastAssistantArtifactFallback?: ArtifactFallbackInfo;
   /** 按时间顺序的版本历史 */
   schemaHistory: SchemaVersionRecord[];
   /** 创建时间 ISO */

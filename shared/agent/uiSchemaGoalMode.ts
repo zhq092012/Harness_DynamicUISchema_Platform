@@ -49,8 +49,9 @@ export function isGreenfieldUiSchemaPageRequest(message: string): boolean {
 export function shouldUseBaselineForAgentSchemaCommit(
   message: string,
   hasBaseline: boolean,
+  generationMode?: string,
 ): boolean {
-  if (!hasBaseline) {
+  if (!hasBaseline || generationMode === "assistant-chat") {
     return false;
   }
   return !isGreenfieldUiSchemaPageRequest(message);
