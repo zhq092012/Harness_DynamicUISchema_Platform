@@ -55,9 +55,10 @@ const fallbackBanner = computed(() => {
   if (!props.fallback) {
     return "";
   }
-  const fromLabel =
-    props.fallback.from === "business-report" ? "业务报告" : "页面 Schema";
-  return `未生成符合要求的${fromLabel}（${props.fallback.reason}），以下为 Agent 原始回答。`;
+  if (props.fallback.from === "business-report") {
+    return "未生成有效 ReportDocument，当前展示 Agent 原始回答。";
+  }
+  return `未生成符合要求的页面 Schema（${props.fallback.reason}），以下为 Agent 原始回答。`;
 });
 </script>
 

@@ -11,9 +11,9 @@ import { createAgentClient, describeAgentClientMode } from "@/agent/createAgentC
 import { isHarnessConversationId } from "@/agent/conversationId";
 /** 会话状态管理 */
 import {
+  appendAgentTurnLog,
   appendSchemaVersion,
   ensureConversationState,
-  getPreviousSchemaText,
   loadSessionSchemaStore,
   rememberConversationGenerationMode,
   rememberConversationSchemaPanel,
@@ -21,6 +21,7 @@ import {
   type ConversationLocalState,
   saveSessionSchemaStore,
   setActiveConversation,
+  type AgentTurnLogEntry,
   type SchemaVersionRecord,
   type SessionSchemaStore,
 } from "@/agent/sessionSchemaStore";
@@ -80,6 +81,8 @@ import ReportRenderer from "@/runtime/ReportRenderer.vue";
 /** Schema 渲染器 */
 import SchemaRenderer from "@/runtime/SchemaRenderer.vue";
 /** 报告解析器 */
+import { classifyAssistantMessageFormat } from "@/agent/extractAssistantMessage";
+import { looksLikeReportDocumentRoot } from "@/agent/artifactNormalize";
 import { parseReportDocument } from "@/schema/reportValidator";
 /** 增量提交 */
 import {
@@ -120,6 +123,40 @@ const agentReportDocumentJson = ref<string | null>(null);
 
 /** 报告解析结果（供状态栏） */
 const lastReportParseResult = ref<ReturnType<typeof parseReportDocument> | null>(null);
+
+/**
+ * 若文本是 ReportDocument，则切换到报告渲染。
+ * 会话历史里的报告 JSON 不能再交给 UI Schema 校验。
+ *
+ * @param text - 编辑器或会话消息中的 JSON
+ * @returns 已按报告处理时为 true
+ */
+function tryApplyReportDocumentText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return false;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return false;
+  }
+  const record = parsed as Record<string, unknown>;
+  if (record.type !== "business-report" && !looksLikeReportDocumentRoot(record)) {
+    return false;
+  }
+  const report = parseReportDocument(trimmed);
+  agentReportDocumentJson.value = trimmed;
+  lastReportParseResult.value = report;
+  renderArtifact.value = "business-report";
+  schemaAdvancedEdit.value = false;
+  generateStatus.value = report.success ? "success" : "error";
+  return true;
+}
 
 /** 从 Report JSON 文本刷新解析与渲染 */
 function applyReportFromText(): void {
@@ -210,6 +247,8 @@ const harnessMessages = ref<HarnessConversationMessage[]>([]);
 
 /** 当前会话本地 Schema 历史 */
 const schemaHistory = ref<SchemaVersionRecord[]>([]);
+/** 当前会话问答记录（含失败轮次） */
+const turnLog = ref<AgentTurnLogEntry[]>([]);
 /** 右侧版本列表当前选中的 versionId（点击或新生成时更新，不依赖 JSON 文本比对） */
 const selectedSchemaVersionId = ref<string | null>(null);
 
@@ -340,6 +379,9 @@ function applySchemaPanelSnapshot(
   snapshot: ConversationSchemaPanelSnapshot,
   bucket?: ConversationLocalState | null,
 ): void {
+  if (tryApplyReportDocumentText(snapshot.schemaText)) {
+    return;
+  }
   renderArtifact.value = "ui-schema";
   schemaText.value = snapshot.schemaText;
   schemaAdvancedEdit.value = false;
@@ -418,6 +460,13 @@ function tryRenderFullAgentSchema(
 
 /** 用户点击「渲染」 */
 function onRenderClick(): void {
+  const editorText =
+    renderArtifact.value === "business-report"
+      ? agentReportDocumentJson.value ?? ""
+      : schemaText.value;
+  if (tryApplyReportDocumentText(editorText)) {
+    return;
+  }
   /** 如果渲染产物为业务报告，则应用报告 */
   if (renderArtifact.value === "business-report") {
     applyReportFromText();
@@ -568,6 +617,7 @@ function clearPageSchemaState(): void {
   lastParseResult.value = null;
   lastMetadata.value = undefined;
   schemaHistory.value = [];
+  turnLog.value = [];
   selectedSchemaVersionId.value = null;
   harnessMessages.value = [];
   generateStatus.value = "idle";
@@ -616,6 +666,7 @@ function applyLocalConversationState(conversationId: string, title: string): voi
   const bucket = ensureConversationState(sessionStore.value, conversationId, title);
   /** 设置 Schema 历史 */
   schemaHistory.value = [...bucket.schemaHistory];
+  turnLog.value = [...(bucket.turnLog ?? [])];
   applyDefaultSchemaVersionSelection(schemaHistory.value);
   const snapshot = resolveConversationSchemaPanel({ bucket, messages: [] });
   if (snapshot) {
@@ -761,7 +812,12 @@ async function onSelectConversation(conversationId: string): Promise<void> {
     applySchemaPanelSnapshot(schemaSnapshot, bucket);
     activeRightPanel.value = "schema";
     rightRailExpanded.value = true;
-    if (schemaSnapshot.parseResult.success) {
+    if (renderArtifact.value === "business-report") {
+      const reportResult = lastReportParseResult.value;
+      agentStatusMessage.value = reportResult?.success
+        ? `已恢复会话 ${conversationId} 的报告`
+        : `已恢复报告 JSON，校验未通过：${reportResult && !reportResult.success ? reportResult.errors.join("；") : ""}`;
+    } else if (schemaSnapshot.parseResult.success) {
       agentStatusMessage.value = bucket.currentSchemaText
         ? `已恢复会话 ${conversationId} 的 Schema`
         : "已从 Harness 历史消息恢复最近一份 Schema";
@@ -785,10 +841,23 @@ async function onSelectConversation(conversationId: string): Promise<void> {
     }
     agentStatusMessage.value = `${agentStatusMessage.value}；已复原左侧${parts.join("与")}`;
   }
-  if (schemaSnapshot && !schemaSnapshot.parseResult.success) {
+  if (renderArtifact.value === "business-report") {
+    generateStatus.value = lastReportParseResult.value?.success ? "success" : "error";
+  } else if (schemaSnapshot && !schemaSnapshot.parseResult.success) {
     generateStatus.value = "error";
   } else {
     generateStatus.value = activeSchema.value ? "success" : "idle";
+  }
+  if (bucket.lastAssistantMessageArtifact && renderArtifact.value !== "business-report") {
+    assistantMessageArtifact.value = bucket.lastAssistantMessageArtifact;
+    assistantArtifactFallback.value = bucket.lastAssistantArtifactFallback;
+    assistantGenerationSucceeded.value = !bucket.lastAssistantArtifactFallback;
+    renderArtifact.value = "assistant-message";
+    const restoredFallback = bucket.lastAssistantArtifactFallback?.from === "business-report";
+    agentStatusMessage.value = restoredFallback
+      ? `已恢复会话 ${conversationId} 的报告回退回答。未生成有效 ReportDocument，当前展示 Agent 原始回答。`
+      : `已恢复会话 ${conversationId} 的 Agent 原始回答`;
+    generateStatus.value = bucket.lastAssistantArtifactFallback ? "error" : "success";
   }
 }
 
@@ -805,29 +874,14 @@ function onRestorePreviousSchemaVersion(): void {
     return;
   }
   /** 获取上一版本 Schema 文本 */
-  const previous = getPreviousSchemaText(bucket);
+  const previous = bucket.schemaHistory[bucket.schemaHistory.length - 2];
   if (!previous) {
     agentStatusMessage.value = "没有可恢复的上一版本";
     generateStatus.value = "error";
     return;
   }
-  /** 设置 Schema 文本 */
-  schemaText.value = previous;
-  /** 设置当前 Schema 文本 */
-  bucket.currentSchemaText = previous;
-  /** 设置更新时间 */
-  bucket.updatedAt = new Date().toISOString();
-  saveSessionSchemaStore(sessionStore.value);
-  /** 设置最近一次好的 Schema 文本 */
-  lastGoodSchemaText.value = previous;
-  /** 应用 Schema */
-  applySchemaFromText(true);
-  /** 设置 Schema 历史 */
-  schemaHistory.value = [...bucket.schemaHistory];
-  /** 设置 Agent 状态消息 */
-  agentStatusMessage.value = "已恢复上一版本 Schema";
-  /** 设置生成状态为成功 */
-  generateStatus.value = "success";
+  onActivateSchemaVersion(previous);
+  agentStatusMessage.value = "已恢复上一版本";
 }
 
 /**
@@ -856,13 +910,74 @@ function summarizeSchema(raw: string): { types: string[]; ids: string[] } {
  *
  * @param record - 本地版本记录
  */
+/**
+ * 版本按钮上的摘要。报告和问答不显示组件 type 列表。
+ *
+ * @param record - 版本记录
+ */
+function versionSummary(record: SchemaVersionRecord): string {
+  if (record.artifactKind === "business-report") {
+    return "报告";
+  }
+  if (record.artifactKind === "assistant-message") {
+    return "问答";
+  }
+  return record.componentTypes.join(", ") || "无组件";
+}
+
+/**
+ * 把报告或普通回答写入与页面 Schema 相同的版本列表。
+ *
+ * @param conversationId - Harness 会话 id
+ * @param userMessage - 本轮提问
+ * @param artifactKind - 报告或问答
+ * @param text - 报告 JSON 或回答正文
+ * @param metadata - Harness 诊断
+ */
+function pushArtifactVersion(
+  conversationId: string,
+  userMessage: string,
+  artifactKind: "business-report" | "assistant-message",
+  text: string,
+  metadata?: AgentTurnMetadata,
+): void {
+  const version = appendSchemaVersion(sessionStore.value, {
+    conversationId,
+    title: currentConversationTitle.value,
+    userMessage,
+    generationMode: generationMode.value,
+    uiSchemaText: text,
+    componentTypes: artifactKind === "business-report" ? ["报告"] : ["问答"],
+    artifactKind,
+    metadata,
+  });
+  const bucket = sessionStore.value.conversations[conversationId];
+  schemaHistory.value = [...(bucket?.schemaHistory ?? [])];
+  selectedSchemaVersionId.value = version.versionId;
+}
+
 function onActivateSchemaVersion(record: SchemaVersionRecord): void {
   selectedSchemaVersionId.value = record.versionId;
-  renderArtifact.value = "ui-schema";
-  agentReportDocumentJson.value = null;
   if (record.generationMode) {
     generationMode.value = record.generationMode;
   }
+  if (record.artifactKind === "business-report") {
+    tryApplyReportDocumentText(record.uiSchemaText);
+    return;
+  }
+  if (record.artifactKind === "assistant-message") {
+    assistantMessageArtifact.value = {
+      format: classifyAssistantMessageFormat(record.uiSchemaText),
+      content: record.uiSchemaText,
+    };
+    assistantArtifactFallback.value = undefined;
+    assistantGenerationSucceeded.value = record.generationMode === "assistant-chat";
+    renderArtifact.value = "assistant-message";
+    generateStatus.value = "success";
+    return;
+  }
+  renderArtifact.value = "ui-schema";
+  agentReportDocumentJson.value = null;
   /** 设置 Schema 文本 */
   schemaText.value = record.uiSchemaText;
   /** 设置高级编辑模式为 false */
@@ -887,6 +1002,29 @@ function onActivateSchemaVersion(record: SchemaVersionRecord): void {
  * 调用 Harness Qwen3 Agent 生成整页 UI Schema。
  * currentSchema 会放进 Harness goal 的数据块，请求字段仍然只有 goal。
  */
+/**
+ * 把本轮提问和回答写入当前会话，并刷新右侧记录。
+ *
+ * @param conversationId - Harness 会话 id
+ * @param question - 用户输入
+ * @param answer - 本轮回答或失败说明
+ */
+function rememberAgentTurn(conversationId: string, question: string, answer: string): void {
+  const trimmedAnswer = answer.trim();
+  if (!question.trim() || !trimmedAnswer) {
+    return;
+  }
+  appendAgentTurnLog(
+    sessionStore.value,
+    conversationId,
+    question.trim(),
+    trimmedAnswer,
+    currentConversationTitle.value,
+  );
+  const bucket = sessionStore.value.conversations[conversationId];
+  turnLog.value = [...(bucket?.turnLog ?? [])];
+}
+
 async function onGenerateFromNaturalLanguage(): Promise<void> {
   // 获取自然语言输入
   const message = naturalLanguageInput.value.trim();
@@ -941,10 +1079,12 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     renderArtifact.value = "assistant-message";
     generateStatus.value = result.generationSucceeded ? "success" : "error";
     agentStatusMessage.value =
-      result.message ??
-      (result.fallback
-        ? "结构化产物未生成，已展示 Agent 原始回答"
-        : "对话完成");
+      result.fallback?.from === "business-report"
+        ? "未生成有效 ReportDocument，当前展示 Agent 原始回答。"
+        : result.message ??
+          (result.fallback
+            ? "结构化产物未生成，已展示 Agent 原始回答"
+            : "对话完成");
     const chatBucket = sessionStore.value.conversations[harnessId];
     if (chatBucket) {
       chatBucket.lastAssistantMessageArtifact = result.assistantMessageArtifact;
@@ -952,6 +1092,18 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       chatBucket.updatedAt = new Date().toISOString();
       saveSessionSchemaStore(sessionStore.value);
     }
+    rememberAgentTurn(
+      harnessId,
+      message,
+      result.assistantMessageArtifact.content,
+    );
+    pushArtifactVersion(
+      harnessId,
+      message,
+      "assistant-message",
+      result.assistantMessageArtifact.content,
+      result.metadata,
+    );
     return;
   }
 
@@ -964,6 +1116,23 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       generateStatus.value = "success";
       agentStatusMessage.value =
         result.message ?? result.assistantMessage ?? "业务报告生成完成";
+      const reportBucket = sessionStore.value.conversations[harnessId];
+      if (reportBucket) {
+        reportBucket.lastAssistantMessageArtifact = null;
+        reportBucket.lastAssistantArtifactFallback = undefined;
+        reportBucket.updatedAt = new Date().toISOString();
+        saveSessionSchemaStore(sessionStore.value);
+      }
+      assistantMessageArtifact.value = null;
+      assistantArtifactFallback.value = undefined;
+      rememberAgentTurn(harnessId, message, agentStatusMessage.value);
+      pushArtifactVersion(
+        harnessId,
+        message,
+        "business-report",
+        result.reportDocumentText,
+        result.metadata,
+      );
       return;
     }
     /** 设置报告文档文本为空 */
@@ -979,11 +1148,13 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   /** 如果生成失败或没有 Schema 文本，则处理错误 */
   if (!result.success || !result.uiSchemaText) {
     if (result.artifactType === "business-report") {
+      rememberAgentTurn(harnessId, message, agentStatusMessage.value);
       return;
     }
     if (generationMode.value === "assistant-chat") {
       generateStatus.value = "error";
       agentStatusMessage.value = result.error ?? "普通对话未返回有效正文";
+      rememberAgentTurn(harnessId, message, agentStatusMessage.value);
       return;
     }
     if (generationMode.value === "report") {
@@ -992,6 +1163,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
         result.error ??
         result.message ??
         "业务报告生成失败：未提取到 ReportDocument，且无法展示 Agent 正文";
+      rememberAgentTurn(harnessId, message, agentStatusMessage.value);
       return;
     }
     const extractError =
@@ -1014,6 +1186,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
         renderArtifact.value = "ui-schema";
         generateStatus.value = "success";
         agentStatusMessage.value = [extractError, ...fallback.warnings].join("；");
+        rememberAgentTurn(harnessId, message, agentStatusMessage.value);
         return;
       }
       /** 如果修复失败，则设置拒绝的 Schema 文本为空 */
@@ -1029,6 +1202,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
         extractError,
         "Agent 返回无法解析为 UI Schema，已加载预设「卫星通信关系图」（graph-view）。",
       ].join("；");
+      rememberAgentTurn(harnessId, message, agentStatusMessage.value);
       return;
     }
     const assistantCandidate = tryExtractSchemaCandidateFromContent(
@@ -1054,11 +1228,13 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       rejectedAgentSchemaText.value = assistantCandidate.schemaText;
       generateStatus.value = "error";
       agentStatusMessage.value = extractError;
+      rememberAgentTurn(harnessId, message, agentStatusMessage.value);
       return;
     }
     rejectedAgentSchemaText.value = "";
     generateStatus.value = "error";
     agentStatusMessage.value = extractError;
+    rememberAgentTurn(harnessId, message, agentStatusMessage.value);
     return;
   }
   /** 提交 Agent Schema 增量 */
@@ -1080,6 +1256,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     /** 如果尝试渲染完整 Agent Schema 成功，则设置拒绝的 Schema 文本为空 */
     if (tryRenderFullAgentSchema(result.uiSchemaText, commitResult.errors)) {
       rejectedAgentSchemaText.value = "";
+      rememberAgentTurn(harnessId, message, agentStatusMessage.value);
       return;
     }
     /** 获取诊断 */
@@ -1128,6 +1305,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     agentStatusMessage.value = lastGoodSchemaText.value.trim()
       ? `Schema 校验未通过，Schema 面板已展示 Agent 原文；预览区仍显示上一版通过校验的页面：${detailParts.join("；")}`
       : `Schema 校验未通过：${detailParts.join("；")}`;
+    rememberAgentTurn(harnessId, message, agentStatusMessage.value);
     return;
   }
   /** 设置拒绝的 Schema 文本为使用本地修复 */
@@ -1161,6 +1339,14 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
     metadata: result.metadata,
   });
   /** 设置 Schema 历史 */
+  const schemaBucket = sessionStore.value.conversations[harnessId];
+  if (schemaBucket) {
+    schemaBucket.lastAssistantMessageArtifact = null;
+    schemaBucket.lastAssistantArtifactFallback = undefined;
+    saveSessionSchemaStore(sessionStore.value);
+  }
+  assistantMessageArtifact.value = null;
+  assistantArtifactFallback.value = undefined;
   schemaHistory.value = [...sessionStore.value.conversations[harnessId].schemaHistory];
   selectedSchemaVersionId.value = version.versionId;
   activeRightPanel.value = "schema";
@@ -1188,6 +1374,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   }
   /** 设置 Agent 状态消息 */
   agentStatusMessage.value = statusLines.join("；");
+  rememberAgentTurn(harnessId, message, agentStatusMessage.value);
 }
 
 onMounted(async () => {
@@ -1447,7 +1634,7 @@ const componentTypes = computed(() => {
                   @click="onActivateSchemaVersion(round)">
                   <span class="app__schema-version-btn__title">v{{ index + 1 }}</span>
                   <span class="app__schema-version-btn__meta">
-                    {{ round.componentTypes.join(", ") || "无组件" }}
+                    {{ versionSummary(round) }}
                   </span>
                 </button>
               </li>
@@ -1484,6 +1671,16 @@ const componentTypes = computed(() => {
           <div class="app__actions">
             <button type="button" class="app__btn" @click="onRenderClick">重新校验并渲染</button>
           </div>
+          <section class="app__turn-log" aria-label="本会话问答记录">
+            <p class="app__schema-versions-label">问答记录</p>
+            <div class="app__turn-log__scroll">
+              <p v-if="turnLog.length === 0" class="app__turn-log__empty">本会话还没有提问记录</p>
+              <article v-for="(item, index) in turnLog" :key="item.turnId" class="app__turn-log__item">
+                <p class="app__turn-log__q">{{ index + 1 }}. 问：{{ item.question }}</p>
+                <p class="app__turn-log__a">答：{{ item.answer }}</p>
+              </article>
+            </div>
+          </section>
           <p v-if="schemaText.trim() && componentCount === 0" class="app__schema-hint">
             Schema 未进入渲染区：点「重新校验并渲染」，或勾选「高级：手动编辑 JSON」。
           </p>
@@ -2064,6 +2261,53 @@ code {
 .app__schema-versions {
   flex-shrink: 0;
   margin-bottom: 12px;
+}
+
+.app__turn-log {
+  flex-shrink: 0;
+  margin-top: 12px;
+}
+
+.app__turn-log__scroll {
+  height: 220px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.app__turn-log__empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.app__turn-log__item {
+  margin: 0 0 12px;
+}
+
+.app__turn-log__item:last-child {
+  margin-bottom: 0;
+}
+
+.app__turn-log__q,
+.app__turn-log__a {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.app__turn-log__q {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.app__turn-log__a {
+  margin-top: 4px;
+  color: var(--color-text-secondary);
 }
 
 .app__schema-versions-label {

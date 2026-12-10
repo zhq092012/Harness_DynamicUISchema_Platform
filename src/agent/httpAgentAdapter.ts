@@ -211,18 +211,6 @@ export class HttpAgentAdapter implements AgentClient {
     // 读取代理是否已将 currentSchema 嵌入 goal
     const currentSchemaEmbeddedInGoal = readCurrentSchemaEmbedded(record);
 
-    if (!response.ok) {
-      return {
-        success: false,
-        adapterMode: "http",
-        conversationId,
-        status: record && typeof record.status === "string" ? record.status : undefined,
-        metadata: proxyMetadata,
-        currentSchemaEmbeddedInGoal,
-        error: readProxyError(body) ?? `本地代理 HTTP ${response.status}`,
-      };
-    }
-
     if (
       record &&
       record.artifactType === "assistant-message" &&
@@ -247,6 +235,18 @@ export class HttpAgentAdapter implements AgentClient {
         status: typeof record.status === "string" ? record.status : "done",
         metadata: proxyMetadata,
         currentSchemaEmbeddedInGoal,
+      };
+    }
+
+    if (!response.ok) {
+      return {
+        success: false,
+        adapterMode: "http",
+        conversationId,
+        status: record && typeof record.status === "string" ? record.status : undefined,
+        metadata: proxyMetadata,
+        currentSchemaEmbeddedInGoal,
+        error: readProxyError(body) ?? `本地代理 HTTP ${response.status}`,
       };
     }
 

@@ -7,6 +7,7 @@ import {
   extractHarnessAssistantFinalText,
   readHarnessUpstreamError,
 } from "@/agent/extractAssistantMessage";
+import { resolveHarnessFinalAnswer } from "@/agent/resolveHarnessFinalAnswer";
 import {
   extractAgentArtifact,
   type ExtractAgentArtifactResult,
@@ -51,6 +52,8 @@ export interface ResolveHarnessTurnArtifactSuccess {
   fallback?: ArtifactFallbackInfo;
   structuredExtract?: ExtractAgentArtifactSuccess;
   assistantTextSource?: "final" | "final_answer" | "turn_assistant";
+  /** final 与 final_answer 不一致时采用 final */
+  textConflict?: "final-preferred";
 }
 
 type ExtractAgentArtifactSuccess = ExtractAgentArtifactResult & { ok: true };
@@ -105,6 +108,7 @@ function buildAssistantSuccess(options: {
   status: "done" | "fallback";
   fallback?: ArtifactFallbackInfo;
   metadata?: AgentTurnMetadata;
+  textConflict?: "final-preferred";
 }): ResolveHarnessTurnArtifactSuccess {
   return {
     ok: true,
@@ -119,6 +123,7 @@ function buildAssistantSuccess(options: {
     },
     fallback: options.fallback,
     assistantTextSource: options.source,
+    textConflict: options.textConflict,
   };
 }
 
@@ -156,12 +161,15 @@ export function resolveHarnessTurnArtifact(
   const record = chatBody as Record<string, unknown>;
   const upstreamError = readHarnessUpstreamError(record.error);
   const harnessStatus = resolveHarnessChatStatus(record);
+  const finalAnswer = resolveHarnessFinalAnswer(record);
 
-  if (upstreamError) {
+  if (harnessStatus === "error" || upstreamError) {
     return {
       ok: false,
       status: "error",
-      error: `Harness error: ${upstreamError}`,
+      error: upstreamError
+        ? `Harness error: ${upstreamError}`
+        : "Harness status 为 error",
       phase: "upstream-error",
       generationMode,
       metadata: undefined,
@@ -169,13 +177,13 @@ export function resolveHarnessTurnArtifact(
     };
   }
 
-  if (!isHarnessChatTurnComplete(harnessStatus)) {
+  if (!finalAnswer.ok && !isHarnessChatTurnComplete(harnessStatus)) {
     return {
       ok: false,
       status: "error",
       error: harnessStatus
         ? `Harness status 为 ${harnessStatus}；当前仅支持 status=done`
-        : "Harness 响应缺少 status=done",
+        : finalAnswer.reason,
       phase: "upstream-error",
       generationMode,
       triedAssistantFallback: false,
@@ -183,7 +191,9 @@ export function resolveHarnessTurnArtifact(
   }
 
   if (generationMode === "assistant-chat") {
-    const text = extractHarnessAssistantFinalText(record);
+    const text = finalAnswer.ok
+      ? { ok: true as const, content: finalAnswer.content, source: finalAnswer.source }
+      : extractHarnessAssistantFinalText(record);
     if (!text.ok) {
       return {
         ok: false,
@@ -204,10 +214,26 @@ export function resolveHarnessTurnArtifact(
   }
 
   const enrichedBody = options?.enrichedBodyForExtract;
-  const assistantTextBody = pickBodyForAssistantText(record, enrichedBody);
+  const finalIsAuthoritative = finalAnswer.ok && finalAnswer.source === "final";
+  const assistantTextBody = finalIsAuthoritative
+    ? record
+    : pickBodyForAssistantText(record, enrichedBody);
+  /**
+   * final 是本轮完成字段。结构化提取只用这段正文，
+   * 避免 final_answer 截断片段或历史 messages 里的旧报告覆盖它。
+   */
+  const structuredRecord =
+    finalAnswer.ok && finalAnswer.source === "final"
+      ? { ...record, status: "done", final_answer: finalAnswer.content, messages: [], turns: [] }
+      : record;
 
-  let structured = tryStructured(record, preferBusinessReport);
-  if (!structured.ok && preferBusinessReport && enrichedBody) {
+  let structured = tryStructured(structuredRecord, preferBusinessReport);
+  if (
+    !structured.ok &&
+    preferBusinessReport &&
+    enrichedBody &&
+    !finalIsAuthoritative
+  ) {
     structured = tryStructured(enrichedBody, true);
   }
 
@@ -343,6 +369,7 @@ export function resolveHarnessTurnArtifact(
         reason: preferBusinessReport ? "report-artifact-missing" : "ui-schema-invalid",
       },
       metadata: structured.ok ? undefined : structured.metadata,
+      textConflict: finalAnswer.ok ? finalAnswer.conflict : undefined,
     });
   }
 

@@ -33,7 +33,7 @@ export interface ExtractAgentArtifactSuccess {
   status: "done";
   metadata: AgentTurnMetadata;
   /** JSON 文本来源 */
-  source: "final_answer" | "final_answer_object" | "messages" | "turns";
+  source: "final" | "final_answer" | "final_answer_object" | "messages" | "turns";
 }
 
 /**

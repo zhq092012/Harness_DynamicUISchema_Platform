@@ -31,6 +31,7 @@ function isStructurallyValidBusinessReportText(jsonText: string): boolean {
  * JSON 文本来源（用于诊断）。
  */
 export type HarnessArtifactTextSource =
+  | "final"
   | "final_answer"
   | "final_answer_object"
   | "messages"
@@ -54,6 +55,46 @@ export function resolveHarnessArtifactJsonText(
   error: string;
   isolateError?: string;
 } {
+  if (record.final && typeof record.final === "object" && !Array.isArray(record.final)) {
+    let serialized = "";
+    try {
+      serialized = JSON.stringify(record.final);
+    } catch {
+      serialized = "";
+    }
+    if (serialized) {
+      const fromObject =
+        prefer === "business-report"
+          ? tryExtractReportTextFromContent(serialized)
+          : tryExtractSchemaTextFromContent(serialized) ??
+            tryExtractReportTextFromContent(serialized);
+      if (fromObject) {
+        return { ok: true, jsonText: fromObject, source: "final" };
+      }
+    }
+  }
+
+  if (typeof record.final === "string" && record.final.trim()) {
+    const fromAuthoritative =
+      prefer === "business-report"
+        ? tryExtractReportTextFromContent(record.final)
+        : tryExtractSchemaTextFromContent(record.final);
+    if (fromAuthoritative) {
+      return { ok: true, jsonText: fromAuthoritative, source: "final" };
+    }
+    if (prefer !== "business-report") {
+      const reportInFinal = tryExtractReportTextFromContent(record.final);
+      if (reportInFinal) {
+        return { ok: true, jsonText: reportInFinal, source: "final" };
+      }
+    } else {
+      const schemaInFinal = tryExtractSchemaTextFromContent(record.final);
+      if (schemaInFinal) {
+        return { ok: true, jsonText: schemaInFinal, source: "final" };
+      }
+    }
+  }
+
   if (prefer === "business-report" && typeof record.final_answer === "string") {
     const reportFromFinal = tryExtractReportTextFromContent(record.final_answer);
     if (reportFromFinal) {

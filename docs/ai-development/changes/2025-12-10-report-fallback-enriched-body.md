@@ -25,6 +25,10 @@
 
 - `npm test`：246 pass（本次提示词收紧后，`composeAgentGoal` / `harnessChatExtract` 相关 44 项通过）
 
+## 后续：final 字段与正文丢失（2025-12-10）
+
+根因：结构化提取只读 `final_answer`；`error: {}` 或非 `done` 状态会在读取 `final` 前失败并返回 422。会话详情合并体还会在 `final` 已存在时盖住本轮正文。现由 `resolveHarnessFinalAnswer` 统一读取 `final` → `final_answer` → 当前轮 assistant。`final` 有正文时不再用历史报告冒充本轮结果。代理对 assistant-message fallback 仍返回 HTTP 200，`generationSucceeded=false`。
+
 ## 后续：报告拒答硬规则（2025-12-10）
 
 模型把「禁止编造数值」理解成不能输出报告。已在 goal 与提示词中写明：无模板、无内联数字时仍须输出四章节 ReportDocument；拒答文字不算完成，并附最小骨架。

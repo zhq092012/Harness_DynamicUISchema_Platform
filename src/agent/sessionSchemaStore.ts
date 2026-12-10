@@ -6,7 +6,35 @@ import type { AgentTurnMetadata } from "@/agent/types";
 export const SESSION_SCHEMA_STORE_KEY = "harness-component-demo.sessionSchemaStore.v1";
 
 /**
- * 单次成功生成后保存的 Schema 版本。
+ * 一轮用户提问与 Agent 回答。
+ * 不要求 Schema 或报告校验通过。
+ */
+export interface AgentTurnLogEntry {
+  /** 记录 id */
+  turnId: string;
+  /** 用户本轮输入 */
+  question: string;
+  /** Agent 回答、失败说明或生成结果摘要 */
+  answer: string;
+  /** 记录时间 ISO */
+  createdAt: string;
+}
+
+/**
+ * 版本列表中的产物种类。
+ * 旧记录没有该字段时，按页面 Schema 处理。
+ */
+export type SchemaVersionArtifactKind =
+  /** 通过校验的 UI Schema 页面 */
+  | "ui-schema"
+  /** 通过校验的业务报告 */
+  | "business-report"
+  /** 普通对话或结构化失败后的原文 */
+  | "assistant-message";
+
+/**
+ * 一次可切换的生成版本。
+ * 页面 Schema、报告和普通回答都进入同一列表。
  */
 export interface SchemaVersionRecord {
   /** 版本 id */
@@ -17,10 +45,12 @@ export interface SchemaVersionRecord {
   userMessage: string;
   /** 用户在下拉框中选择的生成模式（若有） */
   generationMode?: GenerationMode;
-  /** 完整 Schema JSON，原样保留 */
+  /** 本版正文：页面 JSON、报告 JSON 或普通回答 */
   uiSchemaText: string;
-  /** 组件 type 摘要 */
+  /** 页面组件 type 摘要；报告和问答用固定标签 */
   componentTypes: string[];
+  /** 产物种类。缺省表示旧的页面 Schema 版本 */
+  artifactKind?: SchemaVersionArtifactKind;
   /** 创建时间 ISO */
   createdAt: string;
   /** 本轮 Harness 诊断 */
@@ -49,6 +79,8 @@ export interface ConversationLocalState {
   lastAssistantArtifactFallback?: ArtifactFallbackInfo;
   /** 按时间顺序的版本历史 */
   schemaHistory: SchemaVersionRecord[];
+  /** 本会话每一轮提问与回答，含失败轮次 */
+  turnLog?: AgentTurnLogEntry[];
   /** 创建时间 ISO */
   createdAt: string;
   /** 更新时间 ISO */
@@ -141,6 +173,7 @@ export function ensureConversationState(
     title,
     currentSchemaText: null,
     schemaHistory: [],
+    turnLog: [],
     createdAt: now,
     updatedAt: now,
   };
@@ -163,6 +196,7 @@ export function appendSchemaVersion(
     generationMode?: GenerationMode;
     uiSchemaText: string;
     componentTypes: string[];
+    artifactKind?: SchemaVersionArtifactKind;
     metadata?: AgentTurnMetadata;
   },
 ): SchemaVersionRecord {
@@ -170,6 +204,7 @@ export function appendSchemaVersion(
   if (payload.generationMode) {
     bucket.lastGenerationMode = payload.generationMode;
   }
+  const artifactKind = payload.artifactKind ?? "ui-schema";
   const record: SchemaVersionRecord = {
     versionId: createVersionId(),
     conversationId: payload.conversationId,
@@ -177,17 +212,55 @@ export function appendSchemaVersion(
     generationMode: payload.generationMode,
     uiSchemaText: payload.uiSchemaText,
     componentTypes: payload.componentTypes,
+    artifactKind,
     createdAt: new Date().toISOString(),
     metadata: payload.metadata,
   };
   bucket.schemaHistory.push(record);
-  bucket.currentSchemaText = payload.uiSchemaText;
-  bucket.lastSchemaPanelText = payload.uiSchemaText;
-  bucket.lastSchemaRenderErrors = [];
+  if (artifactKind === "ui-schema") {
+    bucket.currentSchemaText = payload.uiSchemaText;
+    bucket.lastSchemaPanelText = payload.uiSchemaText;
+    bucket.lastSchemaRenderErrors = [];
+  } else if (artifactKind === "business-report") {
+    bucket.lastSchemaPanelText = payload.uiSchemaText;
+    bucket.lastSchemaRenderErrors = [];
+  }
   bucket.updatedAt = record.createdAt;
   store.activeConversationId = payload.conversationId;
   saveSessionSchemaStore(store);
   return record;
+}
+
+/**
+ * 追加一轮问答。失败、普通正文和成功 Schema 都记录。
+ *
+ * @param store - 仓库
+ * @param conversationId - Harness 会话 id
+ * @param question - 用户输入
+ * @param answer - 本轮可见回答
+ * @param title - 会话标题
+ */
+export function appendAgentTurnLog(
+  store: SessionSchemaStore,
+  conversationId: string,
+  question: string,
+  answer: string,
+  title?: string,
+): AgentTurnLogEntry {
+  const bucket = ensureConversationState(store, conversationId, title ?? "新会话");
+  if (!bucket.turnLog) {
+    bucket.turnLog = [];
+  }
+  const entry: AgentTurnLogEntry = {
+    turnId: createVersionId(),
+    question,
+    answer,
+    createdAt: new Date().toISOString(),
+  };
+  bucket.turnLog.push(entry);
+  bucket.updatedAt = entry.createdAt;
+  saveSessionSchemaStore(store);
+  return entry;
 }
 
 /**
@@ -210,6 +283,7 @@ export function resetConversationPageState(
     lastSchemaPanelText: null,
     lastSchemaRenderErrors: [],
     schemaHistory: [],
+    turnLog: [],
     createdAt: now,
     updatedAt: now,
   };

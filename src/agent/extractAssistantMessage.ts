@@ -1,9 +1,10 @@
 /**
  * 从 Harness chat 响应提取最终 assistant 自然语言正文（非结构化产物路径）。
  */
-import { listCurrentTurnAssistantContentsFromRecord } from "@/agent/harnessChatEnvelope";
-import { resolveHarnessChatStatus } from "@/agent/harnessChatEnvelope";
-import { isHarnessChatTurnComplete } from "@/agent/resolveHarnessArtifactText";
+import {
+  readMeaningfulHarnessError,
+  resolveHarnessFinalAnswer,
+} from "@/agent/resolveHarnessFinalAnswer";
 
 /** assistant 正文字段来源 */
 export type AssistantFinalTextSource = "final" | "final_answer" | "turn_assistant";
@@ -14,18 +15,7 @@ export type AssistantFinalTextSource = "final" | "final_answer" | "turn_assistan
  * @param value - 上游 error
  */
 export function readHarnessUpstreamError(value: unknown): string | undefined {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed ? trimmed : undefined;
-  }
-  if (value && typeof value === "object") {
-    try {
-      return JSON.stringify(value).slice(0, 300);
-    } catch {
-      return "Harness 返回了无法序列化的 error";
-    }
-  }
-  return undefined;
+  return readMeaningfulHarnessError(value);
 }
 
 /**
@@ -36,31 +26,11 @@ export function readHarnessUpstreamError(value: unknown): string | undefined {
 export function extractHarnessAssistantFinalText(
   record: Record<string, unknown>,
 ): { ok: true; content: string; source: AssistantFinalTextSource } | { ok: false } {
-  const upstreamError = readHarnessUpstreamError(record.error);
-  if (upstreamError) {
+  const resolved = resolveHarnessFinalAnswer(record);
+  if (!resolved.ok) {
     return { ok: false };
   }
-
-  const status = resolveHarnessChatStatus(record);
-  if (!isHarnessChatTurnComplete(status)) {
-    return { ok: false };
-  }
-
-  if (typeof record.final === "string" && record.final.trim()) {
-    return { ok: true, content: record.final.trim(), source: "final" };
-  }
-
-  if (typeof record.final_answer === "string" && record.final_answer.trim()) {
-    return { ok: true, content: record.final_answer.trim(), source: "final_answer" };
-  }
-
-  const assistantTexts = listCurrentTurnAssistantContentsFromRecord(record);
-  const last = assistantTexts[assistantTexts.length - 1];
-  if (typeof last === "string" && last.trim()) {
-    return { ok: true, content: last.trim(), source: "turn_assistant" };
-  }
-
-  return { ok: false };
+  return { ok: true, content: resolved.content, source: resolved.source };
 }
 
 /**
