@@ -95,9 +95,9 @@
 2. **先**调用 **get_business_report_definition**，严格遵循其返回的 ReportDocument 契约（根字段、block 类型、component 嵌入规则）。
 3. 图表使用 `sections[].blocks[]` 中 `type: "component"` + 完整 UISchemaComponent；生成前调用对应 `get_*_definition`（勿调用 get_ui_data_sources）。
 4. **禁止**在报告模式下输出仅含 `components[]` 的 UI Schema 页面。
-5. 若 **get_business_report_definition** 或关键 Manifest 工具调用失败，须在 ReportDocument 内用 `paragraph` / `callout` 说明失败原因；**禁止**无 JSON、仅用自然语言拒答结束本轮（例如「知识库无模板无法生成」）。
-6. **数据或 RAG 模板不足时仍必须输出完整 ReportDocument**：摘要与章节可用文字说明限制；`metric-group` 无依据时 `value` 为 `null`；有已注册 DataSource 的指标用 `type=component` + bindings，不得编造数值。
-7. **卫星运行/态势类报告**：组合 **satellite-situation-design**；禁止调用与领域无关的工具（如 `sales_kpi`、`biz_analysis`）；RAG 仅有舆情类条目时不得照搬其结构，须按 goal 中的 satellite* DataSource 组织「总体—异常—风险—建议」。
+5. **硬规则（高于「禁止编造」）**：RAG、`recall_memory` 未命中模板，或 DataSource 本轮没有返回具体数字，都**不是**拒答理由。「禁止编造」只禁止具体数值、对比结论和因果关系，**不禁止**章节标题，也不禁止「数值由 bindings 在运行时加载」这类说明。`final_answer` 若只有自然语言（包括「知识库无相关内容，无法生成报告」）则本轮失败。
+6. 数据或模板不足时仍输出完整 ReportDocument：用户点名的每一章一个 `section`；缺口写入 `paragraph` / `callout`；`metric-group.value` 为 `null`；动态指标用 `type=component` + 已注册 DataSource 的 bindings，禁止把数字写进 props。
+7. **卫星运行/态势类报告**：组合 **satellite-situation-design**；禁止 `sales_kpi`、`biz_analysis` 等无关工具；不得把舆情报告结构照搬过来。无模板时按用户要求的「总体情况、异常分析、风险评估、建议」展开，骨架见第十节。
 
 注意：
 
@@ -418,6 +418,82 @@ goal 中如果出现 `<<<CURRENT_UI_SCHEMA_DATA>>>` 与 `<<<END_CURRENT_UI_SCHEM
 - `metric-group` 不得编造未提供的统计数；无真实数据时 `value` 使用 **`null`**（渲染为「数据缺失」），**禁止**用 `0` 代替缺失；动态数据仅能经 bindings 绑定已注册 DataSource。
 - 页面模式的 `components[]` 根结构在报告模式下 **禁止使用**。
 
+无 RAG 模板、无内联数字时的最小骨架（按用户章节增删，组件 props 以本轮 `get_*_definition` 为准）：
+
+```json
+{
+  "version": "1.0",
+  "type": "business-report",
+  "metadata": { "id": "satellite-ops-report", "title": "卫星运行情况分析报告" },
+  "sections": [
+    {
+      "id": "overview",
+      "title": "总体情况",
+      "blocks": [
+        {
+          "id": "overview-gap",
+          "type": "callout",
+          "tone": "warning",
+          "title": "数据说明",
+          "content": "知识库未提供专用模板。具体数值不写入 Schema，由 satelliteOverview 等绑定在运行时加载。"
+        },
+        {
+          "id": "overview-total",
+          "type": "component",
+          "component": {
+            "id": "metric-total",
+            "type": "metric-card",
+            "props": { "title": "卫星总数", "unit": "颗", "status": "normal" },
+            "bindings": { "value": { "source": "satelliteOverview", "path": "total" } }
+          }
+        },
+        {
+          "id": "overview-missing",
+          "type": "metric-group",
+          "title": "无对话依据的摘要",
+          "items": [{ "label": "覆盖率", "value": null, "unit": "%" }]
+        }
+      ]
+    },
+    {
+      "id": "anomaly",
+      "title": "异常分析",
+      "blocks": [
+        {
+          "id": "anomaly-text",
+          "type": "paragraph",
+          "content": "异常数量与清单通过 satelliteOverview.abnormal 与 satelliteView 绑定展示，此处不编造异常原因。"
+        }
+      ]
+    },
+    {
+      "id": "risk",
+      "title": "风险评估",
+      "blocks": [
+        {
+          "id": "risk-text",
+          "type": "paragraph",
+          "content": "无独立风险评分数据源时只说明限制，不输出伪造评分。"
+        }
+      ]
+    },
+    {
+      "id": "advice",
+      "title": "建议",
+      "blocks": [
+        {
+          "id": "advice-text",
+          "type": "paragraph",
+          "content": "建议仅基于已绑定指标可观察的事实；证据不足时写明待补充。"
+        }
+      ]
+    }
+  ]
+}
+```
+
+最终回答必须是一对闭合的 ` ```json ` 包裹上述结构的完整文档。拒答文字不算完成。
+
 ## 十一、生成前检查
 
 输出前检查：
@@ -435,7 +511,9 @@ goal 中如果出现 `<<<CURRENT_UI_SCHEMA_DATA>>>` 与 `<<<END_CURRENT_UI_SCHEM
 
 如果用户要求的能力当前平台不支持，不得伪造实现。
 
-应明确说明缺少的组件、属性、数据源或 Action。
+页面模式：在回复中说明缺少的组件、属性、数据源或 Action。
+
+报告模式：同样不得伪造数值或未注册能力，但说明必须写进 ReportDocument 的 paragraph/callout，仍然输出完整 JSON。
 
 ## 十二、最终输出
 

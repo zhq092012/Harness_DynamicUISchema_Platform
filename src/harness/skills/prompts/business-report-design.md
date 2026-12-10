@@ -98,7 +98,8 @@
 - **metric-group** 不得编造未提供的统计数；缺失指标使用 `value: null`；动态图表数据只能经 **bindings** 绑定已注册 DataSource。
 - 嵌入表格时 component.type 必须为 **`data-table`**（与 get_data_table_definition 一致），不得使用 `table`。
 - 最终输出一份闭合的 ` ```json ` 代码块内的完整 ReportDocument。
-- RAG 未命中领域模板时：仍输出 ReportDocument 骨架（metadata + sections），用叙述块说明知识库缺口；动态证据优先绑定 goal 已给出的 DataSource（如卫星类用 satelliteOverview、satelliteTypeStats 等），禁止换用无关领域工具（如销售 KPI）。
+- **硬规则**：知识库没有模板、工具没有返回具体数字，都不允许只用自然语言结束。禁止编造的是数值和因果结论；章节和「由 bindings 加载」的说明必须写进 ReportDocument。拒答文字（如「无法生成报告」）不算完成。
+- RAG 未命中时按用户点名的章节输出骨架：每章至少一个 paragraph 或 callout；动态指标用 component + 已注册 DataSource（卫星类用 satelliteOverview、satelliteTypeStats、satelliteView、satelliteMapData）；没有依据的摘要用 metric-group 且 `value: null`。禁止 sales_kpi、biz_analysis 等无关工具。最小骨架见 UI Schema Generator 提示词第十节。
 
 ## 10. 与其他 Skill 协作
 

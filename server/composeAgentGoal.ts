@@ -75,8 +75,10 @@ function buildForcedBusinessReportGoalHints(dataSourceSection: string): string[]
     "最终只输出一份完整 ReportDocument，放在一对闭合的 ```json 代码块内，JSON 前后勿追加说明文字。",
     "禁止在 ```json 代码块前写长段说明；若篇幅紧张，优先 paragraph/callout + 少量 component，确保 JSON 完整闭合而非中途截断。",
     "metric-group 中禁止编造具体数值（如 120、108）；无对话依据时 value 必须为 null。",
-    "禁止仅用自然语言拒答代替 ReportDocument（例如「知识库无模板因此无法生成」）；数据或模板不足时仍须输出完整 ReportDocument：用 paragraph/callout 说明缺口，metric-group 用 null，动态指标用已注册 satellite* DataSource 的 component + bindings。",
-    "卫星运行/态势类报告禁止调用与领域无关的业务 MCP 工具（如 sales_kpi、biz_analysis）；RAG 无卫星模板时不得照搬舆情报告结构，应基于 goal 中的 DataSource 契约与 satellite-situation-design 组织章节。",
+    "硬规则：RAG/recall 未命中模板、DataSource 未返回具体数字、或「禁止编造」都不构成拒答理由。禁止编造的是具体数值、对比结论和因果关系，不是章节标题和「由 bindings 在运行时加载」的说明。无 JSON 的自然语言（含「知识库无相关内容，无法生成报告」）不算完成。",
+    "数据不足时仍须输出完整 ReportDocument：用户点名的章节各一个 section；缺口写入 paragraph/callout；metric-group 的 value 为 null；动态指标用 component + 已注册 DataSource bindings，禁止把数字写进 props。",
+    "卫星运行/态势类报告禁止调用 sales_kpi、biz_analysis 等无关工具；不得照搬舆情模板。无模板时按下述骨架展开用户要求的章节（总体情况、异常分析、风险评估、建议），不要停在说明文字。",
+    '最小骨架（须按用户章节补全，指标卡按 get_metric_card_definition 补齐必填 props）：{"version":"1.0","type":"business-report","metadata":{"id":"satellite-ops-report","title":"卫星运行情况分析报告"},"sections":[{"id":"overview","title":"总体情况","blocks":[{"id":"overview-gap","type":"callout","tone":"warning","title":"数据说明","content":"知识库未提供专用模板。具体数值不在 Schema 内填写，由 satelliteOverview 等绑定在运行时加载。"},{"id":"overview-total","type":"component","component":{"id":"metric-total","type":"metric-card","props":{"title":"卫星总数","unit":"颗","status":"normal"},"bindings":{"value":{"source":"satelliteOverview","path":"total"}}}},{"id":"overview-missing","type":"metric-group","title":"无对话依据的摘要","items":[{"label":"覆盖率","value":null,"unit":"%"}]}]},{"id":"anomaly","title":"异常分析","blocks":[{"id":"anomaly-text","type":"paragraph","content":"异常数量与清单通过 satelliteOverview.abnormal 与 satelliteView 绑定展示，此处不编造异常原因。"}]},{"id":"risk","title":"风险评估","blocks":[{"id":"risk-text","type":"paragraph","content":"无独立风险评分数据源时只说明限制，不输出伪造评分。"}]},{"id":"advice","title":"建议","blocks":[{"id":"advice-text","type":"paragraph","content":"建议仅基于已绑定指标可观察的事实；证据不足时写明待补充。"}]}]}',
   ];
 }
 

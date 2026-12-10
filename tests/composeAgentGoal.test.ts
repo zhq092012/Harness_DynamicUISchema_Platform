@@ -24,6 +24,10 @@ test("业务报告请求附加 ReportDocument 约束且不嵌入 UI Schema", () 
   assert.match(goal, /get_business_report_definition/);
   assert.ok(goal.includes(HARNESS_ARTIFACT_MODE_REPORT));
   assert.doesNotMatch(goal, /<<<CURRENT_UI_SCHEMA_DATA>>>/);
+  assert.match(goal, /拒答文字不算完成|不算完成/);
+  assert.match(goal, /"type":"business-report"/);
+  assert.match(goal, /satelliteOverview/);
+  assert.match(goal, /"value":null/);
 });
 
 test("业务报告附带上文 Schema 时使用 REPORT_SESSION_CONTEXT 而非页面数据块", () => {

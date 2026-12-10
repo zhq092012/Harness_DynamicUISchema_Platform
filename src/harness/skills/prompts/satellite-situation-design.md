@@ -118,5 +118,5 @@
 
 - 总体数据统计为主可组合 data-dashboard-design。
 - 需要任务效果、能力对比或评估结论的正式报告可组合 business-report-design。
-- 生成卫星运行/态势 **ReportDocument** 时：章节应对齐「总体情况、异常、风险、建议」；绑定 satelliteOverview、satelliteTypeStats、satelliteMapData 等 goal 已列 DataSource；禁止因 RAG 未命中而只输出拒答文字，也禁止调用 sales_kpi、biz_analysis 等与卫星无关工具。
+- 生成卫星运行/态势 **ReportDocument** 时：即使用户要求的「总体情况、异常分析、风险评估、建议」在知识库中没有模板，也必须按这四章输出 JSON。绑定 satelliteOverview、satelliteTypeStats、satelliteView、satelliteMapData；数字走 bindings，无依据的 metric-group 用 `value: null`。禁止拒答文字代替报告，禁止 sales_kpi、biz_analysis。
 - 所有最终组件、字段、事件与 Action 均由 UI Schema Generator 依据当前工具 Manifest 确定。

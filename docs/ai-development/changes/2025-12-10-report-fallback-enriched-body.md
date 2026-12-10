@@ -23,4 +23,15 @@
 
 ## 测试
 
-- `npm test`：246 pass
+- `npm test`：246 pass（本次提示词收紧后，`composeAgentGoal` / `harnessChatExtract` 相关 44 项通过）
+
+## 后续：报告拒答硬规则（2025-12-10）
+
+模型把「禁止编造数值」理解成不能输出报告。已在 goal 与提示词中写明：无模板、无内联数字时仍须输出四章节 ReportDocument；拒答文字不算完成，并附最小骨架。
+
+| 文件 | 内容 |
+| --- | --- |
+| `server/composeAgentGoal.ts` | 硬规则 + 最小 JSON 骨架（随每次报告 goal 下发） |
+| `src/harness/agents/prompts/UI Schema Generator(v1.1).md` | 第十节骨架；硬规则高于禁止编造 |
+| `src/harness/skills/prompts/business-report-design.md` | 同步硬规则 |
+| `src/harness/skills/prompts/satellite-situation-design.md` | 四章必须输出 JSON |
