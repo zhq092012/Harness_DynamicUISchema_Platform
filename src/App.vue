@@ -986,6 +986,14 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       agentStatusMessage.value = result.error ?? "普通对话未返回有效正文";
       return;
     }
+    if (generationMode.value === "report") {
+      generateStatus.value = "error";
+      agentStatusMessage.value =
+        result.error ??
+        result.message ??
+        "业务报告生成失败：未提取到 ReportDocument，且无法展示 Agent 正文";
+      return;
+    }
     const extractError =
       result.error ??
       result.message ??

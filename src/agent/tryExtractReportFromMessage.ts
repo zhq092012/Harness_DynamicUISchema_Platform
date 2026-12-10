@@ -10,7 +10,7 @@ import { parseReportDocumentStructure } from "@/schema/reportSchema";
  * @param content - 消息正文
  */
 export function tryExtractReportTextFromContent(content: string): string | undefined {
-  const isolated = isolateSchemaJson(content, "消息");
+  const isolated = isolateSchemaJson(content, "消息", "ReportDocument");
   if (!isolated.ok) {
     return undefined;
   }

@@ -75,6 +75,8 @@ function buildForcedBusinessReportGoalHints(dataSourceSection: string): string[]
     "最终只输出一份完整 ReportDocument，放在一对闭合的 ```json 代码块内，JSON 前后勿追加说明文字。",
     "禁止在 ```json 代码块前写长段说明；若篇幅紧张，优先 paragraph/callout + 少量 component，确保 JSON 完整闭合而非中途截断。",
     "metric-group 中禁止编造具体数值（如 120、108）；无对话依据时 value 必须为 null。",
+    "禁止仅用自然语言拒答代替 ReportDocument（例如「知识库无模板因此无法生成」）；数据或模板不足时仍须输出完整 ReportDocument：用 paragraph/callout 说明缺口，metric-group 用 null，动态指标用已注册 satellite* DataSource 的 component + bindings。",
+    "卫星运行/态势类报告禁止调用与领域无关的业务 MCP 工具（如 sales_kpi、biz_analysis）；RAG 无卫星模板时不得照搬舆情报告结构，应基于 goal 中的 DataSource 契约与 satellite-situation-design 组织章节。",
   ];
 }
 

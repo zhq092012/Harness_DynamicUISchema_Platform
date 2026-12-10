@@ -65,7 +65,11 @@ export function resolveHarnessArtifactJsonText(
   const tryFinalAnswer = (): string | undefined => {
     const fa = record.final_answer;
     if (typeof fa === "string" && fa.trim()) {
-      const isolated = isolateSchemaJson(fa, "final_answer");
+      const isolated = isolateSchemaJson(
+        fa,
+        "final_answer",
+        prefer === "business-report" ? "ReportDocument" : "UI Schema",
+      );
       if (isolated.ok) {
         try {
           const parsed = JSON.parse(isolated.jsonText) as Record<string, unknown>;
@@ -122,7 +126,11 @@ export function resolveHarnessArtifactJsonText(
   // 尝试从 final_answer 中提取产物文本
   let isolateError: string | undefined;
   if (typeof record.final_answer === "string") {
-    const isolated = isolateSchemaJson(record.final_answer, "final_answer");
+    const isolated = isolateSchemaJson(
+      record.final_answer,
+      "final_answer",
+      prefer === "business-report" ? "ReportDocument" : "UI Schema",
+    );
     if (!isolated.ok) {
       isolateError = isolated.error;
     }

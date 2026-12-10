@@ -139,6 +139,21 @@ test("报告模式优先从 final_answer 字符串解析（说明文字 + 围栏
   assert.equal(extracted.artifactType, "business-report");
 });
 
+test("报告模式纯说明文字提取失败时错误提及 ReportDocument", () => {
+  const extracted = extractAgentArtifact(
+    {
+      status: "done",
+      final_answer: "知识库无相关内容，无法生成报告。",
+      messages: [],
+    },
+    { preferBusinessReport: true },
+  );
+  assert.equal(extracted.ok, false);
+  if (extracted.ok) return;
+  assert.match(extracted.error, /ReportDocument/);
+  assert.doesNotMatch(extracted.error, /不能当作 UI Schema/);
+});
+
 test("未闭合的 json 围栏在报告模式下给出截断提示", () => {
   const extracted = extractAgentArtifact(
     {

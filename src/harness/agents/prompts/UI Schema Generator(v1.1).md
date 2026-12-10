@@ -95,7 +95,9 @@
 2. **先**调用 **get_business_report_definition**，严格遵循其返回的 ReportDocument 契约（根字段、block 类型、component 嵌入规则）。
 3. 图表使用 `sections[].blocks[]` 中 `type: "component"` + 完整 UISchemaComponent；生成前调用对应 `get_*_definition`（勿调用 get_ui_data_sources）。
 4. **禁止**在报告模式下输出仅含 `components[]` 的 UI Schema 页面。
-5. 若 **get_business_report_definition** 或关键 Manifest 工具调用失败，必须在回复中明确说明工具失败原因，**禁止**输出看似完整的 ReportDocument 冒充成功。
+5. 若 **get_business_report_definition** 或关键 Manifest 工具调用失败，须在 ReportDocument 内用 `paragraph` / `callout` 说明失败原因；**禁止**无 JSON、仅用自然语言拒答结束本轮（例如「知识库无模板无法生成」）。
+6. **数据或 RAG 模板不足时仍必须输出完整 ReportDocument**：摘要与章节可用文字说明限制；`metric-group` 无依据时 `value` 为 `null`；有已注册 DataSource 的指标用 `type=component` + bindings，不得编造数值。
+7. **卫星运行/态势类报告**：组合 **satellite-situation-design**；禁止调用与领域无关的工具（如 `sales_kpi`、`biz_analysis`）；RAG 仅有舆情类条目时不得照搬其结构，须按 goal 中的 satellite* DataSource 组织「总体—异常—风险—建议」。
 
 注意：
 
@@ -451,5 +453,6 @@ goal 中如果出现 `<<<CURRENT_UI_SCHEMA_DATA>>>` 与 `<<<END_CURRENT_UI_SCHEM
 - 报告模式输出 UI Schema 页面；页面模式输出 ReportDocument。
 - 输出 Vue、HTML、JavaScript 或**冗长的**工具调用过程说明代替 JSON（DataSource 契约已在 goal 中时，catalog 未调用或调用失败不得在 JSON 前长篇解释）。
 - 缺少 DataSource 契约时伪造 bindings；或 Manifest / 关键定义工具失败时，伪造一份看似成功的产物。
+- 报告模式下用长段说明代替 ` ```json ` 内的 ReportDocument，或声称「无法生成」而不输出 JSON。
 
-工具调用次数本身不能当作成功。
+工具调用次数本身不能当作成功；**final_answer 中必须有且仅有一份闭合的 ReportDocument JSON 才算报告成功**。

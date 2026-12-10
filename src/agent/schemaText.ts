@@ -198,13 +198,17 @@ function failOrRecover(
   return { ok: false, error };
 }
 
+/** isolateSchemaJson 期望解析的产物类型（仅影响失败文案）。 */
+export type IsolateSchemaJsonExpectedArtifact = "UI Schema" | "ReportDocument";
+
 export function isolateSchemaJson(
   raw: string,
   emptyLabel = "内容",
+  expectedArtifact: IsolateSchemaJsonExpectedArtifact = "UI Schema",
 ): { ok: true; jsonText: string } | { ok: false; error: string } {
   const trimmed = raw.trim();
   if (!trimmed) {
-    return { ok: false, error: `${emptyLabel}为空，无法解析 UI Schema` };
+    return { ok: false, error: `${emptyLabel}为空，无法解析 ${expectedArtifact}` };
   }
 
   const fences = readFences(trimmed);
@@ -223,12 +227,12 @@ export function isolateSchemaJson(
   const otherFences = fences.filter((fence) => !isJsonFence(fence.lang));
 
   if (jsonFences.length > 1) {
-    return { ok: false, error: `${emptyLabel}包含多个 JSON，不能确定唯一 UI Schema` };
+    return { ok: false, error: `${emptyLabel}包含多个 JSON，不能确定唯一 ${expectedArtifact}` };
   }
   if (jsonFences.length === 1 && otherFences.length > 0) {
     return {
       ok: false,
-      error: `${emptyLabel}包含多个不同类型的代码块，不能确定唯一 UI Schema`,
+      error: `${emptyLabel}包含多个不同类型的代码块，不能确定唯一 ${expectedArtifact}`,
     };
   }
   if (jsonFences.length === 0 && otherFences.length > 0) {
@@ -260,7 +264,7 @@ export function isolateSchemaJson(
     return failOrRecover(
       trimmed,
       emptyLabel,
-      `${emptyLabel}含有 Markdown 围栏以外的内容或无法定位唯一 JSON 对象，不能当作 UI Schema`,
+      `${emptyLabel}含有 Markdown 围栏以外的内容或无法定位唯一 JSON 对象，不能当作 ${expectedArtifact}`,
     );
   }
 

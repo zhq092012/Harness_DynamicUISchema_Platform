@@ -32,7 +32,7 @@
 7. 综合判断：说明评价维度、权重或规则（仅在已提供时）。
 8. 结论与建议：回答“下一步应该做什么”，每条建议关联证据。
 
-按用户需求裁剪章节，不要求所有报告都具备上述全部内容。信息缺失时保留“待补充/未提供”或省略，不得编造。
+按用户需求裁剪章节，不要求所有报告都具备上述全部内容。信息缺失时在 ReportDocument 内用段落或 callout 写明「数据缺失/模板未命中」，**metric-group** 使用 `value: null`；不得在 **final_answer** 里只用自然语言拒绝输出 JSON。
 
 ## 4. 报告不同于监控大屏
 
@@ -98,6 +98,7 @@
 - **metric-group** 不得编造未提供的统计数；缺失指标使用 `value: null`；动态图表数据只能经 **bindings** 绑定已注册 DataSource。
 - 嵌入表格时 component.type 必须为 **`data-table`**（与 get_data_table_definition 一致），不得使用 `table`。
 - 最终输出一份闭合的 ` ```json ` 代码块内的完整 ReportDocument。
+- RAG 未命中领域模板时：仍输出 ReportDocument 骨架（metadata + sections），用叙述块说明知识库缺口；动态证据优先绑定 goal 已给出的 DataSource（如卫星类用 satelliteOverview、satelliteTypeStats 等），禁止换用无关领域工具（如销售 KPI）。
 
 ## 10. 与其他 Skill 协作
 

@@ -62,6 +62,35 @@ test("报告失败有 final：fallback 不伪造 ReportDocument", () => {
   assert.equal(resolved.reportDocumentText, undefined);
 });
 
+test("报告模式：chat 体无正文，enriched 会话详情含 assistant 时 fallback", () => {
+  const refusal =
+    "知识库无卫星模板，无法生成 JSON。但若详情同步正文，客户端应展示此说明。";
+  const resolved = resolveHarnessTurnArtifact(
+    {
+      status: "done",
+      final_answer: "",
+      messages: [{ role: "user", content: "生成卫星运行报告" }],
+    },
+    {
+      generationMode: "report",
+      preferBusinessReport: true,
+      enrichedBodyForExtract: {
+        status: "done",
+        messages: [
+          { role: "user", content: "生成卫星运行报告" },
+          { role: "assistant", content: refusal },
+        ],
+      },
+    },
+  );
+  assert.equal(resolved.ok, true);
+  if (!resolved.ok) return;
+  assert.equal(resolved.artifactType, "assistant-message");
+  assert.equal(resolved.generationSucceeded, false);
+  assert.equal(resolved.fallback?.reason, "report-artifact-missing");
+  assert.match(resolved.assistantMessage?.content ?? "", /知识库无卫星模板/);
+});
+
 test("报告成功", () => {
   const resolved = resolveHarnessTurnArtifact(
     { status: "done", final_answer: SATELLITE_OPERATIONS_REPORT_JSON },

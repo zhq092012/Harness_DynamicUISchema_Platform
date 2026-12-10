@@ -80,8 +80,21 @@ export interface ResolveHarnessTurnArtifactOptions {
   generationMode?: GenerationMode;
   /** 报告模式优先 ReportDocument */
   preferBusinessReport?: boolean;
-  /** 仅在报告模式首次结构化失败时合并会话详情重试 */
-  mergedBodyForReportRetry?: Record<string, unknown>;
+  /** 合并会话详情后的响应体：报告模式 structured 重试与正文 fallback 共用 */
+  enrichedBodyForExtract?: Record<string, unknown>;
+}
+
+/**
+ * 选取用于读取 assistant 正文的 Harness 响应体（优先合并后的详情）。
+ *
+ * @param chatBody - POST /chat 原始体
+ * @param enriched - 可选的会话详情合并体
+ */
+function pickBodyForAssistantText(
+  chatBody: Record<string, unknown>,
+  enriched?: Record<string, unknown>,
+): Record<string, unknown> {
+  return enriched ?? chatBody;
 }
 
 function buildAssistantSuccess(options: {
@@ -190,13 +203,12 @@ export function resolveHarnessTurnArtifact(
     });
   }
 
+  const enrichedBody = options?.enrichedBodyForExtract;
+  const assistantTextBody = pickBodyForAssistantText(record, enrichedBody);
+
   let structured = tryStructured(record, preferBusinessReport);
-  if (
-    !structured.ok &&
-    preferBusinessReport &&
-    options?.mergedBodyForReportRetry
-  ) {
-    structured = tryStructured(options.mergedBodyForReportRetry, true);
+  if (!structured.ok && preferBusinessReport && enrichedBody) {
+    structured = tryStructured(enrichedBody, true);
   }
 
   if (structured.ok) {
@@ -216,7 +228,7 @@ export function resolveHarnessTurnArtifact(
         };
       }
       const structuredErrors = committed.errors;
-      const text = extractHarnessAssistantFinalText(record);
+      const text = extractHarnessAssistantFinalText(assistantTextBody);
       if (text.ok) {
         return buildAssistantSuccess({
           content: text.content,
@@ -245,7 +257,7 @@ export function resolveHarnessTurnArtifact(
 
     if (structured.artifactType === "ui-schema") {
       if (preferBusinessReport) {
-        const text = extractHarnessAssistantFinalText(record);
+        const text = extractHarnessAssistantFinalText(assistantTextBody);
         if (text.ok) {
           return buildAssistantSuccess({
             content: text.content,
@@ -286,7 +298,7 @@ export function resolveHarnessTurnArtifact(
         };
       }
 
-      const text = extractHarnessAssistantFinalText(record);
+      const text = extractHarnessAssistantFinalText(assistantTextBody);
       if (text.ok) {
         return buildAssistantSuccess({
           content: text.content,
@@ -315,7 +327,7 @@ export function resolveHarnessTurnArtifact(
     }
   }
 
-  const text = extractHarnessAssistantFinalText(record);
+  const text = extractHarnessAssistantFinalText(assistantTextBody);
   if (text.ok) {
     const from: ArtifactFallbackInfo["from"] = preferBusinessReport
       ? "business-report"

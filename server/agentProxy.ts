@@ -354,18 +354,18 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
       ? (parsed.body as Record<string, unknown>)
       : {};
 
-  let mergedBodyForReportRetry: Record<string, unknown> | undefined;
+  let enrichedBodyForExtract: Record<string, unknown> | undefined;
   if (preferBusinessReport) {
     const detail = await fetchConversationDetailRecord(baseUrl.base, conversationId);
     if (detail) {
-      mergedBodyForReportRetry = enrichHarnessBodyForArtifactExtract(baseRecord, detail);
+      enrichedBodyForExtract = enrichHarnessBodyForArtifactExtract(baseRecord, detail);
     }
   }
 
   const resolved = resolveHarnessTurnArtifact(parsed.body, {
     generationMode,
     preferBusinessReport,
-    mergedBodyForReportRetry,
+    enrichedBodyForExtract,
   });
 
   if (!resolved.ok) {
