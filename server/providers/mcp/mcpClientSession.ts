@@ -205,10 +205,14 @@ export function withTimeout<T>(
 
 /**
  * 获取（或复用）默认 SDK MCP 会话。
+ * setMcpSessionForTests 注入的会话优先返回，避免测试请求连上真实 MCP。
  *
  * @param config - Provider 配置
  */
 export function getDefaultMcpSession(config: ProviderRuntimeConfig): McpSession {
+  if (sessionConfigKey === "test" && defaultSession) {
+    return defaultSession;
+  }
   const key = configFingerprint(config);
   if (!defaultSession || sessionConfigKey !== key) {
     void defaultSession?.close();

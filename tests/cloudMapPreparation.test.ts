@@ -98,6 +98,17 @@ test("查询成功、空结果和错误状态", () => {
   if (ok.status !== "success") return;
   assert.equal(ok.items[0]?.anomalyId, "anom_evt_663");
   assert.equal(ok.context.mock, true);
+  const liveFlag = parseCloudMapQueryResult(
+    {
+      ...successEnvelope([toRaw(event)]),
+      meta: { source: "upstream", mock: false, datasetVersion: "live-1", warnings: [] },
+    },
+    formQuery(),
+  );
+  assert.equal(liveFlag.status, "success");
+  if (liveFlag.status !== "success") return;
+  assert.equal(liveFlag.context.mock, false);
+  assert.equal(liveFlag.context.source, "upstream");
 
   const empty = parseCloudMapQueryResult(successEnvelope([]), formQuery());
   assert.equal(empty.status, "empty");
@@ -131,6 +142,12 @@ test("没有坐标的异常不上图，有坐标的点和线保留经纬度", ()
   assert.equal(collections.points.features.length, 1);
   assert.deepEqual(collections.points.features[0]?.geometry, { type: "Point", coordinates: [55.02, 25.29] });
   assert.equal(collections.tracks.features[0]?.properties?.id, "anom_track_1");
+  assert.equal(collections.points.features[0]?.properties?.id, "anom_evt_663");
+  const selected = syncSelectionFromList(
+    { selectedAnomalyIds: [], focusedAnomalyId: null },
+    String(collections.points.features[0]?.properties?.id),
+  );
+  assert.deepEqual(selected.selectedAnomalyIds, ["anom_evt_663"]);
   assert.deepEqual(collections.unmappedIds, ["anom_evt_text"]);
 });
 
@@ -177,6 +194,18 @@ test("未选择、重复确认和查询进行中都不能开始", () => {
   assert.equal(pending.ok, false);
   assert.equal(canSubmitCloudMapQuery("loading"), false);
   assert.equal(canSubmitCloudMapQuery("success"), true);
+  const again = confirmCloudMapAnalysis({
+    ...base,
+    selectedAnomalyIds: ["anom_evt_663"],
+    existingHandoff: null,
+    preparationId: "prep_2",
+    selectionId: "sel_2",
+  });
+  assert.equal(again.ok, true);
+  if (!again.ok) return;
+  assert.equal(again.handoff.preparationId, "prep_2");
+  assert.equal(again.handoff.nextTool, "get_cloudmap_intent_candidates");
+  assert.equal("call" in again.handoff, false);
 });
 
 /**
