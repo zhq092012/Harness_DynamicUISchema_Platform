@@ -4,6 +4,7 @@
  * 进入云图模式后挂载，离开时如果父级用 v-show 则保留查询和选择。
  */
 import { onMounted } from "vue";
+import CloudMapWorkflowPanel from "@/cloudmap/CloudMapWorkflowPanel.vue";
 import CloudMapAnomalyList from "@/cloudmap/CloudMapAnomalyList.vue";
 import CloudMapMapView from "@/cloudmap/CloudMapMapView.vue";
 import CloudMapQueryPanel from "@/cloudmap/CloudMapQueryPanel.vue";
@@ -97,6 +98,7 @@ onMounted(() => {
         </button>
       </div>
     </footer>
+    <CloudMapWorkflowPanel :handoff="handoff" />
   </div>
 </template>
 
