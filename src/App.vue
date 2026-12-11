@@ -46,6 +46,7 @@ import {
 } from "@/agent/generationMode";
 import { shouldUseBaselineForAgentSchemaCommit } from "@/agent/uiSchemaGoalMode";
 import CloudMapWorkspace from "@/cloudmap/CloudMapWorkspace.vue";
+import CloudMapAgentPane from "@/cloudmap/CloudMapAgentPane.vue";
 
 /** Agent 类型 */
 import type {
@@ -503,8 +504,7 @@ watch(generationMode, (mode, previous) => {
         right: rightRailExpanded.value,
       };
     }
-    leftRailExpanded.value = false;
-    rightRailExpanded.value = false;
+    leftRailExpanded.value = true;
     return;
   }
   if (previous === "cloudmap") {
@@ -518,7 +518,7 @@ watch(generationMode, (mode, previous) => {
  * 返回 boolean。云图模式为 true。
  * 作用：云图下刷新后也保持收起，展开按钮不再生效。
  */
-const railsExpandLocked = computed(() => generationMode.value === "cloudmap");
+const railsExpandLocked = computed(() => false);
 /** 右侧当前面板 */
 const activeRightPanel = ref<RightWorkspacePanelId>("schema");
 
@@ -744,7 +744,10 @@ async function onCreateHarnessConversation(): Promise<void> {
   /** 设置生成状态为加载中 */
   generateStatus.value = "loading";
   agentStatusMessage.value = "正在创建 Harness 会话…";
-  const created = await agentClient.createConversation("新会话");
+  const created = await agentClient.createConversation(
+    generationMode.value === "cloudmap" ? "云图分析" : "新会话",
+    generationMode.value === "cloudmap" ? "cloudmap" : "default",
+  );
   sessionBusy.value = false;
   if (!created.success || !created.conversationId) {
     generateStatus.value = "error";
@@ -1598,12 +1601,13 @@ const componentTypes = computed(() => {
             Schema 版本与 JSON 在右侧「Schema」Tab；本地示例、Mock 与日志在其它 Tab 切换。
           </p>
         </div>
-        <label class="app__nl-label" for="nl-input">自然语言需求</label>
-        <textarea id="nl-input" v-model="naturalLanguageInput" class="app__nl-textarea app__nl-textarea--tall" rows="8"
+        <CloudMapAgentPane v-if="generationMode === 'cloudmap'" :conversation-id="harnessConversationId" />
+        <label v-if="generationMode !== 'cloudmap'" class="app__nl-label" for="nl-input">自然语言需求</label>
+        <textarea v-if="generationMode !== 'cloudmap'" id="nl-input" v-model="naturalLanguageInput" class="app__nl-textarea app__nl-textarea--tall" rows="8"
           placeholder="例如：在现有页面增加一张异常卫星指标卡…" />
-        <div class="app__actions app__actions--primary">
+        <div v-if="generationMode !== 'cloudmap'" class="app__actions app__actions--primary">
           <button type="button" class="app__btn app__btn--primary"
-            :disabled="generateStatus === 'loading' || !harnessConversationId || generationMode === 'cloudmap'" @click="onGenerateFromNaturalLanguage">
+            :disabled="generateStatus === 'loading' || !harnessConversationId" @click="onGenerateFromNaturalLanguage">
             Agent 生成
           </button>
           <button type="button" class="app__btn" :disabled="!harnessConversationId"
@@ -1651,7 +1655,7 @@ const componentTypes = computed(() => {
       </section>
 
       <!-- 右侧工作区 -->
-      <AppWorkspaceRightRail v-model:expanded="rightRailExpanded" v-model:active-panel="activeRightPanel"
+      <AppWorkspaceRightRail v-if="generationMode !== 'cloudmap'" v-model:expanded="rightRailExpanded" v-model:active-panel="activeRightPanel"
         :panels="RIGHT_WORKSPACE_PANELS" :expand-locked="railsExpandLocked">
         <!-- Schema 面板 -->
         <template #schema>

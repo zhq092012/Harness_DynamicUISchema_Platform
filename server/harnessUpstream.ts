@@ -46,6 +46,16 @@ export function readHarnessAgentId(): string | undefined {
 }
 
 /**
+ * 读取云图业务调度 Agent。只存在于服务端环境变量。
+ *
+ * @returns agent_id；未配置时返回 undefined
+ */
+export function readCloudMapHarnessAgentId(): string | undefined {
+  const raw = process.env.CLOUDMAP_HARNESS_AGENT_ID?.trim();
+  return raw || undefined;
+}
+
+/**
  * 组装访问 Harness 的请求头，不把凭证回传给浏览器。
  *
  * @returns fetch headers

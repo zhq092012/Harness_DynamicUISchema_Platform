@@ -4,6 +4,7 @@
  * 进入云图模式后挂载，离开时如果父级用 v-show 则保留查询和选择。
  */
 import { onMounted, ref } from "vue";
+import CloudMapChatBoard from "@/cloudmap/CloudMapChatBoard.vue";
 import CloudMapAnomalyList from "@/cloudmap/CloudMapAnomalyList.vue";
 import CloudMapMapView from "@/cloudmap/CloudMapMapView.vue";
 import CloudMapQueryPanel from "@/cloudmap/CloudMapQueryPanel.vue";
@@ -45,6 +46,7 @@ onMounted(() => {
 
 <template>
   <div class="cloudmap-workspace">
+    <CloudMapChatBoard />
     <CloudMapSelectedList
       :selected-ids="selectedAnomalyIds"
       :anomalies="anomalies"

@@ -62,7 +62,35 @@ export interface CreateConversationResult {
   success: boolean;
   conversationId?: string;
   title?: string;
+  /** 上游或服务端记录的 agent_id。浏览器不能用它指定下一次调用。 */
+  agentId?: string;
+  /** 创建时的会话种类。 */
+  sessionKind?: "default" | "cloudmap";
   error?: string;
+}
+
+/** 用户从本会话回答中选中的一段，原样进入下一轮。 */
+export interface CloudMapSelectedContext {
+  /** 来源消息或本轮 id。 */
+  sourceTurnId: string;
+  /** 展示块 id。没有上游 id 时是界面局部 id。 */
+  sourceBlockId?: string;
+  /** 选中的原文。 */
+  content: string;
+  /** 原文形态。 */
+  contentType: "text" | "markdown" | "json";
+}
+
+/** 云图专属聊天请求。不携带 UI Schema。 */
+export interface CloudMapChatRequest {
+  /** 已绑定云图 Agent 的会话。 */
+  conversationId: string;
+  /** 用户问题，与引用分开。 */
+  message: string;
+  /** 未选择时省略。 */
+  selectedContext?: CloudMapSelectedContext;
+  /** 固定云图模式，服务端据此跳过 Schema/Report。 */
+  generationMode: "cloudmap";
 }
 
 /**
@@ -162,7 +190,7 @@ export interface AgentClient {
    *
    * @param title - 会话标题，默认「新会话」
    */
-  createConversation(title?: string): Promise<CreateConversationResult>;
+  createConversation(title?: string, sessionKind?: "default" | "cloudmap"): Promise<CreateConversationResult>;
 
   /** GET /api/conversations */
   listConversations(): Promise<ListConversationsResult>;

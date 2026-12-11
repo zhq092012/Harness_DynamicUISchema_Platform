@@ -23,6 +23,7 @@ import {
   chatTimeoutMs,
   fetchHarness,
   normalizeUpstreamStatus,
+  readCloudMapHarnessAgentId,
   readHarnessAgentId,
   readStatus,
   readUpstreamError,
@@ -31,6 +32,15 @@ import {
   resolveHarnessBaseUrl,
   verifyConversationOwnership,
 } from "./harnessUpstream.js";
+import { resolveHarnessFinalAnswer } from "../src/agent/resolveHarnessFinalAnswer.js";
+import {
+  agentIdForSessionKind,
+  buildCloudMapGoal,
+  readSelectedContext,
+  readSessionKind,
+  selectedContextBelongsToConversation,
+} from "./cloudmapChatGoal.js";
+import { rememberConversationAgent, readRememberedConversationAgent } from "./cloudmapConversationBinding.js";
 
 /**
  * 前端 chat 请求体。currentSchema 只嵌入 goal 数据块，不作为新的 Harness 字段。
@@ -65,13 +75,23 @@ async function handleCreateConversation(req: Request, res: Response): Promise<vo
     return;
   }
 
-  const agentId = readHarnessAgentId();// 读取 Harness Agent ID
-  if (!agentId) {
-    res.status(503).json({ success: false, error: "HARNESS_AGENT_ID 未配置" });
+  const body = asRecord(req.body) ?? {};
+  const sessionKindResult = readSessionKind(body);
+  if (!sessionKindResult.ok) {
+    res.status(400).json({ success: false, error: sessionKindResult.error });
     return;
   }
+  const chosen = agentIdForSessionKind(
+    sessionKindResult.sessionKind,
+    readHarnessAgentId(),
+    readCloudMapHarnessAgentId(),
+  );
+  if (!chosen.ok) {
+    res.status(503).json({ success: false, error: chosen.error });
+    return;
+  }
+  const agentId = chosen.agentId;
 
-  const body = asRecord(req.body) ?? {};// 解析请求体
   const title = typeof body.title === "string" && body.title.trim() ? body.title.trim() : "新会话";
   const url = `${baseUrl.base}/api/conversations`;// 构建请求 URL
   // 发送请求
@@ -108,12 +128,15 @@ async function handleCreateConversation(req: Request, res: Response): Promise<vo
     return;
   }
 
-  console.log(`[agent-proxy] create conversation=${conversationId} title=${title}`);// 记录创建会话日志
-  // 返回创建会话结果
+  const upstreamAgentId = record && typeof record.agent_id === "string" ? record.agent_id : agentId;
+  rememberConversationAgent(conversationId, upstreamAgentId, sessionKindResult.sessionKind);
+  console.log(`[agent-proxy] create conversation=${conversationId} title=${title} sessionKind=${sessionKindResult.sessionKind}`);
   res.status(201).json({
     success: true,
     conversationId,
     title,
+    agentId: upstreamAgentId,
+    sessionKind: sessionKindResult.sessionKind,
   });
 }
 
@@ -273,6 +296,10 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
   }
 
   const messageText = body.message.trim();
+  if (generationMode === "cloudmap") {
+    await handleCloudMapChat(res, baseUrl.base, conversationId, messageText, body as AgentChatBody & { selectedContext?: unknown });
+    return;
+  }
   let agentMcpMode;
   try {
     agentMcpMode = resolveAgentMcpMode();
@@ -488,6 +515,110 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
  * @param uiSchema - 解析后的 Schema
  * @returns type 列表
  */
+/**
+ * 云图聊天：校验会话 Agent 与引用后，只把问题和引用发给已绑定的会话。
+ *
+ * @param res - 响应
+ * @param harnessBase - Harness 基址
+ * @param conversationId - 会话
+ * @param messageText - 用户问题
+ * @param body - 原始请求体
+ */
+async function handleCloudMapChat(
+  res: Response,
+  harnessBase: string,
+  conversationId: string,
+  messageText: string,
+  body: AgentChatBody & { selectedContext?: unknown },
+): Promise<void> {
+  const expectedAgentId = readCloudMapHarnessAgentId();
+  if (!expectedAgentId) {
+    res.status(503).json({ conversationId, error: "CLOUDMAP_HARNESS_AGENT_ID 未配置", currentSchemaForwarded: false });
+    return;
+  }
+  const detail = await fetchConversationDetailRecord(harnessBase, conversationId);
+  if (!detail) {
+    res.status(502).json({ conversationId, error: "无法读取会话以校验云图 Agent", currentSchemaForwarded: false });
+    return;
+  }
+  const remoteAgentId = typeof detail.agent_id === "string" ? detail.agent_id : undefined;
+  const remembered = readRememberedConversationAgent(conversationId);
+  const boundAgentId = remoteAgentId ?? remembered?.agentId;
+  if (!boundAgentId) {
+    res.status(409).json({
+      conversationId,
+      error: "会话没有可验证的 agent_id，不能当作云图会话使用",
+      currentSchemaForwarded: false,
+    });
+    return;
+  }
+  if (boundAgentId !== expectedAgentId) {
+    res.status(409).json({
+      conversationId,
+      error: "该会话绑定的 Agent 不是云图调度 Agent，不能改用当前模式发送",
+      currentSchemaForwarded: false,
+    });
+    return;
+  }
+  const selected = readSelectedContext(body.selectedContext);
+  if (!selected.ok) {
+    res.status(400).json({ conversationId, error: selected.error, currentSchemaForwarded: false });
+    return;
+  }
+  const messages = Array.isArray(detail.messages)
+    ? detail.messages.filter((item): item is Record<string, unknown> => !!item && typeof item === "object" && !Array.isArray(item))
+    : [];
+  if (selected.value && !selectedContextBelongsToConversation(messages, selected.value)) {
+    res.status(400).json({
+      conversationId,
+      error: "选中内容不属于当前会话的助手回答",
+      currentSchemaForwarded: false,
+    });
+    return;
+  }
+  const goal = buildCloudMapGoal(messageText, selected.value);
+  const chatUrl = `${harnessBase}/api/conversations/${encodeURIComponent(conversationId)}/chat`;
+  console.log(`[agent-proxy] cloudmap chat conversation=${conversationId} goalLength=${goal.length} cited=${selected.value ? "yes" : "no"}`);
+  const fetched = await fetchHarness(chatUrl, {
+    method: "POST",
+    body: JSON.stringify({ goal }),
+    timeoutMs: chatTimeoutMs(),
+  });
+  if (!fetched.ok) {
+    res.status(fetched.status).json({ conversationId, error: fetched.error, currentSchemaForwarded: false, artifactType: "cloudmap-turn" });
+    return;
+  }
+  const parsed = await readUpstreamJson(fetched.response);
+  if (!parsed.ok) {
+    res.status(502).json({ conversationId, error: parsed.error, currentSchemaForwarded: false, artifactType: "cloudmap-turn" });
+    return;
+  }
+  if (!fetched.response.ok) {
+    res.status(normalizeUpstreamStatus(fetched.response.status)).json({
+      conversationId,
+      error: readUpstreamError(parsed.body) ?? `Harness HTTP ${fetched.response.status}`,
+      rawResponse: parsed.body,
+      currentSchemaForwarded: false,
+      artifactType: "cloudmap-turn",
+    });
+    return;
+  }
+  const record = asRecord(parsed.body) ?? {};
+  const answer = resolveHarnessFinalAnswer(record);
+  res.status(200).json({
+    conversationId,
+    success: answer.ok,
+    artifactType: "cloudmap-turn",
+    generationMode: "cloudmap",
+    assistantMessage: answer.ok ? answer.content : "",
+    rawResponse: parsed.body,
+    selectedContext: selected.value,
+    status: answer.ok ? "done" : "error",
+    error: answer.ok ? undefined : answer.reason,
+    currentSchemaForwarded: false,
+  });
+}
+
 function readComponentTypes(uiSchema: Record<string, unknown>): string[] {
   if (!Array.isArray(uiSchema.components)) {
     return [];

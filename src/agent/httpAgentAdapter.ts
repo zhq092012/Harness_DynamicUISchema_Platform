@@ -43,10 +43,10 @@ export class HttpAgentAdapter implements AgentClient {
   }
 
   /** @inheritdoc */
-  async createConversation(title?: string): Promise<CreateConversationResult> {
+  async createConversation(title?: string, sessionKind?: "default" | "cloudmap"): Promise<CreateConversationResult> {
     const { response, body } = await proxyJson(`${this.proxyBase}/conversations`, {
       method: "POST",
-      body: { title: title?.trim() || "新会话" },
+      body: { title: title?.trim() || "新会话", sessionKind: sessionKind ?? "default" },
       timeoutMs: CLIENT_CONVERSATION_TIMEOUT_MS,
     });
     const record = asRecord(body);
@@ -64,6 +64,8 @@ export class HttpAgentAdapter implements AgentClient {
       success: true,
       conversationId,
       title: typeof record?.title === "string" ? record.title : title,
+      agentId: typeof record?.agentId === "string" ? record.agentId : undefined,
+      sessionKind: record?.sessionKind === "cloudmap" || record?.sessionKind === "default" ? record.sessionKind : sessionKind,
     };
   }
 
