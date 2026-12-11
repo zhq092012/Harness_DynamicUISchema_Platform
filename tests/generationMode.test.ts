@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  readStoredGenerationMode,
+  writeStoredGenerationMode,
+} from "../src/agent/generationMode.ts";
+import {
   harnessGenerationModeTag,
   inferGenerationModeFromMessage,
   parseGenerationMode,
@@ -15,6 +19,23 @@ import {
   REPORT_SESSION_CONTEXT_END,
 } from "../server/composeAgentGoal.ts";
 import { classifyArtifactRoot } from "../src/agent/artifacts.ts";
+
+test("生成模式可以写入并在刷新后读回", () => {
+  const memory = new Map<string, string>();
+  const storage = {
+    getItem(key: string) {
+      return memory.get(key) ?? null;
+    },
+    setItem(key: string, value: string) {
+      memory.set(key, value);
+    },
+  };
+  assert.equal(readStoredGenerationMode(storage), undefined);
+  writeStoredGenerationMode(storage, "cloudmap");
+  assert.equal(readStoredGenerationMode(storage), "cloudmap");
+  memory.set("harness.generationMode", "not-a-mode");
+  assert.equal(readStoredGenerationMode(storage), undefined);
+});
 
 test("parseGenerationMode 接受合法值含 assistant-chat", () => {
   assert.equal(parseGenerationMode("report"), "report");

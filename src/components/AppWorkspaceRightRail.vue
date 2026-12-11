@@ -12,9 +12,11 @@ export interface RightWorkspacePanelMeta {
   short: string;
 }
 
-defineProps<{
+const props = defineProps<{
   /** 五个面板的元数据（顺序即 Tab 从上到下） */
   panels: RightWorkspacePanelMeta[];
+  /** 为 true 时保持收起，展开操作不生效。云图模式使用。 */
+  expandLocked?: boolean;
 }>();
 
 /** 右侧整体是否展开内容区 */
@@ -31,6 +33,10 @@ const activePanel = defineModel<RightWorkspacePanelId>("activePanel", {
  * @param id - 目标面板
  */
 function onTabClick(id: RightWorkspacePanelId): void {
+  if (props.expandLocked) {
+    expanded.value = false;
+    return;
+  }
   if (activePanel.value === id && expanded.value) {
     expanded.value = false;
     return;
@@ -43,6 +49,10 @@ function onTabClick(id: RightWorkspacePanelId): void {
  * 折叠/展开右侧内容区（保留 Tab 条）。
  */
 function onToggleExpand(): void {
+  if (props.expandLocked) {
+    expanded.value = false;
+    return;
+  }
   expanded.value = !expanded.value;
 }
 </script>
@@ -73,6 +83,7 @@ function onToggleExpand(): void {
         :class="{ 'ws-right-rail__tab--active': activePanel === panel.id && expanded }"
         :aria-selected="activePanel === panel.id"
         :title="panel.label"
+        :disabled="props.expandLocked"
         @click="onTabClick(panel.id)"
       >
         <span class="ws-right-rail__tab-label">{{ panel.short }}</span>
@@ -80,10 +91,11 @@ function onToggleExpand(): void {
       <button
         type="button"
         class="ws-right-rail__tab ws-right-rail__tab--fold"
-        :title="expanded ? '收起面板内容' : '展开面板内容'"
+        :title="props.expandLocked ? '云图模式下面板保持收起' : expanded ? '收起面板内容' : '展开面板内容'"
+        :disabled="props.expandLocked"
         @click="onToggleExpand"
       >
-        <span class="ws-right-rail__tab-label">{{ expanded ? "收起" : "展开" }}</span>
+        <span class="ws-right-rail__tab-label">{{ expanded && !props.expandLocked ? "收起" : "展开" }}</span>
       </button>
     </div>
   </aside>
@@ -132,6 +144,11 @@ function onToggleExpand(): void {
 .ws-right-rail__tab:hover {
   background: var(--color-surface-hover);
   color: var(--color-text-primary);
+}
+
+.ws-right-rail__tab:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .ws-right-rail__tab--active {

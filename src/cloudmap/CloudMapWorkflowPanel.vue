@@ -26,13 +26,16 @@ import {
   type CloudMapWorkflowBundle,
   type CloudMapWorkflowRun,
 } from "@/cloudmap/cloudMapWorkflowClient";
-import type { CloudMapAnalysisHandoff } from "@/cloudmap/cloudMapTypes";
+import CloudMapClickPopup from "@/cloudmap/CloudMapClickPopup.vue";
+import type { CloudMapAnalysisHandoff, CloudMapAnomalyView } from "@/cloudmap/cloudMapTypes";
 
 const props = defineProps<{
   /** Task A 确认快照。 */
   handoff: CloudMapAnalysisHandoff | null;
   /** 地图当前对准的异常。 */
   focusedAnomalyId?: string | null;
+  /** 当前查询结果，供地图页右侧展示选中异常。 */
+  anomalies?: readonly CloudMapAnomalyView[];
 }>();
 
 const emit = defineEmits<{
@@ -54,8 +57,15 @@ const openRaw = ref<string | null>(null);
 const openPruned = ref<string[]>([]);
 const candidateQuery = ref("");
 const scale = ref(1);
+/** 流程图拖动后的水平偏移。 */
+const panX = ref(0);
+/** 流程图拖动后的垂直偏移。 */
+const panY = ref(0);
+/** 正在拖动流程图。 */
+const graphDragging = ref(false);
 let mounted = true;
 let restoreToken = 0;
+let graphDrag: { x: number; y: number; panX: number; panY: number; moved: boolean; stage: CloudMapGraphStage | null } | null = null;
 
 onUnmounted(() => {
   mounted = false;
@@ -87,6 +97,19 @@ watch(() => bundle.value?.run.runId, () => {
  * 作用：画布只投影这一次分析。
  */
 const graph = computed(() => bundle.value ? buildCloudMapWorkflowGraph(bundle.value) : { nodes: [], edges: [] });
+
+/**
+ * 计算地图页右侧要展示的异常。
+ * 返回与焦点 ID 匹配的记录；没有焦点或列表里没有它时为 null。
+ * 作用：地图标记被点中后，右侧用这条记录的已有字段展示详情。
+ */
+const focusedAnomaly = computed(() => {
+  const id = props.focusedAnomalyId;
+  if (!id) {
+    return null;
+  }
+  return props.anomalies?.find((item) => item.anomalyId === id) ?? null;
+});
 
 /**
  * 计算正在查看的节点。
@@ -384,6 +407,30 @@ function explainStageError(message: string): string {
   return message;
 }
 
+/**
+ * @param status - 图节点状态
+ */
+function statusLabel(status: string): string {
+  if (status === "PENDING") return "未执行";
+  if (status === "RUNNING") return "执行中";
+  if (status === "SUCCEEDED") return "已完成";
+  if (status === "WAITING_SELECTION") return "待选择";
+  if (status === "FAILED") return "失败";
+  if (status === "CANCELLED") return "已取消";
+  if (status === "SUPERSEDED") return "已失效";
+  return status;
+}
+
+/**
+ * @param summary - 阶段输入说明。多项 ID 用顿号连接。
+ */
+function inputTokens(summary: string): string[] {
+  if (!summary.includes("、")) {
+    return [];
+  }
+  return summary.split("、").map((item) => item.trim()).filter((item) => item.length > 0);
+}
+
 function textOf(payload: Record<string, unknown>, key: string): string {
   const value = payload[key];
   return typeof value === "string" ? value : "";
@@ -401,6 +448,78 @@ function toggleRaw(artifactId: string): void {
  */
 function zoom(delta: number): void {
   scale.value = Math.min(1.8, Math.max(0.7, scale.value + delta));
+}
+
+/**
+ * 把流程图缩放和位置恢复到初始视角。
+ */
+function resetGraphView(): void {
+  scale.value = 1;
+  panX.value = 0;
+  panY.value = 0;
+}
+
+/**
+ * 在画布上按下后拖动流程图。点在节点上且几乎没移动时仍当作点击。
+ *
+ * @param event - 指针按下
+ */
+function onGraphPointerDown(event: PointerEvent): void {
+  if (event.button !== 0) {
+    return;
+  }
+  const stageElement = (event.target as HTMLElement).closest("[data-stage]");
+  const stageValue = stageElement?.getAttribute("data-stage") ?? undefined;
+  graphDrag = {
+    x: event.clientX,
+    y: event.clientY,
+    panX: panX.value,
+    panY: panY.value,
+    moved: false,
+    stage: isStage(stageValue) ? stageValue : null,
+  };
+  graphDragging.value = true;
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+
+/**
+ * @param event - 指针移动
+ */
+function onGraphPointerMove(event: PointerEvent): void {
+  if (!graphDrag) {
+    return;
+  }
+  const dx = event.clientX - graphDrag.x;
+  const dy = event.clientY - graphDrag.y;
+  if (Math.abs(dx) + Math.abs(dy) <= 4) {
+    return;
+  }
+  graphDrag.moved = true;
+  panX.value = graphDrag.panX + dx;
+  panY.value = graphDrag.panY + dy;
+}
+
+/**
+ * @param event - 指针松开
+ */
+function onGraphPointerUp(event: PointerEvent): void {
+  if (!graphDrag) {
+    return;
+  }
+  const pressedStage = graphDrag.stage;
+  const dragged = graphDrag.moved;
+  graphDrag = null;
+  graphDragging.value = false;
+  if (!dragged && pressedStage) {
+    const node = graph.value.nodes.find((item) => item.id === pressedStage);
+    if (node) {
+      openNode(node);
+    }
+  }
+  const target = event.currentTarget as HTMLElement;
+  if (target.hasPointerCapture(event.pointerId)) {
+    target.releasePointerCapture(event.pointerId);
+  }
 }
 </script>
 
@@ -421,12 +540,12 @@ function zoom(delta: number): void {
             <option v-for="run in runs" :key="run.runId" :value="run.runId">{{ run.currentStage }} · {{ run.runId.slice(0, 8) }}</option>
           </select>
         </label>
-        <div class="bench__tabs">
-          <button type="button" :class="{ 'is-on': view === 'graph' }" @click="view = 'graph'">流程</button>
-          <button type="button" :class="{ 'is-on': view === 'map' }" @click="view = 'map'">地图</button>
-          <button v-if="assessmentArtifact" type="button" :class="{ 'is-on': view === 'report' }" @click="view = 'report'">报告</button>
+        <div class="bench__tabs" role="tablist" aria-label="分析视图">
+          <button type="button" role="tab" :aria-selected="view === 'graph'" :class="{ 'is-on': view === 'graph' }" @click="view = 'graph'">流程</button>
+          <button type="button" role="tab" :aria-selected="view === 'map'" :class="{ 'is-on': view === 'map' }" @click="view = 'map'">地图</button>
+          <button v-if="assessmentArtifact" type="button" role="tab" :aria-selected="view === 'report'" :class="{ 'is-on': view === 'report' }" @click="view = 'report'">报告</button>
         </div>
-        <button v-if="view === 'graph'" type="button" class="bench__create" :disabled="!props.handoff || busy" @click="createRun">创建流程</button>
+        <button v-if="view === 'graph' && bundle" type="button" class="bench__create" :disabled="!props.handoff || busy" @click="createRun">创建流程</button>
         <button type="button" @click="toggleFullscreen">{{ isFullscreen ? "退出全屏" : "全屏" }}</button>
       </div>
     </header>
@@ -434,20 +553,28 @@ function zoom(delta: number): void {
       <div v-show="view === 'graph'" class="bench__canvas">
         <div class="bench__zoom">
           <button type="button" @click="zoom(-0.1)">缩小</button>
-          <button type="button" @click="scale = 1">适配</button>
+          <button type="button" @click="resetGraphView">适配</button>
           <button type="button" @click="zoom(0.1)">放大</button>
         </div>
-        <div class="flow__scroll bench__canvas-scroll">
-          <div class="bench__graph" :style="{ transform: `scale(${scale})` }">
+        <div
+          class="flow__scroll bench__canvas-scroll"
+          :class="{ 'is-dragging': graphDragging }"
+          @pointerdown="onGraphPointerDown"
+          @pointermove="onGraphPointerMove"
+          @pointerup="onGraphPointerUp"
+          @pointercancel="onGraphPointerUp"
+        >
+          <div class="bench__graph" :style="{ transform: `translate(${panX}px, ${panY}px) scale(${scale})` }">
             <article
               v-for="(node, index) in graph.nodes"
               :key="node.id"
               class="bench__node"
+              :data-stage="node.id"
               :data-status="node.status"
               :class="{ 'is-on': activeStage === node.id }"
               @click="openNode(node)"
             >
-              <span>{{ index + 1 }} · {{ node.status }}</span>
+              <span>{{ index + 1 }} · <b class="bench__node-status" :data-status="node.status">{{ node.status }}</b></span>
               <strong>{{ node.label }}</strong>
               <small>输入 {{ node.inputSummary }}</small>
               <small>输出 {{ node.outputCount }}<span v-if="node.selectionId"> · 已选 {{ node.selectionId }}</span></small>
@@ -463,26 +590,88 @@ function zoom(delta: number): void {
         <ReportRenderer v-else-if="reportResult && reportResult.ok" :document="reportResult.document" />
       </div>
       <aside v-show="view !== 'report'" class="bench__inspector flow__scroll">
-        <p v-if="errorText" class="bench__error">{{ errorText }}</p>
-        <p v-if="busy">正在按服务端状态执行，请等待本次请求结束。</p>
-        <template v-if="activeNode && bundle">
-          <h3>{{ activeNode.label }}</h3>
-          <p>{{ activeNode.status }}<span v-if="activeNode.stepId"> · {{ activeNode.stepId }}</span></p>
-          <p>Run {{ bundle.run.runId }}</p>
-          <p>输入：{{ activeNode.inputSummary }}</p>
-          <p v-if="activeNode.error">{{ explainStageError(activeNode.error) }}</p>
+        <template v-if="view === 'map'">
+          <header class="bench__stage">
+            <div>
+              <p class="bench__kicker">地图选中</p>
+              <h3>{{ focusedAnomaly?.title ?? "未选择异常" }}</h3>
+            </div>
+          </header>
+          <section v-if="focusedAnomaly" class="bench__block bench__anomaly">
+            <CloudMapClickPopup :anomaly="focusedAnomaly" :anomaly-id="focusedAnomaly.anomalyId" />
+            <p v-if="focusedAnomaly.observedAt" class="bench__muted">观测 {{ focusedAnomaly.observedAt }}</p>
+            <p v-if="focusedAnomaly.scores.deviationScore !== null" class="bench__muted">偏离度 {{ focusedAnomaly.scores.deviationScore }}</p>
+            <p v-if="!focusedAnomaly.display.mapRenderable" class="bench__muted">这条记录没有坐标。</p>
+          </section>
+          <p v-else class="bench__hint">在地图上点一个事件或飞机，这里显示它的详情。</p>
+        </template>
+        <div v-else-if="!bundle" class="bench__create-empty">
+          <p class="bench__kicker">尚未创建流程</p>
+          <h3>从已确认的异常开始分析</h3>
+          <p class="bench__hint">创建后才会出现意图、蓝方、红方和评估。图只显示这一次 Run。</p>
+          <button type="button" class="bench__primary bench__create-hero" :disabled="!props.handoff || busy" @click="createRun">
+            {{ busy ? "正在创建" : "创建流程" }}
+          </button>
+          <p v-if="!props.handoff" class="bench__hint">请先回到异常查询，确认至少一条异常。</p>
+          <p v-if="errorText" class="bench__error">{{ errorText }}</p>
+        </div>
+        <p v-if="view !== 'map' && errorText && bundle" class="bench__error">{{ errorText }}</p>
+        <p v-if="view !== 'map' && busy && bundle" class="bench__busy">正在按服务端状态执行，请等待本次请求结束。</p>
+        <template v-if="view !== 'map' && activeNode && bundle">
+          <header class="bench__stage">
+            <div>
+              <p class="bench__kicker">当前阶段</p>
+              <h3>{{ activeNode.label }}</h3>
+            </div>
+            <span class="bench__status" :data-status="activeNode.status">{{ statusLabel(activeNode.status) }}</span>
+          </header>
+          <section class="bench__block">
+            <p class="bench__block-label">流程</p>
+            <p class="bench__run">{{ bundle.run.runId }}</p>
+            <p v-if="activeNode.stepId" class="bench__muted">步骤 {{ activeNode.stepId }}</p>
+          </section>
+          <section class="bench__block">
+            <p class="bench__block-label">输入 {{ inputTokens(activeNode.inputSummary).length || "" }}</p>
+            <ul v-if="inputTokens(activeNode.inputSummary).length" class="bench__inputs">
+              <li v-for="token in inputTokens(activeNode.inputSummary)" :key="token">{{ token }}</li>
+            </ul>
+            <p v-else class="bench__input-line">{{ activeNode.inputSummary }}</p>
+          </section>
+          <p v-if="activeNode.error" class="bench__error bench__block">{{ explainStageError(activeNode.error) }}</p>
           <div class="bench__ops">
-            <button v-if="activeStage !== 'SNAPSHOT'" type="button" :disabled="busy" @click="runStage(activeStage, false)">执行</button>
-            <button v-if="activeNode.status === 'FAILED'" type="button" :disabled="busy" @click="runStage(activeStage, true)">重试</button>
+            <button
+              v-if="activeStage === 'RISK_ASSESSMENT' && assessmentArtifact"
+              type="button"
+              class="bench__primary"
+              @click="view = 'report'"
+            >
+              查看报告
+            </button>
+            <button
+              v-if="activeStage !== 'SNAPSHOT' && !(activeStage === 'RISK_ASSESSMENT' && assessmentArtifact)"
+              type="button"
+              class="bench__primary"
+              :disabled="busy"
+              @click="runStage(activeStage, false)"
+            >
+              执行
+            </button>
+            <button v-if="activeNode.status === 'FAILED'" type="button" class="bench__danger" :disabled="busy" @click="runStage(activeStage, true)">重试</button>
           </div>
-          <label v-if="activeArtifacts.length > 1">
-            筛选候选
-            <input v-model="candidateQuery" type="search" />
-          </label>
-          <p>有效结果 {{ activeArtifacts.length }} 条<span v-if="historyArtifacts.length">，失效历史 {{ historyArtifacts.length }} 条</span>。顺序按 candidateId。</p>
-          <p v-if="stageHint(activeStage, activeArtifacts.length, Boolean(activeNode.selectionId))">
-            {{ stageHint(activeStage, activeArtifacts.length, Boolean(activeNode.selectionId)) }}
-          </p>
+          <section class="bench__block">
+            <p class="bench__block-label">结果</p>
+            <p class="bench__result" :data-empty="activeArtifacts.length === 0">
+              <strong>{{ activeArtifacts.length }}</strong> 条有效结果
+              <span v-if="historyArtifacts.length"> · 失效 {{ historyArtifacts.length }}</span>
+            </p>
+            <p v-if="stageHint(activeStage, activeArtifacts.length, Boolean(activeNode.selectionId))" class="bench__hint">
+              {{ stageHint(activeStage, activeArtifacts.length, Boolean(activeNode.selectionId)) }}
+            </p>
+            <label v-if="activeArtifacts.length > 1" class="bench__filter">
+              筛选候选
+              <input v-model="candidateQuery" type="search" />
+            </label>
+          </section>
           <article
             v-for="row in visibleCards"
             :key="row.artifact.artifactId"
@@ -510,13 +699,15 @@ function zoom(delta: number): void {
               <p class="bench__prose">{{ row.card.priorStep.details }}</p>
             </section>
             <p v-if="detailsVisible(row.card) && row.card.details" class="bench__prose">{{ row.card.details }}</p>
-            <button v-if="row.card.pruned" type="button" @click="togglePruned(row.card.artifactId)">
-              {{ detailsVisible(row.card) ? "收起剪枝全文" : "展开剪枝全文" }}
-            </button>
-            <button v-if="row.card.candidateId" type="button" :disabled="busy" @click="choose(row.artifact)">
-              {{ activeNode.selectionId === row.card.candidateId ? "当前选择" : "选择并继续" }}
-            </button>
-            <button type="button" @click="toggleRaw(row.artifact.artifactId)">{{ openRaw === row.artifact.artifactId ? "收起原始数据" : "查看原始数据" }}</button>
+            <div class="bench__card-ops">
+              <button v-if="row.card.candidateId" type="button" class="bench__primary" :disabled="busy" @click="choose(row.artifact)">
+                {{ activeNode.selectionId === row.card.candidateId ? "当前选择" : "选择并继续" }}
+              </button>
+              <button v-if="row.card.pruned" type="button" @click="togglePruned(row.card.artifactId)">
+                {{ detailsVisible(row.card) ? "收起全文" : "展开全文" }}
+              </button>
+              <button type="button" @click="toggleRaw(row.artifact.artifactId)">{{ openRaw === row.artifact.artifactId ? "收起原始数据" : "原始数据" }}</button>
+            </div>
             <pre v-if="openRaw === row.artifact.artifactId">{{ JSON.stringify(row.artifact.payload, null, 2) }}</pre>
           </article>
           <article v-for="artifact in historyArtifacts" :key="artifact.artifactId" class="bench__card is-history">
@@ -524,7 +715,6 @@ function zoom(delta: number): void {
             <p>不能作为当前阶段输入。</p>
           </article>
         </template>
-        <p v-else>确认异常快照后创建流程。图只显示当前 Run。</p>
       </aside>
     </div>
   </section>
@@ -582,16 +772,12 @@ function zoom(delta: number): void {
   grid-template-columns: minmax(0, 1fr);
 }
 .bench__tabs {
-  display: flex;
-  gap: 0;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  overflow: hidden;
-}
-.bench__tabs button {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--color-surface-active);
 }
 .bench__canvas,
 .bench__inspector {
@@ -616,11 +802,27 @@ function zoom(delta: number): void {
   flex: 1 1 auto;
   min-height: 0;
   height: auto;
+}
+.bench__canvas .bench__canvas-scroll {
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+.bench__canvas .bench__canvas-scroll.is-dragging {
+  cursor: grabbing;
+}
+.bench__inspector {
   overflow: auto;
 }
 .bench__report {
   overflow: auto;
-  background: var(--color-page);
+  background: var(--color-surface);
+}
+.bench__report :deep(.report-renderer) {
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  padding: 24px 32px 40px;
 }
 .bench__zoom {
   position: absolute;
@@ -634,9 +836,9 @@ function zoom(delta: number): void {
   display: flex;
   align-items: center;
   gap: 28px;
-  min-width: max-content;
+  width: max-content;
   padding: 48px 24px;
-  transform-origin: left center;
+  transform-origin: 0 0;
 }
 .bench__node {
   width: 180px;
@@ -644,11 +846,43 @@ function zoom(delta: number): void {
   flex-direction: column;
   gap: 4px;
   padding: 10px;
-  border: 1px solid var(--color-border);
+  border: 2px solid #cbd5e1;
   border-radius: 8px;
   background: var(--color-surface);
   cursor: pointer;
   position: relative;
+}
+.bench__node[data-stage="SNAPSHOT"],
+.bench__node[data-stage="INTENT_ANALYSIS"] {
+  background: #ecfeff;
+  border-color: #22d3ee;
+}
+.bench__node[data-stage="BLUE_PLAN"] {
+  background: #eff6ff;
+  border-color: #60a5fa;
+}
+.bench__node[data-stage="RED_PLAN"] {
+  background: #fef2f2;
+  border-color: #f87171;
+}
+.bench__node[data-stage="RISK_ASSESSMENT"] {
+  background: #fefce8;
+  border-color: #facc15;
+}
+.bench__node-status[data-status="SUCCEEDED"],
+.bench__node-status[data-status="WAITING_SELECTION"] {
+  color: #16a34a;
+}
+.bench__node-status[data-status="PENDING"],
+.bench__node-status[data-status="CANCELLED"],
+.bench__node-status[data-status="SUPERSEDED"] {
+  color: #64748b;
+}
+.bench__node-status[data-status="RUNNING"] {
+  color: #ca8a04;
+}
+.bench__node-status[data-status="FAILED"] {
+  color: #dc2626;
 }
 .bench__node:not(:last-child)::after {
   content: "";
@@ -659,19 +893,177 @@ function zoom(delta: number): void {
   border-top: 1px solid var(--color-border-strong);
 }
 .bench__node.is-on {
-  border-color: var(--color-primary);
-}
-.bench__node[data-status="FAILED"] {
-  border-color: var(--color-danger);
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 28%);
 }
 .bench__node[data-status="CANCELLED"],
 .bench__node[data-status="SUPERSEDED"] {
   opacity: 0.72;
 }
 .bench__inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   padding: 12px;
   border-left: 1px solid var(--color-border);
   background: var(--color-surface);
+}
+.bench__stage {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bench__stage h3 {
+  font-size: 18px;
+  line-height: 26px;
+}
+.bench__status {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--color-surface-active);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 18px;
+}
+.bench__status[data-status="PENDING"] {
+  background: var(--color-surface-active);
+  color: var(--color-text-secondary);
+}
+.bench__status[data-status="RUNNING"] {
+  background: var(--color-info-surface);
+  color: var(--color-info);
+}
+.bench__status[data-status="SUCCEEDED"],
+.bench__status[data-status="WAITING_SELECTION"] {
+  background: var(--color-success-surface);
+  color: var(--color-success);
+}
+.bench__status[data-status="FAILED"] {
+  background: var(--color-danger-surface);
+  color: var(--color-danger);
+}
+.bench__status[data-status="CANCELLED"],
+.bench__status[data-status="SUPERSEDED"] {
+  background: var(--color-warning-surface);
+  color: var(--color-warning);
+}
+.bench__block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface-muted);
+}
+.bench .bench__block-label {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+.bench .bench__run {
+  color: var(--color-text-primary);
+  font-size: 12px;
+  line-height: 18px;
+  word-break: break-all;
+}
+.bench .bench__muted,
+.bench .bench__input-line {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+.bench__inputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bench__inputs li {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-info-surface);
+  color: var(--color-info);
+  font-size: 12px;
+  line-height: 18px;
+}
+.bench .bench__result {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.bench .bench__result strong {
+  color: var(--color-text-primary);
+  font-size: 20px;
+  line-height: 1;
+}
+.bench .bench__result[data-empty="true"] strong {
+  color: var(--color-warning);
+}
+.bench .bench__hint,
+.bench .bench__busy {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.bench__filter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+.bench__ops,
+.bench__card-ops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bench button.bench__primary {
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+  border-color: transparent;
+  font-weight: 650;
+}
+.bench button.bench__danger {
+  background: var(--color-danger-surface);
+  color: var(--color-danger);
+  border-color: transparent;
+}
+.bench button.bench__primary:disabled,
+.bench button.bench__danger:disabled {
+  opacity: 0.5;
+}
+.bench__create-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 20px 16px;
+  border: 1px dashed var(--color-primary);
+  border-radius: 12px;
+  background: var(--color-primary-subtle);
+}
+.bench__create-empty h3 {
+  font-size: 18px;
+}
+.bench button.bench__create-hero {
+  min-width: 160px;
+  padding: 10px 18px;
+  font-size: 15px;
+}
+.bench__anomaly :deep(h3) {
+  font-size: 16px;
+}
+.bench__anomaly :deep(p) {
+  font-size: 13px;
+  line-height: 1.5;
 }
 .bench__card {
   display: flex;
@@ -750,17 +1142,27 @@ function zoom(delta: number): void {
 .bench button.is-on {
   border-color: var(--color-primary);
 }
+.bench .bench__tabs button {
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  padding: 6px 16px;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 20px;
+}
 .bench .bench__tabs button.is-on {
-  background: var(--color-primary-subtle);
+  background: var(--color-surface);
   color: var(--color-primary);
-  border-color: transparent;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 12%);
 }
 .bench button.bench__create {
   background: var(--color-primary);
   color: var(--color-text-inverse);
   border-color: transparent;
 }
-.bench__error {
+.bench .bench__error {
   color: var(--color-danger);
 }
 .flow__scroll {

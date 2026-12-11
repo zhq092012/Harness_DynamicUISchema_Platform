@@ -7,6 +7,7 @@ import { onMounted, ref } from "vue";
 import CloudMapAnomalyList from "@/cloudmap/CloudMapAnomalyList.vue";
 import CloudMapMapView from "@/cloudmap/CloudMapMapView.vue";
 import CloudMapQueryPanel from "@/cloudmap/CloudMapQueryPanel.vue";
+import CloudMapSelectedList from "@/cloudmap/CloudMapSelectedList.vue";
 import CloudMapWorkflowPanel from "@/cloudmap/CloudMapWorkflowPanel.vue";
 import { useCloudMapPreparation } from "@/cloudmap/useCloudMapPreparation";
 
@@ -44,6 +45,12 @@ onMounted(() => {
 
 <template>
   <div class="cloudmap-workspace">
+    <CloudMapSelectedList
+      :selected-ids="selectedAnomalyIds"
+      :anomalies="anomalies"
+      :frozen="handoff !== null"
+      @remove="selectFromList"
+    />
     <div v-show="!analysis" class="cloudmap-workspace__main">
       <div class="cloudmap-workspace__side">
         <CloudMapQueryPanel
@@ -84,6 +91,7 @@ onMounted(() => {
       class="cloudmap-workspace__flow"
       :handoff="handoff"
       :focused-anomaly-id="focusedAnomalyId"
+      :anomalies="anomalies"
       @back="analysis = false"
       @focus-anomaly="focusedAnomalyId = $event"
     >

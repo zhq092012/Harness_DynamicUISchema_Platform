@@ -2,17 +2,30 @@
 /** 左侧对话栏是否展开内容区 */
 const expanded = defineModel<boolean>("expanded", { default: true });
 
+const props = defineProps<{
+  /** 为 true 时保持收起，展开操作不生效。云图模式使用。 */
+  expandLocked?: boolean;
+}>();
+
 /**
- * 点击「对话」Tab：已展开则收起，已收起则展开。
+ * 点击「对话」Tab：已展开则收起，已收起则展开。锁定时不展开。
  */
 function onChatTabClick(): void {
+  if (props.expandLocked) {
+    expanded.value = false;
+    return;
+  }
   expanded.value = !expanded.value;
 }
 
 /**
- * 折叠/展开左侧内容区（保留竖向 Tab 条）。
+ * 折叠/展开左侧内容区（保留竖向 Tab 条）。锁定时保持收起。
  */
 function onToggleExpand(): void {
+  if (props.expandLocked) {
+    expanded.value = false;
+    return;
+  }
   expanded.value = !expanded.value;
 }
 </script>
@@ -31,6 +44,7 @@ function onToggleExpand(): void {
         :class="{ 'ws-left-rail__tab--active': expanded }"
         :aria-selected="expanded"
         title="Agent 对话"
+        :disabled="props.expandLocked"
         @click="onChatTabClick"
       >
         <span class="ws-left-rail__tab-label">对话</span>
@@ -38,10 +52,11 @@ function onToggleExpand(): void {
       <button
         type="button"
         class="ws-left-rail__tab ws-left-rail__tab--fold"
-        :title="expanded ? '收起对话栏' : '展开对话栏'"
+        :title="props.expandLocked ? '云图模式下面板保持收起' : expanded ? '收起对话栏' : '展开对话栏'"
+        :disabled="props.expandLocked"
         @click="onToggleExpand"
       >
-        <span class="ws-left-rail__tab-label">{{ expanded ? "收起" : "展开" }}</span>
+        <span class="ws-left-rail__tab-label">{{ expanded && !props.expandLocked ? "收起" : "展开" }}</span>
       </button>
     </div>
     <div v-show="expanded" class="ws-left-rail__body app__panel">
@@ -144,6 +159,11 @@ function onToggleExpand(): void {
 .ws-left-rail__tab:hover {
   background: var(--color-surface-hover);
   color: var(--color-text-primary);
+}
+
+.ws-left-rail__tab:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .ws-left-rail__tab--active {

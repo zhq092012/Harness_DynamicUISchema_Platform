@@ -6,7 +6,7 @@
  */
 import { computed, onMounted, ref, watch } from "vue";
 /** Agent 客户端 */
-import { createAgentClient, describeAgentClientMode } from "@/agent/createAgentClient";
+import { createAgentClient } from "@/agent/createAgentClient";
 /** 会话 ID 验证 */
 import { isHarnessConversationId } from "@/agent/conversationId";
 /** 会话状态管理 */
@@ -41,6 +41,8 @@ import {
 import {
   type GenerationMode,// 生成模式
   GENERATION_MODES,// 生成模式列表
+  readStoredGenerationMode,
+  writeStoredGenerationMode,
 } from "@/agent/generationMode";
 import { shouldUseBaselineForAgentSchemaCommit } from "@/agent/uiSchemaGoalMode";
 import CloudMapWorkspace from "@/cloudmap/CloudMapWorkspace.vue";
@@ -199,15 +201,16 @@ function needsSchemaUpgrade(raw: string): boolean {
 
 /** Harness Agent 客户端（Mock 或 HTTP） */
 const agentClient = createAgentClient();
-const agentClientMode = describeAgentClientMode();
 
 /** 用户自然语言需求 */
 const naturalLanguageInput = ref(
   "生成卫星态势页面：展示总数、正常数、异常数三个指标；用柱状图按类型筛选卫星；下方表格列出卫星并支持点击高亮与清除筛选。",
 );
 
-/** Agent 业务生成模式（与 renderArtifact 产物类型独立；切换不清会话/Schema） */
-const generationMode = ref<GenerationMode>("situation-dashboard");
+/** Agent 业务生成模式。刷新后恢复上次选择，不回到态势大屏默认值。 */
+const generationMode = ref<GenerationMode>(
+  readStoredGenerationMode(localStorage) ?? "situation-dashboard",
+);
 
 /**
  * 生成模式下拉展示文案。
@@ -483,6 +486,39 @@ function onRenderClick(): void {
 const leftRailExpanded = ref(true);
 /** 右侧工具区是否展开内容 */
 const rightRailExpanded = ref(true);
+/** 进入云图前两侧是否展开，离开云图时恢复。 */
+let railsExpandedBeforeCloudmap = { left: true, right: true };
+
+/**
+ * 监听生成模式。
+ * 回调不返回清理函数。
+ * 作用：把选择写入本地；云图模式下收起左右面板，其他模式恢复进入云图前的展开状态。
+ */
+watch(generationMode, (mode, previous) => {
+  writeStoredGenerationMode(localStorage, mode);
+  if (mode === "cloudmap") {
+    if (previous !== "cloudmap") {
+      railsExpandedBeforeCloudmap = {
+        left: leftRailExpanded.value,
+        right: rightRailExpanded.value,
+      };
+    }
+    leftRailExpanded.value = false;
+    rightRailExpanded.value = false;
+    return;
+  }
+  if (previous === "cloudmap") {
+    leftRailExpanded.value = railsExpandedBeforeCloudmap.left;
+    rightRailExpanded.value = railsExpandedBeforeCloudmap.right;
+  }
+}, { immediate: true });
+
+/**
+ * 计算左右面板是否禁止展开。
+ * 返回 boolean。云图模式为 true。
+ * 作用：云图下刷新后也保持收起，展开按钮不再生效。
+ */
+const railsExpandLocked = computed(() => generationMode.value === "cloudmap");
 /** 右侧当前面板 */
 const activeRightPanel = ref<RightWorkspacePanelId>("schema");
 
@@ -1526,27 +1562,22 @@ const componentTypes = computed(() => {
   <div class="app">
     <header class="app__top">
       <div class="app__top-row">
-        <h1 class="app__title">Harness Agent · 态势页面与业务报告</h1>
-        <!-- 主题偏好控制 -->
-        <ThemePreferenceControl />
+        <h1 class="app__title">智能体UI平台</h1>
+        <div class="app__top-tools">
+          <label class="app__mode-label" for="generation-mode">生成模式</label>
+          <select id="generation-mode" v-model="generationMode" class="app__select">
+            <option v-for="mode in GENERATION_MODES" :key="mode" :value="mode">
+              {{ generationModeLabel(mode) }}
+            </option>
+          </select>
+          <ThemePreferenceControl />
+        </div>
       </div>
-      <p class="app__hint">
-        同一 Agent 可生成 <strong>UI Schema 页面</strong>（地图/图表/大屏）或 <strong>ReportDocument 报告</strong>；
-        中间为实时渲染；左侧为对话输入；右侧 Tab 可切换 Schema、会话、示例、Mock、日志。本地代理发送 <code>goal</code>（含产物模式标记）。
-        当前：<code>{{ agentClientMode }}</code> · 渲染：
-        <code>{{
-          renderArtifact === "business-report"
-            ? "业务报告"
-            : renderArtifact === "assistant-message"
-              ? "普通对话"
-              : "UI 页面"
-        }}</code>
-      </p>
     </header>
 
     <div class="app__workspace">
       <!-- 左侧工作区 -->
-      <AppWorkspaceLeftRail v-model:expanded="leftRailExpanded">
+      <AppWorkspaceLeftRail v-model:expanded="leftRailExpanded" :expand-locked="railsExpandLocked">
         <div class="app__session-compact">
           <div class="app__session-head">
             <div class="app__actions">
@@ -1566,15 +1597,6 @@ const componentTypes = computed(() => {
           <p class="app__patch-note">
             Schema 版本与 JSON 在右侧「Schema」Tab；本地示例、Mock 与日志在其它 Tab 切换。
           </p>
-        </div>
-        <div class="app__generation-mode">
-          <label class="app__nl-label" for="generation-mode">生成模式</label>
-          <select id="generation-mode" v-model="generationMode" class="app__select">
-            <option v-for="mode in GENERATION_MODES" :key="mode" :value="mode">
-              <!-- 生成模式标签 -->
-              {{ generationModeLabel(mode) }}
-            </option>
-          </select>
         </div>
         <label class="app__nl-label" for="nl-input">自然语言需求</label>
         <textarea id="nl-input" v-model="naturalLanguageInput" class="app__nl-textarea app__nl-textarea--tall" rows="8"
@@ -1630,7 +1652,7 @@ const componentTypes = computed(() => {
 
       <!-- 右侧工作区 -->
       <AppWorkspaceRightRail v-model:expanded="rightRailExpanded" v-model:active-panel="activeRightPanel"
-        :panels="RIGHT_WORKSPACE_PANELS">
+        :panels="RIGHT_WORKSPACE_PANELS" :expand-locked="railsExpandLocked">
         <!-- Schema 面板 -->
         <template #schema>
           <!-- 如果 Schema 历史存在，则显示 Schema 版本 -->
@@ -2502,6 +2524,20 @@ code {
 
 .app__top-row .app__title {
   margin: 0;
+}
+
+.app__top-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.app__mode-label {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .app__title {

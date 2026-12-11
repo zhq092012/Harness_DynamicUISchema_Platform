@@ -63,6 +63,8 @@ export function useCloudMapPreparation() {
   const selectedAnomalyIds = ref<string[]>([]);
   /** 地图对准的异常。 */
   const focusedAnomalyId = ref<string | null>(null);
+  /** 列表点击要飞到的异常。地图点击不改它。 */
+  const cameraAnomalyId = ref<string | null>(null);
   /** 最近一次成功或空查询的上下文。 */
   const queryContext = ref<CloudMapQueryContext | null>(null);
   /** 已冻结的开始分析快照。 */
@@ -80,14 +82,19 @@ export function useCloudMapPreparation() {
   const mapCollections = computed(() => anomaliesToMapCollections(anomalies.value));
 
   /**
-   * 计算当前焦点或第一条可画异常的相机中心。
-   * 返回 [经度, 纬度]；都没有坐标时返回 null，地图保持自己的默认视口。
-   * 作用：列表定位不使用编造坐标。
+   * 计算列表定位或第一条可画异常的相机中心。
+   * 返回 [经度, 纬度]；都没有坐标时返回 null。
+   * 作用：地图上的点击只改选择，不改这个中心，因此不会把缩放恢复成初始级别。
    */
   const focusCenter = computed((): [number, number] | null => {
-    const focused = anomalies.value.find((item) => item.anomalyId === focusedAnomalyId.value);
-    if (focused) {
-      return firstRenderableCoordinate(focused);
+    if (cameraAnomalyId.value) {
+      const target = anomalies.value.find((item) => item.anomalyId === cameraAnomalyId.value);
+      if (target) {
+        const coordinate = firstRenderableCoordinate(target);
+        if (coordinate) {
+          return coordinate;
+        }
+      }
     }
     for (const item of anomalies.value) {
       const coordinate = firstRenderableCoordinate(item);
@@ -175,7 +182,7 @@ export function useCloudMapPreparation() {
   }
 
   /**
-   * 地图要素点击。id 必须是 anomalyId。
+   * 地图要素点击。只切换选择，不移动相机。
    *
    * @param anomalyId - 地图要素 id
    */
@@ -200,6 +207,9 @@ export function useCloudMapPreparation() {
     );
     selectedAnomalyIds.value = next.selectedAnomalyIds;
     focusedAnomalyId.value = next.focusedAnomalyId;
+    if (next.selectedAnomalyIds.includes(anomalyId)) {
+      cameraAnomalyId.value = anomalyId;
+    }
   }
 
   /**

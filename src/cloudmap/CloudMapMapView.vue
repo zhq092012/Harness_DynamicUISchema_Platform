@@ -6,6 +6,7 @@
  */
 import { computed } from "vue";
 import Map2D from "@/components/Map2D.vue";
+import CloudMapClickPopup from "@/cloudmap/CloudMapClickPopup.vue";
 import type { CloudMapAnomalyView } from "@/cloudmap/cloudMapTypes";
 import type { FeatureCollection } from "geojson";
 
@@ -39,11 +40,11 @@ const emit = defineEmits<{
 const center = computed((): [number, number] => props.focusCenter ?? [0, 20]);
 
 /**
- * 计算当前焦点异常。
- * 返回匹配的记录或 null。
- * 作用：地图旁展示详情。
+ * @param anomalyId - 地图点击的要素
  */
-const focused = computed(() => props.anomalies.find((item) => item.anomalyId === props.focusedId) ?? null);
+function popupAnomaly(anomalyId: string): CloudMapAnomalyView | null {
+  return props.anomalies.find((item) => item.anomalyId === anomalyId) ?? null;
+}
 
 /**
  * @param payload - Map2D 点击。云图要素的 id 即 anomalyId。
@@ -59,7 +60,7 @@ function onFeatureClick(payload: { id: string }): void {
       title="云图异常"
       fill
       :center="center"
-      :zoom="props.focusCenter ? 5 : 2"
+      :zoom="props.focusCenter ? 6 : 2"
       :min-zoom="1"
       :max-zoom="12"
       :geojson="props.points"
@@ -70,17 +71,15 @@ function onFeatureClick(payload: { id: string }): void {
       show-point-labels
       show-satellite-tracks
       @feature-click="onFeatureClick"
-    />
+    >
+      <template #popup="{ id }">
+        <CloudMapClickPopup :anomaly="popupAnomaly(id)" :anomaly-id="id" />
+      </template>
+    </Map2D>
     <p class="cloudmap-map__note">
       地图 {{ props.points.features.length }} 个事件点，{{ props.tracks.features.length }} 条轨迹。
       <span v-if="props.unmappedCount">{{ props.unmappedCount }} 条没有坐标，只在列表中。</span>
     </p>
-    <aside v-if="focused" class="cloudmap-map__detail">
-      <strong>{{ focused.title }}</strong>
-      <span>{{ focused.anomalyId }}</span>
-      <span>{{ focused.source.system }} / {{ focused.source.recordId }}</span>
-      <span v-if="typeof focused.location === 'string'">位置：{{ focused.location }}</span>
-    </aside>
   </section>
 </template>
 

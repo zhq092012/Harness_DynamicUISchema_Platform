@@ -204,6 +204,59 @@ const mapInstance = shallowRef<Map | null>(null);
 /** 用户可见状态/错误信息（未选中区域时展示） */
 const mapStatus = ref<string>("");
 
+/** 云图点击后的悬浮框锚点。坐标相对地图组件根节点。 */
+const clickPopup = ref<{ id: string; x: number; y: number } | null>(null);
+
+/**
+ * 计算悬浮框位置。
+ * 返回相对根节点的 left/top。靠近右下时改向左上展开。
+ * 作用：详情出现在点击处，而不是固定在地图底部。
+ */
+const popupStyle = computed(() => {
+  const popup = clickPopup.value;
+  const root = panelRoot.value;
+  if (!popup) {
+    return {};
+  }
+  const width = root?.clientWidth ?? 0;
+  const height = root?.clientHeight ?? 0;
+  const shiftX = width > 0 && popup.x > width * 0.62;
+  const shiftY = height > 0 && popup.y > height * 0.62;
+  return {
+    left: `${popup.x}px`,
+    top: `${popup.y}px`,
+    transform: `translate(${shiftX ? "calc(-100% - 12px)" : "12px"}, ${shiftY ? "calc(-100% - 12px)" : "12px"})`,
+  };
+});
+
+/**
+ * 关闭点击悬浮框。
+ */
+function clearClickPopup(): void {
+  clickPopup.value = null;
+}
+
+/**
+ * 把悬浮框放到这次点击的位置。
+ *
+ * @param event - 地图点击
+ * @param id - 业务要素 id
+ */
+function placeClickPopup(event: MapMouseEvent, id: string): void {
+  const root = panelRoot.value;
+  const nativeEvent = event.originalEvent;
+  if (!root || !nativeEvent) {
+    clickPopup.value = { id, x: event.point.x, y: event.point.y };
+    return;
+  }
+  const rect = root.getBoundingClientRect();
+  clickPopup.value = {
+    id,
+    x: nativeEvent.clientX - rect.left,
+    y: nativeEvent.clientY - rect.top,
+  };
+}
+
 /** 监视区域 areaType → 中文说明 */
 const REGION_AREA_TYPE_LABELS: Record<string, string> = {
   monitoring: "监视区",
@@ -416,17 +469,31 @@ function onMapBusinessPointerClick(event: MapMouseEvent): void {
   const layerIds = MAP_POINTER_QUERY_LAYERS.filter((id) => Boolean(map.getLayer(id)));
   if (layerIds.length === 0) return;
 
-  const features = map.queryRenderedFeatures(event.point, { layers: [...layerIds] });
-  if (features.length === 0) return;
+  const hitPadding = 14;
+  const features = map.queryRenderedFeatures(
+    [
+      [event.point.x - hitPadding, event.point.y - hitPadding],
+      [event.point.x + hitPadding, event.point.y + hitPadding],
+    ],
+    { layers: [...layerIds] },
+  );
+  if (features.length === 0) {
+    if (props.enableBusinessFeatureClick) {
+      clearClickPopup();
+    }
+    return;
+  }
 
   if (props.enableBusinessFeatureClick) {
     for (const feature of features) {
       const id = feature.properties?.id;
       if (typeof id === "string" && id.length > 0) {
+        placeClickPopup(event, id);
         emit("feature-click", { id, kind: "business" });
         return;
       }
     }
+    clearClickPopup();
   }
 
   for (const feature of features) {
@@ -500,6 +567,8 @@ function bindBusinessPointPointer(map: Map): void {
 function bindMapBusinessPointerClick(map: Map): void {
   map.off("click", onMapBusinessPointerClick);
   map.on("click", onMapBusinessPointerClick);
+  map.off("movestart", clearClickPopup);
+  map.on("movestart", clearClickPopup);
 }
 
 /**
@@ -509,6 +578,7 @@ function bindMapBusinessPointerClick(map: Map): void {
  */
 function unbindMapBusinessPointerClick(map: Map): void {
   map.off("click", onMapBusinessPointerClick);
+  map.off("movestart", clearClickPopup);
 }
 
 /**
@@ -759,7 +829,25 @@ onUnmounted(() => {
 
 watch(
   () => [props.center[0], props.center[1], props.zoom] as const,
-  () => syncCameraFromProps(),
+  (next, previous) => {
+    const map = mapInstance.value;
+    if (!map) {
+      return;
+    }
+    if (!previous) {
+      syncCameraFromProps();
+      return;
+    }
+    const centerChanged = next[0] !== previous[0] || next[1] !== previous[1];
+    const zoomChanged = next[2] !== previous[2];
+    if (!centerChanged && !zoomChanged) {
+      return;
+    }
+    map.jumpTo({
+      center: [next[0], next[1]],
+      zoom: zoomChanged ? next[2] : map.getZoom(),
+    });
+  },
 );
 
 watch(
@@ -907,11 +995,16 @@ watch(
       role="application"
       :aria-label="`${title} 离线栅格地图`"
     />
+    <div v-if="clickPopup" class="map-2d__popup" :style="popupStyle">
+      <button type="button" class="map-2d__popup-close" @click="clearClickPopup">关闭</button>
+      <slot name="popup" :id="clickPopup.id" />
+    </div>
   </article>
 </template>
 
 <style scoped>
 .map-2d {
+  position: relative;
   width: 100%;
   min-width: 0;
   background: var(--color-surface);
@@ -948,6 +1041,27 @@ watch(
   flex: 1 1 auto;
   min-height: 0;
   height: auto;
+}
+
+.map-2d__popup {
+  position: absolute;
+  z-index: 3;
+  width: min(280px, 70%);
+  padding: 10px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 8px;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--color-text-primary);
+  pointer-events: auto;
+}
+
+.map-2d__popup-close {
+  float: right;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
 }
 
 .map-2d__header {

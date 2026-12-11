@@ -328,7 +328,7 @@ export function toggleAnomalyId(selected: readonly string[], anomalyId: string):
 }
 
 /**
- * 地图点击：切换选择，并把相机对准该异常。
+ * 地图点击：切换选择，并记下焦点。不在这里移动相机。
  *
  * @param state - 当前选择
  * @param anomalyId - 地图要素上的 anomalyId
