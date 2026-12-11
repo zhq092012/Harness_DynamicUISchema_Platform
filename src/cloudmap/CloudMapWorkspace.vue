@@ -7,6 +7,7 @@ import { onMounted } from "vue";
 import CloudMapAnomalyList from "@/cloudmap/CloudMapAnomalyList.vue";
 import CloudMapMapView from "@/cloudmap/CloudMapMapView.vue";
 import CloudMapQueryPanel from "@/cloudmap/CloudMapQueryPanel.vue";
+import CloudMapWorkflowPanel from "@/cloudmap/CloudMapWorkflowPanel.vue";
 import { useCloudMapPreparation } from "@/cloudmap/useCloudMapPreparation";
 
 const {
@@ -97,6 +98,7 @@ onMounted(() => {
         </button>
       </div>
     </footer>
+    <CloudMapWorkflowPanel :handoff="handoff" />
   </div>
 </template>
 

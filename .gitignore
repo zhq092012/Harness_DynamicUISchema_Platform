@@ -1,2 +1,4 @@
 node_modules
 assets
+data/cloudmap-workflow.json
+data/cloudmap-workflow.json.tmp

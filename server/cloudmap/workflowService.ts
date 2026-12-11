@@ -1,0 +1,640 @@
+/**
+ * 云图 Workflow 状态服务。
+ * 页面不直接改 Run。阶段工具只调用意图、蓝方和红方，不调用风险评估。
+ */
+import { randomUUID } from "node:crypto";
+import type { WorkflowRepository } from "./workflowRepository.ts";
+import {
+  artifactTypeForStage,
+  downstreamStages,
+  emptyWorkflowDatabase,
+  mcpArtifactTypeForStage,
+  toolForStage,
+  type WorkflowArtifact,
+  type WorkflowDatabase,
+  type WorkflowRun,
+  type WorkflowRunCreateInput,
+  type WorkflowSelection,
+  type WorkflowStage,
+  type WorkflowStep,
+} from "./workflowModel.ts";
+
+/**
+ * 业务规则或契约错误。status 用于 HTTP 映射。
+ */
+export class WorkflowRuleError extends Error {
+  /**
+   * @param message - 给用户和日志的说明
+   * @param statusCode - 409 规则拒绝，404 不存在，502 工具失败
+   */
+  constructor(
+    message: string,
+    readonly statusCode: number,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * 一次阶段执行的返回。idempotent 为 true 时没有再次调用 MCP。
+ */
+export interface WorkflowStageExecution {
+  /** 当前 Run。 */
+  run: WorkflowRun;
+  /** 本次或已存在的 Step。 */
+  step: WorkflowStep;
+  /** 是否复用了已有执行。 */
+  idempotent: boolean;
+}
+
+/** MCP 工具调用。返回 structuredContent。 */
+export type WorkflowToolCaller = (
+  name: string,
+  args: Record<string, unknown>,
+) => Promise<unknown>;
+
+/**
+ * 从 MCP 候选读出的登记字段。
+ */
+interface CandidateDraft {
+  /** MCP artifactId。 */
+  artifactId: string;
+  /** MCP candidateId。 */
+  candidateId: string;
+  /** 原文。 */
+  payload: Record<string, unknown>;
+  /** 工具声明的 mock。 */
+  mock: boolean;
+  /** 工具声明的 inferred。 */
+  inferred: boolean | null;
+}
+
+/**
+ * Workflow 权威状态。
+ */
+export class WorkflowService {
+  private readonly locks = new Map<string, Promise<unknown>>();
+
+  /**
+   * @param repository - 内存或文件库
+   * @param callTool - MCP 调用。测试注入假实现。
+   * @param now - 时间源
+   */
+  constructor(
+    private readonly repository: WorkflowRepository,
+    private readonly callTool: WorkflowToolCaller,
+    private readonly now: () => string = () => new Date().toISOString(),
+  ) {}
+
+  /**
+   * 由 Task A Handoff 创建 Run，并登记异常快照。
+   * 同一个 preparationId 再次调用返回已有 Run。
+   *
+   * @param input - 确认快照
+   */
+  async createRun(input: WorkflowRunCreateInput): Promise<WorkflowRun> {
+    return this.mutate(input.preparationId, async (database) => {
+      const existing = database.runs.find((run) => run.preparationId === input.preparationId);
+      if (existing) {
+        return existing;
+      }
+      if (!input.preparationId || !input.scenarioId || !input.querySnapshotId) {
+        throw new WorkflowRuleError("创建 Run 缺少 preparationId、scenarioId 或 querySnapshotId", 409);
+      }
+      if (input.selectedAnomalyIds.length === 0) {
+        throw new WorkflowRuleError("创建 Run 至少需要一个异常 ID", 409);
+      }
+      const createdAt = this.now();
+      const run: WorkflowRun = {
+        runId: id("run"),
+        preparationId: input.preparationId,
+        scenarioId: input.scenarioId,
+        querySnapshotId: input.querySnapshotId,
+        selectedAnomalyIds: [...input.selectedAnomalyIds],
+        currentStage: "INTENT_ANALYSIS",
+        status: "ACTIVE",
+        stepIds: [],
+        createdAt,
+        updatedAt: createdAt,
+        error: null,
+        recovery: "NONE",
+      };
+      const snapshot: WorkflowArtifact = {
+        artifactId: id("art"),
+        runId: run.runId,
+        stepId: "",
+        artifactType: "ANOMALY_SNAPSHOT",
+        stage: "PREPARATION",
+        sourceArtifactIds: [],
+        candidateId: null,
+        payload: {
+          querySnapshotId: input.querySnapshotId,
+          selectedAnomalyIds: [...input.selectedAnomalyIds],
+        },
+        createdAt,
+        version: 1,
+        recordStatus: "ACTIVE",
+        supersededAt: null,
+        dataQuality: {
+          mock: input.sourceMock,
+          inferred: null,
+          source: input.sourceSystem,
+        },
+      };
+      database.runs.push(run);
+      database.artifacts.push(snapshot);
+      return run;
+    });
+  }
+
+  /**
+   * @param runId - Run ID
+   */
+  async getRun(runId: string): Promise<WorkflowRun> {
+    const database = await this.repository.load();
+    return requireRun(database, runId);
+  }
+
+  /**
+   * 全部 Run，新的在前。
+   */
+  async listRuns(): Promise<WorkflowRun[]> {
+    const database = await this.repository.load();
+    return [...database.runs].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  }
+
+  /**
+   * @param runId - Run ID
+   */
+  async getRunSteps(runId: string): Promise<WorkflowStep[]> {
+    const database = await this.repository.load();
+    requireRun(database, runId);
+    return database.steps.filter((step) => step.runId === runId);
+  }
+
+  /**
+   * @param runId - Run ID
+   */
+  async getRunArtifacts(runId: string): Promise<WorkflowArtifact[]> {
+    const database = await this.repository.load();
+    requireRun(database, runId);
+    return database.artifacts.filter((artifact) => artifact.runId === runId);
+  }
+
+  /**
+   * @param runId - Run ID
+   */
+  async getRunSelections(runId: string): Promise<WorkflowSelection[]> {
+    const database = await this.repository.load();
+    requireRun(database, runId);
+    return database.selections.filter((selection) => selection.runId === runId);
+  }
+
+  /**
+   * 执行一个阶段。已有 RUNNING 或 SUCCEEDED 的当前 Step 时不再次调用工具。
+   *
+   * @param runId - Run ID
+   * @param stage - 目标阶段
+   */
+  async executeStage(runId: string, stage: WorkflowStage): Promise<WorkflowStageExecution> {
+    return this.withRunLock(runId, () => this.executeStageExclusive(runId, stage, false));
+  }
+
+  /**
+   * 重试最近一次失败的阶段。
+   *
+   * @param runId - Run ID
+   * @param stage - 失败阶段
+   */
+  async retryStage(runId: string, stage: WorkflowStage): Promise<WorkflowStageExecution> {
+    return this.withRunLock(runId, () => this.executeStageExclusive(runId, stage, true));
+  }
+
+  /**
+   * 选择当前阶段的一个候选，并让下游失效。
+   *
+   * @param runId - Run ID
+   * @param artifactId - MCP artifactId
+   */
+  async selectCandidate(runId: string, artifactId: string): Promise<WorkflowSelection> {
+    return this.withRunLock(runId, async () => {
+      const database = await this.repository.load();
+      const run = requireRun(database, runId);
+      const artifact = database.artifacts.find((item) => item.artifactId === artifactId && item.runId === runId);
+      if (!artifact || artifact.recordStatus !== "ACTIVE" || !artifact.candidateId) {
+        throw new WorkflowRuleError(`Artifact 不存在或已失效: ${artifactId}`, 404);
+      }
+      if (artifact.stage === "PREPARATION") {
+        throw new WorkflowRuleError("异常快照不能作为阶段候选", 409);
+      }
+      const stage = artifact.stage;
+      const step = database.steps.find((item) => item.stepId === artifact.stepId && item.status === "SUCCEEDED");
+      if (!step) {
+        throw new WorkflowRuleError("只能选择已成功阶段产出的候选", 409);
+      }
+      const timestamp = this.now();
+      for (const selection of database.selections) {
+        if (selection.runId === runId && selection.stage === stage && selection.status === "ACTIVE") {
+          selection.status = "SUPERSEDED";
+          selection.supersededAt = timestamp;
+        }
+      }
+      this.invalidateDownstream(database, runId, stage, timestamp);
+      const upstream = activeSelection(database, runId, previousStage(stage));
+      const selection: WorkflowSelection = {
+        selectionId: id("sel"),
+        runId,
+        stepId: step.stepId,
+        stage,
+        selectedArtifactId: artifact.artifactId,
+        candidateId: artifact.candidateId,
+        createdAt: timestamp,
+        status: "ACTIVE",
+        upstreamSelectionId: upstream?.selectionId ?? null,
+        supersededAt: null,
+      };
+      database.selections.push(selection);
+      run.currentStage = nextStage(stage);
+      run.status = stage === "RED_PLAN" ? "COMPLETED" : "ACTIVE";
+      run.error = null;
+      run.recovery = "NONE";
+      run.updatedAt = timestamp;
+      await this.repository.save(database);
+      return selection;
+    });
+  }
+
+  /**
+   * @param runId - Run ID
+   * @param stage - 阶段
+   * @param retry - 是否只接受失败重试
+   */
+  private async executeStageExclusive(
+    runId: string,
+    stage: WorkflowStage,
+    retry: boolean,
+  ): Promise<WorkflowStageExecution> {
+    const database = await this.repository.load();
+    const run = requireRun(database, runId);
+    const current = latestEffectiveStep(database, runId, stage);
+    if (!retry && current && (current.status === "RUNNING" || current.status === "SUCCEEDED")) {
+      return { run, step: current, idempotent: true };
+    }
+    if (retry) {
+      if (!current || current.status !== "FAILED") {
+        throw new WorkflowRuleError("只有失败的阶段可以重试", 409);
+      }
+    } else if (current?.status === "FAILED") {
+      throw new WorkflowRuleError("阶段已失败，请使用重试", 409);
+    }
+    this.assertStageReady(database, run, stage);
+    const timestamp = this.now();
+    const snapshot = database.artifacts.find(
+      (item) => item.runId === runId && item.artifactType === "ANOMALY_SNAPSHOT" && item.recordStatus === "ACTIVE",
+    );
+    if (!snapshot) {
+      throw new WorkflowRuleError("Run 缺少异常快照", 409);
+    }
+    const inputArtifactIds = stage === "INTENT_ANALYSIS"
+      ? [snapshot.artifactId]
+      : sourceArtifactIdsForStage(database, runId, stage);
+    const step: WorkflowStep = {
+      stepId: id("step"),
+      runId,
+      stage,
+      status: "RUNNING",
+      priorStatus: null,
+      inputArtifactIds,
+      outputArtifactIds: [],
+      startedAt: timestamp,
+      finishedAt: null,
+      error: null,
+      attempt: (current?.attempt ?? 0) + 1,
+    };
+    database.steps.push(step);
+    run.stepIds.push(step.stepId);
+    run.status = "ACTIVE";
+    run.currentStage = stage;
+    run.error = null;
+    run.recovery = "NONE";
+    run.updatedAt = timestamp;
+    await this.repository.save(database);
+
+    try {
+      const payload = await this.callTool(toolForStage(stage), toolArgs(database, run, stage));
+      const candidates = readCandidates(payload, stage);
+      const finishedAt = this.now();
+      const fresh = await this.repository.load();
+      const savedRun = requireRun(fresh, runId);
+      const savedStep = requireStep(fresh, step.stepId);
+      for (const candidate of candidates) {
+        fresh.artifacts.push({
+          artifactId: candidate.artifactId,
+          runId,
+          stepId: step.stepId,
+          artifactType: artifactTypeForStage(stage),
+          stage,
+          sourceArtifactIds: inputArtifactIds,
+          candidateId: candidate.candidateId,
+          payload: candidate.payload,
+          createdAt: finishedAt,
+          version: 1,
+          recordStatus: "ACTIVE",
+          supersededAt: null,
+          dataQuality: {
+            mock: candidate.mock,
+            inferred: candidate.inferred,
+            source: toolForStage(stage),
+          },
+        });
+        savedStep.outputArtifactIds.push(candidate.artifactId);
+      }
+      savedStep.status = "SUCCEEDED";
+      savedStep.finishedAt = finishedAt;
+      savedRun.status = "WAITING_SELECTION";
+      savedRun.error = candidates.length === 0 ? "工具没有返回候选，不能自动进入下一阶段" : null;
+      savedRun.recovery = "NONE";
+      savedRun.updatedAt = finishedAt;
+      await this.repository.save(fresh);
+      return { run: savedRun, step: savedStep, idempotent: false };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "阶段工具调用失败";
+      const fresh = await this.repository.load();
+      const savedRun = requireRun(fresh, runId);
+      const savedStep = requireStep(fresh, step.stepId);
+      const finishedAt = this.now();
+      savedStep.status = "FAILED";
+      savedStep.error = message;
+      savedStep.finishedAt = finishedAt;
+      savedRun.status = "FAILED";
+      savedRun.error = message;
+      savedRun.recovery = "RETRY_AVAILABLE";
+      savedRun.updatedAt = finishedAt;
+      await this.repository.save(fresh);
+      throw new WorkflowRuleError(message, 502);
+    }
+  }
+
+  /**
+   * @param database - 当前库
+   * @param run - Run
+   * @param stage - 要执行的阶段
+   */
+  private assertStageReady(database: WorkflowDatabase, run: WorkflowRun, stage: WorkflowStage): void {
+    if (stage === "BLUE_PLAN" || stage === "RED_PLAN") {
+      const required = stage === "BLUE_PLAN" ? "INTENT_ANALYSIS" : "BLUE_PLAN";
+      const previous = latestEffectiveStep(database, run.runId, required);
+      if (!previous || previous.status !== "SUCCEEDED") {
+        throw new WorkflowRuleError(`${stage} 需要 ${required} 已成功`, 409);
+      }
+      const selection = activeSelection(database, run.runId, required);
+      if (!selection) {
+        throw new WorkflowRuleError(`${stage} 需要已选择的上游候选`, 409);
+      }
+    }
+  }
+
+  /**
+   * @param database - 当前库
+   * @param runId - Run ID
+   * @param stage - 发生变化的阶段
+   * @param timestamp - 失效时间
+   */
+  private invalidateDownstream(
+    database: WorkflowDatabase,
+    runId: string,
+    stage: WorkflowStage,
+    timestamp: string,
+  ): void {
+    const downstream = new Set(downstreamStages(stage));
+    for (const step of database.steps) {
+      if (step.runId !== runId || !downstream.has(step.stage) || step.status === "CANCELLED") {
+        continue;
+      }
+      step.priorStatus = step.status;
+      step.status = "CANCELLED";
+      step.error = "上游选择已变化";
+      step.finishedAt = timestamp;
+    }
+    for (const selection of database.selections) {
+      if (selection.runId === runId && downstream.has(selection.stage) && selection.status === "ACTIVE") {
+        selection.status = "SUPERSEDED";
+        selection.supersededAt = timestamp;
+      }
+    }
+    for (const artifact of database.artifacts) {
+      if (artifact.runId === runId && artifact.stage !== "PREPARATION" && downstream.has(artifact.stage) && artifact.recordStatus === "ACTIVE") {
+        artifact.recordStatus = "SUPERSEDED";
+        artifact.supersededAt = timestamp;
+      }
+    }
+  }
+
+  /**
+   * 同一 Run 的执行和选择串行，重复点击共享同一次执行。
+   *
+   * @param runId - Run ID
+   * @param action - 临界区
+   */
+  private async withRunLock<T>(runId: string, action: () => Promise<T>): Promise<T> {
+    const previous = this.locks.get(runId) ?? Promise.resolve();
+    const current = previous.catch(() => undefined).then(action);
+    this.locks.set(runId, current);
+    try {
+      return await current;
+    } finally {
+      if (this.locks.get(runId) === current) {
+        this.locks.delete(runId);
+      }
+    }
+  }
+
+  /**
+   * createRun 按 preparationId 串行，避免重复 Run。
+   *
+   * @param key - 锁键
+   * @param action - 读改写
+   */
+  private async mutate<T>(key: string, action: (database: WorkflowDatabase) => Promise<T> | T): Promise<T> {
+    return this.withRunLock(`create:${key}`, async () => {
+      const database = await this.repository.load();
+      const result = await action(database);
+      await this.repository.save(database);
+      return result;
+    });
+  }
+}
+
+/**
+ * @param database - 库
+ * @param runId - Run ID
+ */
+function requireRun(database: WorkflowDatabase, runId: string): WorkflowRun {
+  const run = database.runs.find((item) => item.runId === runId);
+  if (!run) {
+    throw new WorkflowRuleError(`WorkflowRun 不存在: ${runId}`, 404);
+  }
+  return run;
+}
+
+/**
+ * @param database - 库
+ * @param stepId - Step ID
+ */
+function requireStep(database: WorkflowDatabase, stepId: string): WorkflowStep {
+  const step = database.steps.find((item) => item.stepId === stepId);
+  if (!step) {
+    throw new WorkflowRuleError(`WorkflowStep 不存在: ${stepId}`, 404);
+  }
+  return step;
+}
+
+/**
+ * 当前仍有效的最近一次阶段执行。已取消的不挡住重跑。
+ *
+ * @param database - 库
+ * @param runId - Run ID
+ * @param stage - 阶段
+ */
+function latestEffectiveStep(database: WorkflowDatabase, runId: string, stage: WorkflowStage): WorkflowStep | undefined {
+  return [...database.steps].reverse().find((step) => step.runId === runId && step.stage === stage && step.status !== "CANCELLED");
+}
+
+/**
+ * @param database - 库
+ * @param runId - Run ID
+ * @param stage - 阶段。null 表示没有上游。
+ */
+function activeSelection(
+  database: WorkflowDatabase,
+  runId: string,
+  stage: WorkflowStage | null,
+): WorkflowSelection | undefined {
+  if (!stage) {
+    return undefined;
+  }
+  return database.selections.find((selection) => selection.runId === runId && selection.stage === stage && selection.status === "ACTIVE");
+}
+
+/**
+ * @param stage - 当前阶段
+ */
+function previousStage(stage: WorkflowStage): WorkflowStage | null {
+  if (stage === "BLUE_PLAN") {
+    return "INTENT_ANALYSIS";
+  }
+  if (stage === "RED_PLAN") {
+    return "BLUE_PLAN";
+  }
+  return null;
+}
+
+/**
+ * @param stage - 刚完成选择的阶段
+ */
+function nextStage(stage: WorkflowStage): WorkflowRun["currentStage"] {
+  if (stage === "INTENT_ANALYSIS") {
+    return "BLUE_PLAN";
+  }
+  if (stage === "BLUE_PLAN") {
+    return "RED_PLAN";
+  }
+  return "COMPLETE";
+}
+
+/**
+ * @param database - 库
+ * @param runId - Run ID
+ * @param stage - 蓝方或红方
+ */
+function sourceArtifactIdsForStage(database: WorkflowDatabase, runId: string, stage: WorkflowStage): string[] {
+  const upstream = stage === "BLUE_PLAN" ? "INTENT_ANALYSIS" : "BLUE_PLAN";
+  const selection = activeSelection(database, runId, upstream);
+  return selection ? [selection.selectedArtifactId] : [];
+}
+
+/**
+ * @param database - 库
+ * @param run - Run
+ * @param stage - 阶段
+ */
+function toolArgs(database: WorkflowDatabase, run: WorkflowRun, stage: WorkflowStage): Record<string, unknown> {
+  if (stage === "INTENT_ANALYSIS") {
+    return { scenarioId: run.scenarioId, selectedAnomalyIds: [...run.selectedAnomalyIds] };
+  }
+  if (stage === "BLUE_PLAN") {
+    const selection = activeSelection(database, run.runId, "INTENT_ANALYSIS");
+    return { scenarioId: run.scenarioId, selectedIntentCandidateId: selection?.candidateId };
+  }
+  const selection = activeSelection(database, run.runId, "BLUE_PLAN");
+  return { scenarioId: run.scenarioId, selectedBluePlanCandidateId: selection?.candidateId };
+}
+
+/**
+ * @param payload - MCP envelope
+ * @param stage - 阶段
+ */
+function readCandidates(payload: unknown, stage: WorkflowStage): CandidateDraft[] {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("阶段工具响应不是对象");
+  }
+  const envelope = payload as Record<string, unknown>;
+  if (envelope.status !== "success") {
+    throw new Error(readError(envelope) ?? "阶段工具未返回 success");
+  }
+  const data = envelope.data;
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("阶段工具 data 不是对象");
+  }
+  const artifacts = (data as { artifacts?: unknown }).artifacts;
+  if (!Array.isArray(artifacts)) {
+    throw new Error("阶段工具 data.artifacts 不是数组");
+  }
+  const expected = mcpArtifactTypeForStage(stage);
+  return artifacts.map((item, index) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new Error(`artifacts[${index}] 不是对象`);
+    }
+    const row = item as Record<string, unknown>;
+    if (typeof row.artifactId !== "string" || typeof row.candidateId !== "string") {
+      throw new Error(`artifacts[${index}] 缺少 artifactId 或 candidateId`);
+    }
+    if (row.artifactType !== expected) {
+      throw new Error(`artifacts[${index}].artifactType 不是 ${expected}`);
+    }
+    const quality = row.dataQuality;
+    if (!quality || typeof quality !== "object" || Array.isArray(quality) || typeof (quality as { mock?: unknown }).mock !== "boolean") {
+      throw new Error(`artifacts[${index}].dataQuality.mock 缺失`);
+    }
+    const qualityRecord = quality as { mock: boolean; inferred?: unknown };
+    return {
+      artifactId: row.artifactId,
+      candidateId: row.candidateId,
+      payload: row,
+      mock: qualityRecord.mock,
+      inferred: typeof qualityRecord.inferred === "boolean" ? qualityRecord.inferred : null,
+    };
+  });
+}
+
+/**
+ * @param envelope - 错误 envelope
+ */
+function readError(envelope: Record<string, unknown>): string | null {
+  const error = envelope.error;
+  if (error && typeof error === "object" && !Array.isArray(error)) {
+    const message = (error as { message?: unknown }).message;
+    return typeof message === "string" ? message : null;
+  }
+  return null;
+}
+
+/**
+ * @param prefix - ID 前缀
+ */
+function id(prefix: string): string {
+  return `${prefix}_${randomUUID()}`;
+}
+
+/** 供测试观察空库形状。 */
+export { emptyWorkflowDatabase };

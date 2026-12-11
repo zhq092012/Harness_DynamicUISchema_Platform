@@ -1,0 +1,255 @@
+/**
+ * 云图 Workflow：Run、Step、Artifact、Selection 和阶段推进。
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import express from "express";
+import { createServer } from "node:http";
+import { FileWorkflowRepository, MemoryWorkflowRepository } from "../server/cloudmap/workflowRepository.ts";
+import { WorkflowRuleError, WorkflowService } from "../server/cloudmap/workflowService.ts";
+import { registerCloudMapWorkflowRoutes } from "../server/cloudmapWorkflowRoutes.ts";
+import type { WorkflowRunCreateInput } from "../server/cloudmap/workflowModel.ts";
+
+const handoff: WorkflowRunCreateInput = {
+  preparationId: "prep_1",
+  scenarioId: "cloudmap",
+  querySnapshotId: "qs_1",
+  selectedAnomalyIds: ["anom_evt_663"],
+  sourceMock: false,
+  sourceSystem: "upstream",
+};
+
+test("创建 Run、隔离、幂等，且 preparationId 不是 runId", async () => {
+  const { service } = harness();
+  const first = await service.createRun(handoff);
+  const second = await service.createRun(handoff);
+  const other = await service.createRun({ ...handoff, preparationId: "prep_2", querySnapshotId: "qs_2" });
+  assert.equal(first.runId, second.runId);
+  assert.notEqual(first.runId, first.preparationId);
+  assert.notEqual(first.runId, other.runId);
+  const artifacts = await service.getRunArtifacts(first.runId);
+  assert.equal(artifacts[0]?.artifactType, "ANOMALY_SNAPSHOT");
+  assert.equal(artifacts[0]?.dataQuality.mock, false);
+  assert.equal((await service.getRunArtifacts(other.runId)).length, 1);
+});
+
+test("不能跳过阶段；失败可重试；空候选不能进入下一阶段", async () => {
+  const calls: string[] = [];
+  const { service } = harness(async (name) => {
+    calls.push(name);
+    if (name === "get_cloudmap_intent_candidates") {
+      return envelope([]);
+    }
+    return envelope([candidate("art_blue", "blue_1", "BLUE_PLAN")]);
+  });
+  const run = await service.createRun(handoff);
+  await assert.rejects(() => service.executeStage(run.runId, "BLUE_PLAN"), (error: unknown) => {
+    assert.equal((error as WorkflowRuleError).statusCode, 409);
+    return true;
+  });
+  const intent = await service.executeStage(run.runId, "INTENT_ANALYSIS");
+  assert.equal(intent.step.status, "SUCCEEDED");
+  assert.equal(intent.step.outputArtifactIds.length, 0);
+  await assert.rejects(() => service.executeStage(run.runId, "BLUE_PLAN"), (error: unknown) => {
+    assert.equal((error as WorkflowRuleError).statusCode, 409);
+    return true;
+  });
+  assert.deepEqual(calls, ["get_cloudmap_intent_candidates"]);
+});
+
+test("成功产物关联 Run 和 Step，mock 来自候选数据", async () => {
+  const { service } = harness(async () => envelope([candidate("art_intent", "intent_1", "INTENT", false)]));
+  const run = await service.createRun(handoff);
+  const executed = await service.executeStage(run.runId, "INTENT_ANALYSIS");
+  const artifacts = await service.getRunArtifacts(run.runId);
+  const intent = artifacts.find((item) => item.artifactId === "art_intent");
+  assert.equal(intent?.runId, run.runId);
+  assert.equal(intent?.stepId, executed.step.stepId);
+  assert.equal(intent?.sourceArtifactIds.length, 1);
+  assert.equal(intent?.dataQuality.mock, false);
+  const again = await service.executeStage(run.runId, "INTENT_ANALYSIS");
+  assert.equal(again.idempotent, true);
+});
+
+test("工具失败把 Step 标为 FAILED，重试才会再次调用", async () => {
+  let failed = true;
+  const calls: string[] = [];
+  const { service } = harness(async (name) => {
+    calls.push(name);
+    if (failed) {
+      throw new Error("upstream unavailable");
+    }
+    return envelope([candidate("art_intent", "intent_1", "INTENT", true)]);
+  });
+  const run = await service.createRun(handoff);
+  await assert.rejects(() => service.executeStage(run.runId, "INTENT_ANALYSIS"), /upstream unavailable/);
+  const failedSteps = await service.getRunSteps(run.runId);
+  assert.equal(failedSteps[0]?.status, "FAILED");
+  assert.equal((await service.getRun(run.runId)).recovery, "RETRY_AVAILABLE");
+  await assert.rejects(() => service.executeStage(run.runId, "INTENT_ANALYSIS"), /请使用重试/);
+  failed = false;
+  const retried = await service.retryStage(run.runId, "INTENT_ANALYSIS");
+  assert.equal(retried.step.status, "SUCCEEDED");
+  assert.equal(retried.step.attempt, 2);
+  assert.deepEqual(calls, ["get_cloudmap_intent_candidates", "get_cloudmap_intent_candidates"]);
+});
+
+test("只能选择当前 Artifact；换上游后下游失效但历史还在", async () => {
+  const { service } = harness(async (name) => {
+    if (name === "get_cloudmap_intent_candidates") {
+      return envelope([
+        candidate("art_intent_a", "intent_a", "INTENT", true),
+        candidate("art_intent_b", "intent_b", "INTENT", true),
+      ]);
+    }
+    if (name === "get_cloudmap_blue_plan_candidates") {
+      return envelope([candidate("art_blue", "blue_1", "BLUE_PLAN", true)]);
+    }
+    throw new Error(`不应调用 ${name}`);
+  });
+  const run = await service.createRun(handoff);
+  await service.executeStage(run.runId, "INTENT_ANALYSIS");
+  await assert.rejects(() => service.selectCandidate(run.runId, "missing"), (error: unknown) => {
+    assert.equal((error as WorkflowRuleError).statusCode, 404);
+    return true;
+  });
+  await service.selectCandidate(run.runId, "art_intent_a");
+  await service.executeStage(run.runId, "BLUE_PLAN");
+  await service.selectCandidate(run.runId, "art_blue");
+  await service.selectCandidate(run.runId, "art_intent_b");
+  const steps = await service.getRunSteps(run.runId);
+  const blue = steps.find((step) => step.stage === "BLUE_PLAN");
+  assert.equal(blue?.status, "CANCELLED");
+  assert.equal(blue?.priorStatus, "SUCCEEDED");
+  const selections = await service.getRunSelections(run.runId);
+  assert.equal(selections.find((item) => item.candidateId === "blue_1")?.status, "SUPERSEDED");
+  assert.equal(selections.find((item) => item.candidateId === "intent_a")?.status, "SUPERSEDED");
+  assert.equal(selections.find((item) => item.candidateId === "intent_b")?.status, "ACTIVE");
+  const artifacts = await service.getRunArtifacts(run.runId);
+  assert.equal(artifacts.find((item) => item.artifactId === "art_blue")?.recordStatus, "SUPERSEDED");
+});
+
+test("并发执行同一个阶段只调用一次工具，且不调用风险评估", async () => {
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const calls: string[] = [];
+  const { service } = harness(async (name) => {
+    calls.push(name);
+    await gate;
+    return envelope([candidate("art_intent", "intent_1", "INTENT", true)]);
+  });
+  const run = await service.createRun(handoff);
+  const first = service.executeStage(run.runId, "INTENT_ANALYSIS");
+  const second = service.executeStage(run.runId, "INTENT_ANALYSIS");
+  release?.();
+  const [left, right] = await Promise.all([first, second]);
+  assert.equal(calls.filter((name) => name === "get_cloudmap_risk_assessment").length, 0);
+  assert.equal(calls.filter((name) => name === "get_cloudmap_intent_candidates").length, 1);
+  assert.equal(left.step.stepId, right.step.stepId);
+});
+
+test("文件库刷新后仍能读回 Run、Step、Artifact 和 Selection", async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "cloudmap-workflow-"));
+  const file = path.join(directory, "store.json");
+  const first = new WorkflowService(new FileWorkflowRepository(file), async () => envelope([
+    candidate("art_intent", "intent_1", "INTENT", true),
+  ]));
+  const run = await first.createRun(handoff);
+  await first.executeStage(run.runId, "INTENT_ANALYSIS");
+  await first.selectCandidate(run.runId, "art_intent");
+  const restored = new WorkflowService(new FileWorkflowRepository(file), async () => {
+    throw new Error("恢复不应该调用工具");
+  });
+  const loaded = await restored.getRun(run.runId);
+  assert.equal(loaded.currentStage, "BLUE_PLAN");
+  assert.equal((await restored.getRunSteps(run.runId))[0]?.status, "SUCCEEDED");
+  assert.equal((await restored.getRunArtifacts(run.runId)).some((item) => item.artifactId === "art_intent"), true);
+  assert.equal((await restored.getRunSelections(run.runId))[0]?.status, "ACTIVE");
+});
+
+test("HTTP 创建和非法推进返回业务状态码", async () => {
+  const service = new WorkflowService(new MemoryWorkflowRepository(), async () => {
+    throw new Error("这个测试不应执行阶段工具");
+  });
+  const app = express();
+  app.use(express.json());
+  registerCloudMapWorkflowRoutes(app, service);
+  const server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("没有测试端口");
+  }
+  try {
+    const created = await fetch(`http://127.0.0.1:${address.port}/api/cloudmap/workflow/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(handoffBody()),
+    });
+    assert.equal(created.status, 200);
+    const run = (await created.json()) as { runId: string };
+    const rejected = await fetch(`http://127.0.0.1:${address.port}/api/cloudmap/workflow/runs/${run.runId}/stages/RED_PLAN/execute`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(rejected.status, 409);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+/**
+ * @param callTool - 假 MCP
+ */
+function harness(callTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>) {
+  return {
+    service: new WorkflowService(
+      new MemoryWorkflowRepository(),
+      callTool ?? (async () => envelope([candidate("art_intent", "intent_1", "INTENT", true)])),
+    ),
+  };
+}
+
+/**
+ * @param items - 候选
+ */
+function envelope(items: unknown[]) {
+  return { status: "success", data: { artifacts: items }, error: null };
+}
+
+/**
+ * @param artifactId - MCP artifactId
+ * @param candidateId - 候选 ID
+ * @param artifactType - MCP 类型
+ * @param mock - 数据质量标记
+ */
+function candidate(artifactId: string, candidateId: string, artifactType: string, mock = true) {
+  return {
+    artifactId,
+    candidateId,
+    artifactType,
+    summary: candidateId,
+    confidence: 70,
+    details: "详情",
+    dataQuality: { mock, inferred: true },
+  };
+}
+
+/**
+ * @returns HTTP 创建体
+ */
+function handoffBody() {
+  return {
+    preparationId: handoff.preparationId,
+    scenarioId: handoff.scenarioId,
+    querySnapshotId: handoff.querySnapshotId,
+    selectedAnomalyIds: handoff.selectedAnomalyIds,
+    source: { mock: handoff.sourceMock, system: handoff.sourceSystem, tool: "query_cloudmap_anomalies", datasetVersion: null },
+  };
+}
