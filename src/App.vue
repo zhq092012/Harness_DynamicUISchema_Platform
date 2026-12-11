@@ -1655,7 +1655,7 @@ const componentTypes = computed(() => {
       </section>
 
       <!-- 右侧工作区 -->
-      <AppWorkspaceRightRail v-if="generationMode !== 'cloudmap'" v-model:expanded="rightRailExpanded" v-model:active-panel="activeRightPanel"
+      <AppWorkspaceRightRail v-model:expanded="rightRailExpanded" v-model:active-panel="activeRightPanel"
         :panels="RIGHT_WORKSPACE_PANELS" :expand-locked="railsExpandLocked">
         <!-- Schema 面板 -->
         <template #schema>

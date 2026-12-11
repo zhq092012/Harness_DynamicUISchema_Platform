@@ -9,7 +9,9 @@ import {
   cloudMapCitation,
   cloudMapDraft,
   cloudMapSending,
+  cloudMapActiveTurnId,
   cloudMapTurns,
+  restoreCloudMapTurn,
   submitCloudMapDraft,
 } from "@/cloudmap/cloudMapAgentSession";
 import type { CloudMapSelectedContext } from "@/agent/types";
@@ -59,8 +61,10 @@ async function send(): Promise<void> {
   <section class="cm-chat" aria-label="云图问答">
     <p v-if="!props.conversationId" class="cm-chat__hint">先新建云图会话，再向调度 Agent 提问。</p>
     <ol v-else class="cm-chat__log">
-      <li v-for="row in renderedTurns" :key="row.turn.turnId">
-        <p class="cm-chat__ask">{{ row.turn.userMessage }}</p>
+      <li v-for="row in renderedTurns" :key="row.turn.turnId" :class="{ 'is-on': cloudMapActiveTurnId === row.turn.turnId }">
+        <button type="button" class="cm-chat__ask" @click="restoreCloudMapTurn(row.turn.turnId)">
+          {{ row.turn.userMessage }}
+        </button>
         <p v-if="row.turn.selectedContext" class="cm-chat__cite">引用：{{ row.turn.selectedContext.content.slice(0, 80) }}</p>
         <p class="cm-chat__meta">{{ row.turn.createdAt }} · {{ row.turn.status }}</p>
         <p v-if="row.turn.error" class="cm-chat__error">{{ row.turn.error }}</p>
@@ -135,9 +139,19 @@ async function send(): Promise<void> {
   flex-direction: column;
   gap: 8px;
 }
+.cm-chat__log li.is-on {
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--color-surface-muted);
+}
 .cm-chat__ask {
   margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
   font-weight: 650;
+  cursor: pointer;
 }
 .cm-chat__cite,
 .cm-chat__meta,

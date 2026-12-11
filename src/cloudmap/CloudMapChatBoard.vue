@@ -3,11 +3,11 @@
  * 云图问答的流程图和地图。
  * 节点来自已发生的轮次。只有回答里的坐标才上图。
  */
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import CloudMapMapView from "@/cloudmap/CloudMapMapView.vue";
 import { buildCloudMapChatGraph } from "@/cloudmap/cloudMapChatGraph";
 import { readCoordinatePairs } from "@/cloudmap/cloudMapTurnAdapter";
-import { cloudMapTurns } from "@/cloudmap/cloudMapAgentSession";
+import { cloudMapActiveTurnId, cloudMapTurns } from "@/cloudmap/cloudMapAgentSession";
 import type { FeatureCollection } from "geojson";
 
 const activeId = ref<string>("events");
@@ -23,6 +23,18 @@ const nodes = computed(() => buildCloudMapChatGraph(cloudMapTurns.value.map((tur
   assistantMessage: turn.assistantMessage,
   status: turn.status,
 }))));
+
+/**
+ * 监听被还原的轮次。
+ * 回调不返回清理函数。
+ * 作用：点左侧记录后，流程图切到这一轮对应的步骤。
+ */
+watch(cloudMapActiveTurnId, (turnId) => {
+  const node = nodes.value.find((item) => item.turnId === turnId);
+  if (node) {
+    activeId.value = node.id;
+  }
+});
 
 /**
  * 计算回答中的坐标点。

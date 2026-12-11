@@ -32,6 +32,8 @@ export const cloudMapTurns = ref<CloudMapAgentTurn[]>([]);
 export const cloudMapDraft = ref("");
 /** 下一轮要附带的引用。 */
 export const cloudMapCitation = ref<CloudMapSelectedContext | null>(null);
+/** 左侧点中要还原的轮次。 */
+export const cloudMapActiveTurnId = ref<string | null>(null);
 /** 正在发送，避免重复提交。 */
 export const cloudMapSending = ref(false);
 
@@ -42,7 +44,23 @@ export function resetCloudMapAgentSession(): void {
   cloudMapTurns.value = [];
   cloudMapDraft.value = "";
   cloudMapCitation.value = null;
+  cloudMapActiveTurnId.value = null;
   cloudMapSending.value = false;
+}
+
+/**
+ * 把某一轮的问题和当时的引用放回输入区。
+ *
+ * @param turnId - 要点开的轮次
+ */
+export function restoreCloudMapTurn(turnId: string): void {
+  const turn = cloudMapTurns.value.find((item) => item.turnId === turnId);
+  if (!turn || turn.status === "loading") {
+    return;
+  }
+  cloudMapActiveTurnId.value = turnId;
+  cloudMapDraft.value = turn.userMessage;
+  cloudMapCitation.value = turn.selectedContext;
 }
 
 /**
