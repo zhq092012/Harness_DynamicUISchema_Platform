@@ -13,6 +13,7 @@ import { dataSourceManifest } from "./dataSourceManifest.js";
 import { buildStaticDataSourceCatalog } from "../shared/agent/buildStaticDataSourceCatalog.ts";
 import { registerOfflineTileRoutes } from "./offlineTiles.js";
 import { registerWorldGeoJsonRoute } from "./worldGeo.js";
+import { registerCloudMapRoutes } from "./cloudmapProxy.js";
 
 loadLocalEnv();
 
@@ -111,6 +112,7 @@ app.get("/api/harness/components/time-slider", (_req: Request, res: Response) =>
 
 /** 注册数据路由 */
 registerDataRoutes(app);
+registerCloudMapRoutes(app);
 /** 注册代理路由 */
 registerAgentProxy(app);
 /** 注册会话路由 */

@@ -84,28 +84,39 @@ export function fingerprintFeatureCollection(
   return `${collection.features.length}:${parts.join(";")}`;
 }
 
-/** 每个地图当前高亮的卫星 id（null 表示无选中） */
-const selectedFeatureIdByMap = new WeakMap<Map, string | null>();
+/**
+ * 地图高亮。卫星页面传一个 id；云图传当前选中的 anomalyId 列表。
+ */
+export type BusinessFeatureSelection = string | readonly string[] | null;
+
+/** 每个地图当前高亮。null 表示无选中。 */
+const selectedFeatureIdByMap = new WeakMap<Map, BusinessFeatureSelection>();
 
 /**
  * 选中判断表达式。无选中时恒为 false，避免误高亮。
  *
- * @param selectedFeatureId - uiState.selectedSatelliteId
+ * @param selected - 一个 id、一组 id，或 null
  */
-function selectedFeatureMatch(selectedFeatureId: string | null): unknown[] {
-  if (!selectedFeatureId) return ["literal", false];
-  return ["==", ["get", "id"], selectedFeatureId];
+export function businessFeatureSelectedExpression(selected: BusinessFeatureSelection): unknown[] {
+  if (Array.isArray(selected)) {
+    if (selected.length === 0) {
+      return ["literal", false];
+    }
+    return ["in", ["get", "id"], ["literal", [...selected]]];
+  }
+  if (!selected) return ["literal", false];
+  return ["==", ["get", "id"], selected];
 }
 
 /**
  * 圆点样式：kind/status 区分颜色；selectedFeatureId 只加大半径和描边。
  *
- * @param selectedFeatureId - 当前选中卫星 id
+ * @param selectedFeatureId - 当前选中的业务 id
  */
 function buildCirclePaint(
-  selectedFeatureId: string | null,
+  selectedFeatureId: BusinessFeatureSelection,
 ): NonNullable<CircleLayerSpecification["paint"]> {
-  const selected = selectedFeatureMatch(selectedFeatureId);
+  const selected = businessFeatureSelectedExpression(selectedFeatureId);
   return {
     "circle-radius": ["case", selected, 12, 7],
     "circle-stroke-width": ["case", selected, 3, 1.5],
@@ -123,11 +134,11 @@ function buildCirclePaint(
  * 用 Paint 表达式更新选中高亮，不调用 setData、不重建 Source。
  *
  * @param map - MapLibre 地图
- * @param selectedFeatureId - 选中卫星 id；null 恢复普通样式
+ * @param selectedFeatureId - 选中 id；null 或空数组恢复普通样式
  */
 export function syncBusinessPointSelection(
   map: Map,
-  selectedFeatureId: string | null,
+  selectedFeatureId: BusinessFeatureSelection,
 ): void {
   selectedFeatureIdByMap.set(map, selectedFeatureId);
   if (!map.getLayer(BUSINESS_POINT_LAYER_ID)) return;

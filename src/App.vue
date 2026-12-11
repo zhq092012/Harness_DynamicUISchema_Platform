@@ -43,6 +43,7 @@ import {
   GENERATION_MODES,// 生成模式列表
 } from "@/agent/generationMode";
 import { shouldUseBaselineForAgentSchemaCommit } from "@/agent/uiSchemaGoalMode";
+import CloudMapWorkspace from "@/cloudmap/CloudMapWorkspace.vue";
 
 /** Agent 类型 */
 import type {
@@ -223,6 +224,8 @@ function generationModeLabel(mode: GenerationMode): string {
       return "报告";
     case "assistant-chat":
       return "普通对话";
+    case "cloudmap":
+      return "云图分析";
     default: {
       const _exhaustive: never = mode;
       return _exhaustive;
@@ -1026,6 +1029,11 @@ function rememberAgentTurn(conversationId: string, question: string, answer: str
 }
 
 async function onGenerateFromNaturalLanguage(): Promise<void> {
+  if (generationMode.value === "cloudmap") {
+    agentStatusMessage.value = "云图分析使用中间工作区查询异常，不生成页面 Schema";
+    generateStatus.value = "error";
+    return;
+  }
   // 获取自然语言输入
   const message = naturalLanguageInput.value.trim();
   if (!message) {
@@ -1573,7 +1581,7 @@ const componentTypes = computed(() => {
           placeholder="例如：在现有页面增加一张异常卫星指标卡…" />
         <div class="app__actions app__actions--primary">
           <button type="button" class="app__btn app__btn--primary"
-            :disabled="generateStatus === 'loading' || !harnessConversationId" @click="onGenerateFromNaturalLanguage">
+            :disabled="generateStatus === 'loading' || !harnessConversationId || generationMode === 'cloudmap'" @click="onGenerateFromNaturalLanguage">
             Agent 生成
           </button>
           <button type="button" class="app__btn" :disabled="!harnessConversationId"
@@ -1596,6 +1604,8 @@ const componentTypes = computed(() => {
         </div>
         <!-- 预览内容区：Preview Shell 统一容器，内部分支仅切换渲染器 -->
         <div class="app__preview-body">
+          <CloudMapWorkspace v-if="generationMode === 'cloudmap'" />
+          <template v-else>
           <!-- 预览内容区：Preview Shell 统一容器，内部分支仅切换渲染器 -->
           <PreviewShell>
             <!-- 如果渲染产物为业务报告且有报告文档，则渲染报告 -->
@@ -1614,6 +1624,7 @@ const componentTypes = computed(() => {
             <!-- 如果渲染产物为 UI Schema 且 Schema 不存在，则显示错误信息 -->
             <p v-else class="app__empty">请输入合法 Schema 后点击「重新校验并渲染」</p>
           </PreviewShell>
+          </template>
         </div>
       </section>
 

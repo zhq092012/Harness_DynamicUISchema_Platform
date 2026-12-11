@@ -266,7 +266,7 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     res.status(400).json({
       conversationId,
       error:
-        "generationMode 非法，允许：data-dashboard | situation-dashboard | report | assistant-chat",
+        "generationMode 非法，允许：data-dashboard | situation-dashboard | report | assistant-chat | cloudmap",
       currentSchemaForwarded: false,
     });
     return;

@@ -1,6 +1,10 @@
 import type { FeatureCollection } from "geojson";
 import type { LineLayerSpecification, Map } from "maplibre-gl";
-import { BUSINESS_POINT_LAYER_ID } from "@/services/mapBusinessPointLayers";
+import {
+  BUSINESS_POINT_LAYER_ID,
+  businessFeatureSelectedExpression,
+  type BusinessFeatureSelection,
+} from "./mapBusinessPointLayers.ts";
 
 /** 卫星轨迹 GeoJSON Source id */
 export const BUSINESS_TRACKS_SOURCE_ID = "business-tracks";
@@ -94,28 +98,18 @@ export function fingerprintTrackCollection(collection: FeatureCollection): strin
   return `${collection.features.length}:${parts.join(";")}`;
 }
 
-/** 每个地图当前高亮的卫星 id（null 表示无选中） */
-const selectedFeatureIdByMap = new WeakMap<Map, string | null>();
-
-/**
- * 选中判断表达式。无选中时恒为 false。
- *
- * @param selectedFeatureId - uiState.selectedSatelliteId
- */
-function selectedFeatureMatch(selectedFeatureId: string | null): unknown[] {
-  if (!selectedFeatureId) return ["literal", false];
-  return ["==", ["get", "id"], selectedFeatureId];
-}
+/** 每个地图当前高亮。null 表示无选中。 */
+const selectedFeatureIdByMap = new WeakMap<Map, BusinessFeatureSelection>();
 
 /**
  * 轨迹线 paint：普通态细且半透明；选中态加粗高亮。
  *
- * @param selectedFeatureId - 当前选中卫星业务 id
+ * @param selectedFeatureId - 当前选中的业务 id
  */
 function buildTrackLinePaint(
-  selectedFeatureId: string | null,
+  selectedFeatureId: BusinessFeatureSelection,
 ): NonNullable<LineLayerSpecification["paint"]> {
-  const selected = selectedFeatureMatch(selectedFeatureId);
+  const selected = businessFeatureSelectedExpression(selectedFeatureId);
   return {
     "line-color": ["case", selected, "#f59e0b", "rgba(59, 130, 246, 0.55)"],
     "line-width": ["case", selected, 4, 2],
@@ -127,11 +121,11 @@ function buildTrackLinePaint(
  * 用 Paint 表达式更新轨迹选中高亮，不调用 setData。
  *
  * @param map - MapLibre 地图
- * @param selectedFeatureId - 选中卫星 id；null 恢复普通样式
+ * @param selectedFeatureId - 选中 id；null 或空数组恢复普通样式
  */
 export function syncBusinessTrackSelection(
   map: Map,
-  selectedFeatureId: string | null,
+  selectedFeatureId: BusinessFeatureSelection,
 ): void {
   selectedFeatureIdByMap.set(map, selectedFeatureId);
   if (!map.getLayer(BUSINESS_TRACK_LAYER_ID)) return;

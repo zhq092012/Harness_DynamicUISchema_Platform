@@ -4,17 +4,24 @@ import { shouldPreferBusinessReportIntent } from "../../src/schema/reportIntent.
  * 业务侧生成模式（与最终产物类型 HarnessArtifactType 不同）。
  */
 export type GenerationMode =
-  | "data-dashboard"// 数据仪表盘
-  | "situation-dashboard"// 态势仪表盘
-  | "report"// 报告
-  | "assistant-chat";// 普通对话
+  /** 数据中台大屏，产物是 UI Schema。 */
+  | "data-dashboard"
+  /** 卫星态势大屏，产物是 UI Schema。与云图场景分开。 */
+  | "situation-dashboard"
+  /** 业务报告，产物是 ReportDocument。 */
+  | "report"
+  /** 普通对话，产物是 assistant-message。 */
+  | "assistant-chat"
+  /** 云图分析准备态。不走页面 Schema，也不按关键词自动进入。 */
+  | "cloudmap";
 
 /** 合法 GenerationMode 取值集合。 */
 export const GENERATION_MODES: readonly GenerationMode[] = [
-  "data-dashboard",// 数据仪表盘
-  "situation-dashboard",// 态势仪表盘
-  "report",// 报告
-  "assistant-chat",// 普通对话
+  "data-dashboard",
+  "situation-dashboard",
+  "report",
+  "assistant-chat",
+  "cloudmap",
 ] as const;
 
 /**
@@ -107,7 +114,8 @@ export function resolvePreferBusinessReport(options: {
   if (
     options.generationMode === "data-dashboard" ||
     options.generationMode === "situation-dashboard" ||
-    options.generationMode === "assistant-chat"
+    options.generationMode === "assistant-chat" ||
+    options.generationMode === "cloudmap"
   ) {
     return false;
   }

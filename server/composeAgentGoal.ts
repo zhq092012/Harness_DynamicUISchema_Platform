@@ -174,6 +174,12 @@ function buildGenerationModePageHints(
       "完整回答写入 Harness 的 final 或 final_answer 字符串字段，不要依赖未闭合 JSON 代码块。",
     ];
   }
+  if (mode === "cloudmap") {
+    return [
+      "本次为云图场景（cloudmap），不是态势监控大屏，也不生成 UI Schema 或 ReportDocument。",
+      "异常筛选由云图工作区调用 query_cloudmap_anomalies。本轮不要代替用户确认异常，也不要进入意图、蓝方、红方或风险评估。",
+    ];
+  }
   if (mode === "situation-dashboard") {
     return [
       "本次为态势监控大屏（situation-dashboard）：必须组合 satellite-situation-design Skill。",

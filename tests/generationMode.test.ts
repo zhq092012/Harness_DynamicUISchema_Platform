@@ -21,6 +21,7 @@ test("parseGenerationMode 接受合法值含 assistant-chat", () => {
   assert.equal(parseGenerationMode(" data-dashboard "), "data-dashboard");
   assert.equal(parseGenerationMode("situation-dashboard"), "situation-dashboard");
   assert.equal(parseGenerationMode("assistant-chat"), "assistant-chat");
+  assert.equal(parseGenerationMode("cloudmap"), "cloudmap");
   assert.equal(parseGenerationMode("invalid"), undefined);
 });
 
@@ -28,6 +29,7 @@ test("inferGenerationModeFromMessage 区分大屏与报告", () => {
   assert.equal(inferGenerationModeFromMessage("生成监控大屏"), "data-dashboard");
   assert.equal(inferGenerationModeFromMessage("写一份卫星态势报告"), "report");
   assert.equal(inferGenerationModeFromMessage("地图上显示轨迹并播放"), "situation-dashboard");
+  assert.equal(inferGenerationModeFromMessage("进入云图分析异常"), undefined);
 });
 
 test("resolvePreferBusinessReport 显式 report 覆盖普通建站文案", () => {
@@ -99,6 +101,17 @@ test("页面增量修改在显式 data-dashboard 下仍使用 CURRENT_UI_SCHEMA 
   assert.ok(goal.includes(CURRENT_SCHEMA_DATA_END));
   assert.ok(!goal.includes(REPORT_SESSION_CONTEXT_BEGIN));
   assert.ok(!goal.includes(REPORT_SESSION_CONTEXT_END));
+});
+
+test("显式 cloudmap 不走态势大屏或报告", () => {
+  assert.equal(
+    resolvePreferBusinessReport({ generationMode: "cloudmap", message: "生成卫星态势报告" }),
+    false,
+  );
+  const goal = composeHarnessGoal("查询云图异常", null, { generationMode: "cloudmap" });
+  assert.match(goal, /<<<HARNESS_GENERATION_MODE:cloudmap>>>/);
+  assert.doesNotMatch(goal, /satellite-situation-design/);
+  assert.ok(!goal.includes(HARNESS_ARTIFACT_MODE_REPORT));
 });
 
 test("产物类型：UI Schema 根为 ui-schema，ReportDocument 为 business-report", () => {

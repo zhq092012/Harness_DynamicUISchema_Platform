@@ -35,6 +35,7 @@ import {
   type BusinessPointStyleProps,
 } from "@/services/mapBusinessPointLayers";
 import {
+  BUSINESS_TRACK_LAYER_ID,
   clearBusinessTrackLayerState,
   EMPTY_TRACK_COLLECTION,
   normalizeBusinessTrackGeoJson,
@@ -114,6 +115,10 @@ export interface Map2DProps {
   showPointLabels?: boolean;
   /** 当前选中卫星 id，由 uiState.selectedSatelliteId 绑定注入 */
   selectedFeatureId?: string | null;
+  /** 云图多选高亮。传入后优先于 selectedFeatureId。 */
+  selectedFeatureIds?: string[];
+  /** 为 true 时，带 id 的业务点和轨迹都可以点击，不只限 kind=satellite。 */
+  enableBusinessFeatureClick?: boolean;
   /** 监视区域 GeoJSON（Polygon / MultiPolygon） */
   regions?: FeatureCollection;
   /** 是否显示区域填充与边界 */
@@ -142,6 +147,7 @@ const props = withDefaults(defineProps<Map2DProps>(), {
   showBusinessPoints: true,
   showPointLabels: true,
   selectedFeatureId: null,
+  enableBusinessFeatureClick: false,
   regions: () => EMPTY_REGION_COLLECTION,
   showRegions: false,
   showRegionLabels: true,
@@ -153,7 +159,7 @@ const emit = defineEmits<{
    * 点击卫星业务点。地面站与空白区域不触发。
    * 组件不修改 uiState，由 Schema events 交给 EventEngine。
    */
-  "feature-click": [payload: { id: string; kind: "satellite" }];
+  "feature-click": [payload: { id: string; kind: "satellite" | "business" }];
   /**
    * 点击监视区域（Polygon / MultiPolygon）。
    */
@@ -323,7 +329,7 @@ function queueBusinessRegionCommit(map: Map): void {
 
 function queueBusinessTrackCommit(map: Map): void {
   const payload = businessTrackPayload.value;
-  syncBusinessTrackSelection(map, props.selectedFeatureId ?? null);
+  syncBusinessTrackSelection(map, currentFeatureSelection());
   requestBusinessTrackSync(map, payload.collection, payload.style);
 }
 
@@ -339,7 +345,7 @@ function queueBusinessPointCommit(map: Map): void {
   if (sat001 && Array.isArray(sat001.coordinates)) {
     mapStatus.value = `业务点同步 SAT-001 [${sat001.coordinates[0]}, ${sat001.coordinates[1]}] ${String(sat001.status ?? "")}`;
   }
-  syncBusinessPointSelection(map, props.selectedFeatureId ?? null);
+  syncBusinessPointSelection(map, currentFeatureSelection());
   requestBusinessPointSync(map, payload.collection, payload.style);
   bindBusinessPointPointer(map);
 }
@@ -348,10 +354,21 @@ function queueBusinessPointCommit(map: Map): void {
 const MAP_POINTER_QUERY_LAYERS = [
   BUSINESS_POINT_LAYER_ID,
   BUSINESS_POINT_LABEL_LAYER_ID,
+  BUSINESS_TRACK_LAYER_ID,
   BUSINESS_REGION_FILL_LAYER_ID,
   BUSINESS_REGION_LINE_LAYER_ID,
   BUSINESS_REGION_LABEL_LAYER_ID,
 ] as const;
+
+/**
+ * 当前高亮。云图传入 selectedFeatureIds 时用这组 anomalyId。
+ */
+function currentFeatureSelection(): string | readonly string[] | null {
+  if (props.selectedFeatureIds) {
+    return props.selectedFeatureIds;
+  }
+  return props.selectedFeatureId ?? null;
+}
 
 /**
  * 判断是否为可点击的卫星点（地面站会挡住区域，需跳过并落到区域）。
@@ -396,6 +413,16 @@ function onMapBusinessPointerClick(event: MapMouseEvent): void {
 
   const features = map.queryRenderedFeatures(event.point, { layers: [...layerIds] });
   if (features.length === 0) return;
+
+  if (props.enableBusinessFeatureClick) {
+    for (const feature of features) {
+      const id = feature.properties?.id;
+      if (typeof id === "string" && id.length > 0) {
+        emit("feature-click", { id, kind: "business" });
+        return;
+      }
+    }
+  }
 
   for (const feature of features) {
     if (isSatellitePointFeature(feature)) {
@@ -828,12 +855,13 @@ watch(businessPointStyle, (style) => {
 });
 
 watch(
-  () => props.selectedFeatureId,
-  (selectedFeatureId) => {
+  () => [props.selectedFeatureId, props.selectedFeatureIds?.join("|")] as const,
+  () => {
     const map = mapInstance.value;
     if (!map) return;
-    syncBusinessPointSelection(map, selectedFeatureId ?? null);
-    syncBusinessTrackSelection(map, selectedFeatureId ?? null);
+    const selected = currentFeatureSelection();
+    syncBusinessPointSelection(map, selected);
+    syncBusinessTrackSelection(map, selected);
   },
 );
 

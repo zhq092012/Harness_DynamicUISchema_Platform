@@ -25,6 +25,10 @@ export default defineConfig({
         target: "http://127.0.0.1:3001",
         changeOrigin: true,
       },
+      "/api/cloudmap": {
+        target: "http://127.0.0.1:3001",
+        changeOrigin: true,
+      },
       "/offline_tiles": {
         target: "http://127.0.0.1:3001",
         changeOrigin: true,
@@ -50,6 +54,10 @@ export default defineConfig({
         changeOrigin: true,
       },
       "/api/harness": {
+        target: "http://127.0.0.1:3001",
+        changeOrigin: true,
+      },
+      "/api/cloudmap": {
         target: "http://127.0.0.1:3001",
         changeOrigin: true,
       },
