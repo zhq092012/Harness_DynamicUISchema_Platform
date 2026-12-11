@@ -3,7 +3,7 @@
  * 云图分析工作区。
  * 阶段概览固定在上方，详情在内部滚动。状态以服务端 Run 为准。
  */
-import { computed, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import {
   createCloudMapWorkflowRun,
   executeCloudMapWorkflowStage,
@@ -44,6 +44,14 @@ const errorText = ref<string | null>(null);
 const busy = ref(false);
 /** 展开原始 JSON 的 Artifact。 */
 const openRaw = ref<string | null>(null);
+/** 组件仍挂载时才接收请求结果。 */
+let mounted = true;
+/** 最新一次恢复。更早的恢复结果不再写回界面。 */
+let restoreToken = 0;
+
+onUnmounted(() => {
+  mounted = false;
+});
 
 /**
  * 监听确认快照。
@@ -114,6 +122,10 @@ async function createRun(): Promise<void> {
   errorText.value = null;
   try {
     const run = await createCloudMapWorkflowRun(props.handoff);
+    if (!mounted || (bundle.value && bundle.value.run.runId !== run.runId)) {
+      await refreshRuns();
+      return;
+    }
     bundle.value = await loadCloudMapWorkflowRun(run.runId);
     await refreshRuns();
   } catch (error) {
@@ -127,14 +139,23 @@ async function createRun(): Promise<void> {
  * @param runId - 要恢复的 Run
  */
 async function restore(runId: string): Promise<void> {
+  const token = ++restoreToken;
   busy.value = true;
   errorText.value = null;
   try {
-    bundle.value = await loadCloudMapWorkflowRun(runId);
+    const loaded = await loadCloudMapWorkflowRun(runId);
+    if (!mounted || token !== restoreToken) {
+      return;
+    }
+    bundle.value = loaded;
   } catch (error) {
-    errorText.value = error instanceof Error ? error.message : "恢复 Workflow 失败";
+    if (mounted && token === restoreToken) {
+      errorText.value = error instanceof Error ? error.message : "恢复 Workflow 失败";
+    }
   } finally {
-    busy.value = false;
+    if (token === restoreToken) {
+      busy.value = false;
+    }
   }
 }
 
@@ -150,12 +171,18 @@ async function runStage(retry: boolean): Promise<void> {
   busy.value = true;
   errorText.value = null;
   try {
-    bundle.value = retry
+    const loaded = retry
       ? await retryCloudMapWorkflowStage(runId, stage)
       : await executeCloudMapWorkflowStage(runId, stage);
+    if (!mounted || bundle.value?.run.runId !== runId) {
+      return;
+    }
+    bundle.value = loaded;
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : "阶段执行失败";
-    bundle.value = await loadCloudMapWorkflowRun(runId);
+    if (mounted && bundle.value?.run.runId === runId) {
+      bundle.value = await loadCloudMapWorkflowRun(runId);
+    }
   } finally {
     busy.value = false;
   }
@@ -172,7 +199,11 @@ async function choose(artifactId: string): Promise<void> {
   busy.value = true;
   errorText.value = null;
   try {
-    bundle.value = await selectCloudMapWorkflowCandidate(runId, artifactId);
+    const loaded = await selectCloudMapWorkflowCandidate(runId, artifactId);
+    if (!mounted || bundle.value?.run.runId !== runId) {
+      return;
+    }
+    bundle.value = loaded;
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : "选择失败";
   } finally {

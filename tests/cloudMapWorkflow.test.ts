@@ -2,14 +2,15 @@
  * 云图 Workflow：Run、Step、Artifact、Selection 和阶段推进。
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import express from "express";
 import { createServer } from "node:http";
-import { FileWorkflowRepository, MemoryWorkflowRepository } from "../server/cloudmap/workflowRepository.ts";
-import { WorkflowRuleError, WorkflowService } from "../server/cloudmap/workflowService.ts";
+import { FileWorkflowRepository, MemoryWorkflowRepository, type WorkflowRepository } from "../server/cloudmap/workflowRepository.ts";
+import { emptyWorkflowDatabase, type WorkflowDatabase } from "../server/cloudmap/workflowModel.ts";
+import { canApplyStageResult, WorkflowRuleError, WorkflowService } from "../server/cloudmap/workflowService.ts";
 import { registerCloudMapWorkflowRoutes } from "../server/cloudmapWorkflowRoutes.ts";
 import type { WorkflowRunCreateInput } from "../server/cloudmap/workflowModel.ts";
 
@@ -264,6 +265,49 @@ test("没有红方选择时不能评估；成功后完成 Run，并在上游变�
   assert.equal((await service.getRun(run.runId)).status, "ACTIVE");
 });
 
+test("两个 Run 并行创建都保留，相同候选不会串 Run，重复选择不取消下游", async () => {
+  const repository = new DelayRepository();
+  const service = new WorkflowService(repository, async () => envelope([
+    candidate("art_shared", "cand_shared", "INTENT", true),
+  ]));
+  const [runA, runB] = await Promise.all([
+    service.createRun(handoff),
+    service.createRun({ ...handoff, preparationId: "prep_b", querySnapshotId: "qs_b", selectedAnomalyIds: ["anom_evt_701"] }),
+  ]);
+  assert.notEqual(runA.runId, runB.runId);
+  assert.equal((await service.listRuns()).length, 2);
+  await service.executeStage(runA.runId, "INTENT_ANALYSIS");
+  await service.executeStage(runB.runId, "INTENT_ANALYSIS");
+  await service.selectCandidate(runA.runId, "art_shared");
+  await service.selectCandidate(runB.runId, "art_shared");
+  const selectionsA = await service.getRunSelections(runA.runId);
+  const selectionsB = await service.getRunSelections(runB.runId);
+  assert.equal(selectionsA.length, 1);
+  assert.equal(selectionsB.length, 1);
+  assert.notEqual(selectionsA[0]?.selectionId, selectionsB[0]?.selectionId);
+  await service.selectCandidate(runA.runId, "art_shared");
+  assert.equal((await service.getRunSelections(runA.runId)).length, 1);
+  assert.equal((await service.getRun(runB.runId)).currentStage, "BLUE_PLAN");
+  assert.equal((await service.getRunSelections(runB.runId)).every((item) => item.runId === runB.runId), true);
+});
+
+test("过期的工具结果不能覆盖已取消的 Step，损坏文件不能当成空库", async () => {
+  assert.equal(canApplyStageResult({ status: "RUNNING", attempt: 2 } as never, 2), true);
+  assert.equal(canApplyStageResult({ status: "CANCELLED", attempt: 2 } as never, 2), false);
+  const repository = new CancelOnFirstSaveRepository();
+  const service = new WorkflowService(repository, async () => envelope([
+    candidate("art_late", "cand_late", "INTENT", true),
+  ]));
+  const run = await service.createRun(handoff);
+  const executed = await service.executeStage(run.runId, "INTENT_ANALYSIS");
+  assert.equal(executed.step.status, "CANCELLED");
+  assert.equal((await service.getRunArtifacts(run.runId)).some((item) => item.artifactId === "art_late"), false);
+  const directory = mkdtempSync(path.join(tmpdir(), "cloudmap-broken-"));
+  const file = path.join(directory, "store.json");
+  writeFileSync(file, "{\"runs\":[]}", "utf8");
+  await assert.rejects(() => new FileWorkflowRepository(file).load(), /结构不完整/);
+});
+
 test("分析工作区在自身容器内滚动，不改全局页面滚动", () => {
   const panel = readFileSync(new URL("../src/cloudmap/CloudMapWorkflowPanel.vue", import.meta.url), "utf8");
   const workspace = readFileSync(new URL("../src/cloudmap/CloudMapWorkspace.vue", import.meta.url), "utf8");
@@ -364,6 +408,38 @@ function assessment(artifactId: string, mock: boolean) {
 /**
  * @returns HTTP 创建体
  */
+class DelayRepository implements WorkflowRepository {
+  private database: WorkflowDatabase = emptyWorkflowDatabase();
+
+  async load(): Promise<WorkflowDatabase> {
+    return structuredClone(this.database);
+  }
+
+  async save(database: WorkflowDatabase): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    this.database = structuredClone(database);
+  }
+}
+
+class CancelOnFirstSaveRepository implements WorkflowRepository {
+  private database: WorkflowDatabase = emptyWorkflowDatabase();
+
+  async load(): Promise<WorkflowDatabase> {
+    return structuredClone(this.database);
+  }
+
+  async save(database: WorkflowDatabase): Promise<void> {
+    const copy = structuredClone(database);
+    const running = copy.steps.find((step) => step.status === "RUNNING");
+    if (running) {
+      running.priorStatus = "RUNNING";
+      running.status = "CANCELLED";
+      running.error = "上游选择已变化";
+    }
+    this.database = copy;
+  }
+}
+
 function handoffBody() {
   return {
     preparationId: handoff.preparationId,
