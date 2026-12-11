@@ -5,6 +5,9 @@
  */
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useFullscreenPanel } from "@/composables/useFullscreenPanel";
+import ReportRenderer from "@/runtime/ReportRenderer.vue";
+import { buildCloudMapAssessmentReport } from "@/cloudmap/cloudMapAssessmentReport";
+import { readCloudMapCandidateCard, sortCloudMapCandidateCards, type CloudMapCandidateCard } from "@/cloudmap/cloudMapCandidateView";
 import {
   buildCloudMapWorkflowGraph,
   nextWorkflowStage,
@@ -44,10 +47,11 @@ const { isFullscreen, toggleFullscreen } = useFullscreenPanel(rootRef);
 const runs = ref<CloudMapWorkflowRun[]>([]);
 const bundle = ref<CloudMapWorkflowBundle | null>(null);
 const activeStage = ref<CloudMapGraphStage>("SNAPSHOT");
-const view = ref<"graph" | "map">("graph");
+const view = ref<"graph" | "map" | "report">("graph");
 const errorText = ref<string | null>(null);
 const busy = ref(false);
 const openRaw = ref<string | null>(null);
+const openPruned = ref<string[]>([]);
 const candidateQuery = ref("");
 const scale = ref(1);
 let mounted = true;
@@ -106,20 +110,60 @@ const activeArtifacts = computed(() => artifactsFor(activeStage.value, "ACTIVE")
 const historyArtifacts = computed(() => artifactsFor(activeStage.value, "SUPERSEDED"));
 
 /**
+ * 计算当前 Run 里仍有效的风险评估产物。
+ * 返回最后一条 ACTIVE 的 RISK_ASSESSMENT；没有时为 null。
+ * 作用：报告页签只在评估已经生成后出现。
+ */
+const assessmentArtifact = computed(() => {
+  const items = bundle.value?.artifacts.filter((artifact) => artifact.stage === "RISK_ASSESSMENT" && artifact.recordStatus === "ACTIVE") ?? [];
+  const latest = items[items.length - 1];
+  return latest ? latest : null;
+});
+
+/**
+ * 计算评估报告文档。
+ * 返回可渲染的 ReportDocument，或说明缺少哪些字段。没有评估产物时为 null。
+ * 作用：报告页使用业务报告渲染器，不把评估原文当作唯一展示。
+ */
+const reportResult = computed(() => {
+  const artifact = assessmentArtifact.value;
+  return artifact ? buildCloudMapAssessmentReport(artifact) : null;
+});
+
+/**
+ * 监听有效评估产物。
+ * 回调不返回清理函数。
+ * 作用：当前 Run 没有评估结果时，从报告页回到流程图。
+ */
+watch(assessmentArtifact, (artifact) => {
+  if (!artifact && view.value === "report") {
+    view.value = "graph";
+  }
+});
+
+/**
  * 计算搜索后的有效候选。
  * 返回匹配摘要、详情或 ID 的产物。
  * 作用：候选较多时缩小列表。
  */
-const visibleArtifacts = computed(() => {
+/**
+ * 计算按 candidateId 排序后的候选卡。
+ * 返回匹配搜索词的卡片。搜索为空时返回全部。
+ * 作用：列表顺序与 MCP 一致，推荐标记不改变顺序。
+ */
+const visibleCards = computed(() => {
   const query = candidateQuery.value.trim().toLowerCase();
-  if (!query) {
-    return activeArtifacts.value;
-  }
-  return activeArtifacts.value.filter((artifact) => {
-    const summary = textOf(artifact.payload, "summary").toLowerCase();
-    const details = textOf(artifact.payload, "details").toLowerCase();
-    return summary.includes(query) || details.includes(query) || (artifact.candidateId ?? "").toLowerCase().includes(query);
-  });
+  const rows = activeArtifacts.value.map((artifact) => ({
+    artifact,
+    card: readCloudMapCandidateCard(artifact),
+  }));
+  const matched = query
+    ? rows.filter((row) =>
+        row.card.summary.toLowerCase().includes(query)
+        || row.card.details.toLowerCase().includes(query)
+        || (row.card.candidateId ?? "").toLowerCase().includes(query))
+    : rows;
+  return sortCloudMapCandidateCards(matched.map((row) => ({ ...row, candidateId: row.card.candidateId, artifactId: row.artifact.artifactId })));
 });
 
 /**
@@ -282,17 +326,67 @@ function isStage(value: string | undefined): value is CloudMapGraphStage {
  * @param payload - Artifact 原文
  * @param key - 字段
  */
-function textOf(payload: Record<string, unknown>, key: string): string {
-  const value = payload[key];
-  return typeof value === "string" ? value : "";
+/**
+ * 剪枝候选默认收起全文，仍留在列表里。
+ *
+ * @param card - 候选卡
+ */
+function detailsVisible(card: CloudMapCandidateCard): boolean {
+  return !card.pruned || openPruned.value.includes(card.artifactId);
 }
 
 /**
- * @param payload - Artifact 原文
+ * @param artifactId - 剪枝候选
  */
-function numberOf(payload: Record<string, unknown>, key: string): number | null {
+function togglePruned(artifactId: string): void {
+  openPruned.value = openPruned.value.includes(artifactId)
+    ? openPruned.value.filter((id) => id !== artifactId)
+    : [...openPruned.value, artifactId];
+}
+
+/**
+ * @param stage - 当前阶段
+ * @param count - 有效产物数量
+ * @param selected - 是否已有当前选择
+ */
+function stageHint(stage: string, count: number, selected: boolean): string {
+  if (count === 0) {
+    return "这一步没有候选。空结果是正常返回，不是失败。";
+  }
+  if (selected) {
+    return "";
+  }
+  if (stage === "INTENT_ANALYSIS") {
+    return "请选择一个意图。服务不会自动生成蓝方方案。";
+  }
+  if (stage === "BLUE_PLAN") {
+    return "请选择一个蓝方方案。服务不会自动生成红方方案。";
+  }
+  if (stage === "RED_PLAN") {
+    return "请选择一个红方方案。推荐标记不是已经选中。只有夹具里存在的选择链才能评估。";
+  }
+  if (stage === "RISK_ASSESSMENT") {
+    return "评估已返回。报告由本页根据评估字段生成，MCP 不提供报告文件。";
+  }
+  return "";
+}
+
+/**
+ * @param message - 阶段错误原文
+ */
+function explainStageError(message: string): string {
+  if (message.includes("SELECTION_CHAIN_MISMATCH")) {
+    return `${message}。蓝方必须属于所选意图，红方必须属于所选蓝方。`;
+  }
+  if (message.includes("No mock risk assessment")) {
+    return `${message}。这条选择链没有评估，不能改显示另一条评估。`;
+  }
+  return message;
+}
+
+function textOf(payload: Record<string, unknown>, key: string): string {
   const value = payload[key];
-  return typeof value === "number" ? value : null;
+  return typeof value === "string" ? value : "";
 }
 
 /**
@@ -320,7 +414,6 @@ function zoom(delta: number): void {
       </div>
       <div class="bench__actions">
         <button type="button" @click="emit('back')">返回异常查询</button>
-        <button type="button" :disabled="!props.handoff || busy" @click="createRun">创建流程</button>
         <label>
           Run
           <select :value="bundle?.run.runId ?? ''" @change="restore(($event.target as HTMLSelectElement).value)">
@@ -328,12 +421,16 @@ function zoom(delta: number): void {
             <option v-for="run in runs" :key="run.runId" :value="run.runId">{{ run.currentStage }} · {{ run.runId.slice(0, 8) }}</option>
           </select>
         </label>
-        <button type="button" :class="{ 'is-on': view === 'graph' }" @click="view = 'graph'">流程</button>
-        <button type="button" :class="{ 'is-on': view === 'map' }" @click="view = 'map'">地图</button>
+        <div class="bench__tabs">
+          <button type="button" :class="{ 'is-on': view === 'graph' }" @click="view = 'graph'">流程</button>
+          <button type="button" :class="{ 'is-on': view === 'map' }" @click="view = 'map'">地图</button>
+          <button v-if="assessmentArtifact" type="button" :class="{ 'is-on': view === 'report' }" @click="view = 'report'">报告</button>
+        </div>
+        <button v-if="view === 'graph'" type="button" class="bench__create" :disabled="!props.handoff || busy" @click="createRun">创建流程</button>
         <button type="button" @click="toggleFullscreen">{{ isFullscreen ? "退出全屏" : "全屏" }}</button>
       </div>
     </header>
-    <div class="bench__body">
+    <div class="bench__body" :class="{ 'is-report': view === 'report' }">
       <div v-show="view === 'graph'" class="bench__canvas">
         <div class="bench__zoom">
           <button type="button" @click="zoom(-0.1)">缩小</button>
@@ -361,7 +458,11 @@ function zoom(delta: number): void {
       <div v-show="view === 'map'" class="bench__canvas">
         <slot name="map" />
       </div>
-      <aside class="bench__inspector flow__scroll">
+      <div v-if="assessmentArtifact" v-show="view === 'report'" class="bench__canvas bench__report">
+        <p v-if="reportResult && !reportResult.ok" class="bench__error">{{ reportResult.message }}</p>
+        <ReportRenderer v-else-if="reportResult && reportResult.ok" :document="reportResult.document" />
+      </div>
+      <aside v-show="view !== 'report'" class="bench__inspector flow__scroll">
         <p v-if="errorText" class="bench__error">{{ errorText }}</p>
         <p v-if="busy">正在按服务端状态执行，请等待本次请求结束。</p>
         <template v-if="activeNode && bundle">
@@ -369,7 +470,7 @@ function zoom(delta: number): void {
           <p>{{ activeNode.status }}<span v-if="activeNode.stepId"> · {{ activeNode.stepId }}</span></p>
           <p>Run {{ bundle.run.runId }}</p>
           <p>输入：{{ activeNode.inputSummary }}</p>
-          <p v-if="activeNode.error">{{ activeNode.error }}</p>
+          <p v-if="activeNode.error">{{ explainStageError(activeNode.error) }}</p>
           <div class="bench__ops">
             <button v-if="activeStage !== 'SNAPSHOT'" type="button" :disabled="busy" @click="runStage(activeStage, false)">执行</button>
             <button v-if="activeNode.status === 'FAILED'" type="button" :disabled="busy" @click="runStage(activeStage, true)">重试</button>
@@ -378,18 +479,45 @@ function zoom(delta: number): void {
             筛选候选
             <input v-model="candidateQuery" type="search" />
           </label>
-          <p>有效结果 {{ activeArtifacts.length }} 条<span v-if="historyArtifacts.length">，失效历史 {{ historyArtifacts.length }} 条</span></p>
-          <article v-for="artifact in visibleArtifacts" :key="artifact.artifactId" class="bench__card" :class="{ 'is-on': activeNode.selectionId === artifact.candidateId }">
-            <h4>{{ textOf(artifact.payload, "summary") || artifact.candidateId || artifact.artifactId }}</h4>
-            <p>{{ artifact.candidateId || artifact.artifactId }}</p>
-            <p v-if="textOf(artifact.payload, 'details')">{{ textOf(artifact.payload, "details") }}</p>
-            <p v-if="numberOf(artifact.payload, 'confidence') !== null">置信度 {{ numberOf(artifact.payload, "confidence") }}</p>
-            <p>{{ artifact.dataQuality.mock ? "模拟数据" : "响应未标记为模拟" }} · {{ artifact.dataQuality.source }}</p>
-            <button v-if="artifact.candidateId" type="button" :disabled="busy" @click="choose(artifact)">
-              {{ activeNode.selectionId === artifact.candidateId ? "当前选择" : "选择并继续" }}
+          <p>有效结果 {{ activeArtifacts.length }} 条<span v-if="historyArtifacts.length">，失效历史 {{ historyArtifacts.length }} 条</span>。顺序按 candidateId。</p>
+          <p v-if="stageHint(activeStage, activeArtifacts.length, Boolean(activeNode.selectionId))">
+            {{ stageHint(activeStage, activeArtifacts.length, Boolean(activeNode.selectionId)) }}
+          </p>
+          <article
+            v-for="row in visibleCards"
+            :key="row.artifact.artifactId"
+            class="bench__card"
+            :class="{ 'is-on': activeNode.selectionId === row.card.candidateId, 'is-pruned': row.card.pruned }"
+          >
+            <div class="bench__chips">
+              <span v-if="row.card.riskLevel" class="bench__chip" :data-risk="row.card.riskLevel">{{ row.card.riskLevel }}</span>
+              <span v-if="row.card.confidence !== null" class="bench__chip">置信度 {{ row.card.confidence }}</span>
+              <span v-if="row.card.isRecommended === true" class="bench__chip is-recommend">推荐，尚未选择</span>
+              <span v-else-if="row.card.isRecommended === false" class="bench__chip">未推荐</span>
+              <span v-if="row.card.pruned" class="bench__chip is-pruned">已剪枝，仍保留</span>
+              <span v-if="row.card.weaponMismatch" class="bench__chip">装备不匹配</span>
+              <span v-if="row.card.mock" class="bench__chip">模拟数据</span>
+            </div>
+            <h4>{{ row.card.summary }}</h4>
+            <p v-if="row.card.candidateId">选择 ID {{ row.card.candidateId }}</p>
+            <p v-if="row.card.nodeId">节点 {{ row.card.nodeId }}</p>
+            <p v-if="row.card.pruneReason">{{ row.card.pruneReason }}</p>
+            <p v-if="row.card.weaponMismatchNotes.length">{{ row.card.weaponMismatchNotes.join("；") }}</p>
+            <section v-if="row.card.priorStep" class="bench__prior">
+              <p>{{ row.card.priorStep.agent }} · 中间结果，不能选择</p>
+              <strong>{{ row.card.priorStep.summary }}</strong>
+              <p v-if="row.card.priorStep.confidence !== null">置信度 {{ row.card.priorStep.confidence }}</p>
+              <p class="bench__prose">{{ row.card.priorStep.details }}</p>
+            </section>
+            <p v-if="detailsVisible(row.card) && row.card.details" class="bench__prose">{{ row.card.details }}</p>
+            <button v-if="row.card.pruned" type="button" @click="togglePruned(row.card.artifactId)">
+              {{ detailsVisible(row.card) ? "收起剪枝全文" : "展开剪枝全文" }}
             </button>
-            <button type="button" @click="toggleRaw(artifact.artifactId)">{{ openRaw === artifact.artifactId ? "收起原始数据" : "查看原始数据" }}</button>
-            <pre v-if="openRaw === artifact.artifactId">{{ JSON.stringify(artifact.payload, null, 2) }}</pre>
+            <button v-if="row.card.candidateId" type="button" :disabled="busy" @click="choose(row.artifact)">
+              {{ activeNode.selectionId === row.card.candidateId ? "当前选择" : "选择并继续" }}
+            </button>
+            <button type="button" @click="toggleRaw(row.artifact.artifactId)">{{ openRaw === row.artifact.artifactId ? "收起原始数据" : "查看原始数据" }}</button>
+            <pre v-if="openRaw === row.artifact.artifactId">{{ JSON.stringify(row.artifact.payload, null, 2) }}</pre>
           </article>
           <article v-for="artifact in historyArtifacts" :key="artifact.artifactId" class="bench__card is-history">
             <h4>已失效 · {{ textOf(artifact.payload, "summary") || artifact.artifactId }}</h4>
@@ -450,6 +578,21 @@ function zoom(delta: number): void {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.8fr);
 }
+.bench__body.is-report {
+  grid-template-columns: minmax(0, 1fr);
+}
+.bench__tabs {
+  display: flex;
+  gap: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.bench__tabs button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
 .bench__canvas,
 .bench__inspector {
   min-height: 0;
@@ -457,13 +600,27 @@ function zoom(delta: number): void {
 }
 .bench__canvas {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
   overflow: hidden;
   background: var(--color-surface-muted);
 }
+.bench__canvas :deep(.cloudmap-map) {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
 .bench__canvas-scroll,
 .bench__inspector {
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
   overflow: auto;
+}
+.bench__report {
+  overflow: auto;
+  background: var(--color-page);
 }
 .bench__zoom {
   position: absolute;
@@ -531,6 +688,56 @@ function zoom(delta: number): void {
 .bench__card.is-history {
   opacity: 0.75;
 }
+.bench__card.is-pruned {
+  background: var(--color-surface-muted);
+}
+.bench__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bench__chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-surface-muted);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.bench__chip[data-risk="HIGH"],
+.bench__chip[data-risk="CRITICAL"] {
+  background: var(--color-danger-surface);
+  color: var(--color-danger);
+}
+.bench__chip[data-risk="MEDIUM"] {
+  background: var(--color-warning-surface);
+  color: var(--color-warning);
+}
+.bench__chip[data-risk="LOW"] {
+  background: var(--color-info-surface);
+  color: var(--color-info);
+}
+.bench__chip.is-recommend {
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+}
+.bench__chip.is-pruned {
+  background: var(--color-warning-surface);
+  color: var(--color-warning);
+}
+.bench__prior {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-left: 3px solid var(--color-border-strong);
+  background: var(--color-surface-muted);
+}
+.bench__prose {
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow: auto;
+}
 .bench button,
 .bench select,
 .bench input {
@@ -542,6 +749,16 @@ function zoom(delta: number): void {
 }
 .bench button.is-on {
   border-color: var(--color-primary);
+}
+.bench .bench__tabs button.is-on {
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  border-color: transparent;
+}
+.bench button.bench__create {
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+  border-color: transparent;
 }
 .bench__error {
   color: var(--color-danger);

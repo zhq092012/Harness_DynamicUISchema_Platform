@@ -57,7 +57,7 @@ function onFeatureClick(payload: { id: string }): void {
   <section class="cloudmap-map" aria-label="云图地图">
     <Map2D
       title="云图异常"
-      :height="220"
+      fill
       :center="center"
       :zoom="props.focusCenter ? 5 : 2"
       :min-zoom="1"
@@ -88,9 +88,15 @@ function onFeatureClick(payload: { id: string }): void {
 .cloudmap-map {
   min-width: 0;
   min-height: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.cloudmap-map :deep(.map-2d--fill) {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
 }
 .cloudmap-map__note,
 .cloudmap-map__detail {

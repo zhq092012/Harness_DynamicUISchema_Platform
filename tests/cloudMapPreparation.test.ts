@@ -139,7 +139,9 @@ test("没有坐标的异常不上图，有坐标的点和线保留经纬度", ()
     anomaly("anom_evt_text", "EVENT", false),
     anomaly("anom_track_1", "TRAJECTORY", true),
   ]);
-  assert.equal(collections.points.features.length, 1);
+  assert.equal(collections.points.features.length, 2);
+  assert.equal(collections.points.features[0]?.properties?.marker, "event");
+  assert.equal(collections.points.features[1]?.properties?.marker, "aircraft");
   assert.deepEqual(collections.points.features[0]?.geometry, { type: "Point", coordinates: [55.02, 25.29] });
   assert.equal(collections.tracks.features[0]?.properties?.id, "anom_track_1");
   assert.equal(collections.points.features[0]?.properties?.id, "anom_evt_663");
@@ -177,6 +179,15 @@ test("未选择、重复确认和查询进行中都不能开始", () => {
     selectionId: "sel_1",
   };
   assert.equal(confirmCloudMapAnalysis(base).ok, false);
+  const tooMany = confirmCloudMapAnalysis({
+    ...base,
+    selectedAnomalyIds: Array.from({ length: 101 }, (_, index) => `anom_${index}`),
+    anomalies: Array.from({ length: 101 }, (_, index) => anomaly(`anom_${index}`, "EVENT", false)),
+  });
+  assert.equal(tooMany.ok, false);
+  if (!tooMany.ok) {
+    assert.equal(tooMany.reason, "too-many");
+  }
   const confirmed = confirmCloudMapAnalysis({ ...base, selectedAnomalyIds: ["anom_evt_663"] });
   assert.equal(confirmed.ok, true);
   if (!confirmed.ok) return;

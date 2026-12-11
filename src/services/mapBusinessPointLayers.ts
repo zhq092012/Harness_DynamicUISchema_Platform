@@ -1,5 +1,5 @@
 import type { FeatureCollection } from "geojson";
-import type { CircleLayerSpecification, Map } from "maplibre-gl";
+import type { CircleLayerSpecification, FilterSpecification, Map } from "maplibre-gl";
 import {
   summarizeSat001,
   traceMapMockPipeline,
@@ -12,6 +12,19 @@ export const BUSINESS_POINT_LAYER_ID = "business-point-layer";
 
 /** 业务点名称标签图层 id */
 export const BUSINESS_POINT_LABEL_LAYER_ID = "business-point-label-layer";
+
+/** 云图异常图标图层。卫星圆点不使用这层。 */
+export const CLOUDMAP_MARKER_LAYER_ID = "cloudmap-anomaly-marker-layer";
+
+const AIRCRAFT_ICON_ID = "cloudmap-aircraft";
+const EVENT_ICON_ID = "cloudmap-event-alert";
+
+/** 圆点只画没有专用图标的点，避免卫星和云图图标叠在一起。 */
+const BUSINESS_CIRCLE_FILTER = [
+  "all",
+  ["==", ["geometry-type"], "Point"],
+  ["!", ["in", ["coalesce", ["get", "marker"], ""], ["literal", ["aircraft", "event"]]]],
+] as const;
 
 /** 空 FeatureCollection，避免重复分配 */
 export const EMPTY_FEATURE_COLLECTION: FeatureCollection = {
@@ -184,6 +197,9 @@ export function syncBusinessPointVisibility(
   if (map.getLayer(BUSINESS_POINT_LAYER_ID)) {
     map.setLayoutProperty(BUSINESS_POINT_LAYER_ID, "visibility", pointVis);
   }
+  if (map.getLayer(CLOUDMAP_MARKER_LAYER_ID)) {
+    map.setLayoutProperty(CLOUDMAP_MARKER_LAYER_ID, "visibility", pointVis);
+  }
   if (map.getLayer(BUSINESS_POINT_LABEL_LAYER_ID)) {
     map.setLayoutProperty(BUSINESS_POINT_LABEL_LAYER_ID, "visibility", labelVis);
   }
@@ -324,9 +340,35 @@ export function ensureBusinessPointLayers(
       id: BUSINESS_POINT_LAYER_ID,
       type: "circle",
       source: BUSINESS_POINTS_SOURCE_ID,
-      filter: ["==", ["geometry-type"], "Point"],
+      filter: BUSINESS_CIRCLE_FILTER as unknown as FilterSpecification,
       paint: buildCirclePaint(selectedFeatureIdByMap.get(map) ?? null),
       layout: {
+        visibility: style.showBusinessPoints ? "visible" : "none",
+      },
+    });
+  } else {
+    map.setFilter(BUSINESS_POINT_LAYER_ID, BUSINESS_CIRCLE_FILTER as unknown as FilterSpecification);
+  }
+
+  ensureCloudMapIcons(map);
+  if (!map.getLayer(CLOUDMAP_MARKER_LAYER_ID)) {
+    map.addLayer({
+      id: CLOUDMAP_MARKER_LAYER_ID,
+      type: "symbol",
+      source: BUSINESS_POINTS_SOURCE_ID,
+      filter: ["in", ["coalesce", ["get", "marker"], ""], ["literal", ["aircraft", "event"]]],
+      layout: {
+        "icon-image": [
+          "match",
+          ["get", "marker"],
+          "aircraft",
+          AIRCRAFT_ICON_ID,
+          EVENT_ICON_ID,
+        ],
+        "icon-size": 0.55,
+        "icon-rotate": ["coalesce", ["get", "heading"], 0],
+        "icon-rotation-alignment": "map",
+        "icon-allow-overlap": true,
         visibility: style.showBusinessPoints ? "visible" : "none",
       },
     });
@@ -366,6 +408,80 @@ export function ensureBusinessPointLayers(
  *
  * @param map - MapLibre 实例
  */
+/**
+ * 注册云图飞机和事件图标。飞机朝上，航向用 icon-rotate 旋转。
+ *
+ * @param map - MapLibre 地图
+ */
+function ensureCloudMapIcons(map: Map): void {
+  if (!map.hasImage(AIRCRAFT_ICON_ID)) {
+    map.addImage(AIRCRAFT_ICON_ID, drawAircraftIcon(), { pixelRatio: 2 });
+  }
+  if (!map.hasImage(EVENT_ICON_ID)) {
+    map.addImage(EVENT_ICON_ID, drawEventIcon(), { pixelRatio: 2 });
+  }
+}
+
+/**
+ * 军用红色飞机，机头朝上，中心有白点。
+ */
+function drawAircraftIcon(): ImageData {
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+  if (!context) {
+    throw new Error("无法创建飞机图标画布");
+  }
+  const path = new Path2D("M499.260235 128.602353c-39.815529 19.877647-72.583529 70.475294-72.583529 136.824471l-0.030118 120.199529-262.806588 219.075765a26.352941 26.352941 0 0 0-9.487059 20.239058v70.264471l0.210824 3.403294a26.352941 26.352941 0 0 0 37.948235 20.178824l242.928941-121.494589v107.91153l-83.817412 134.174118-1.505882 2.68047c-10.059294 20.781176 10.480941 44.423529 33.099294 35.960471l131.282824-49.272471 131.312941 49.272471 2.921412 0.903529c22.377412 5.752471 41.472-19.094588 28.672-39.54447l-83.84753-134.174118v-107.91153l242.959059 121.494589a26.352941 26.352941 0 0 0 38.159059-23.582118V624.941176l-0.210824-3.312941a26.352941 26.352941 0 0 0-9.276235-16.926117L602.352941 385.626353v-120.169412c0-69.029647-35.448471-120.982588-77.402353-139.083294a26.352941 26.352941 0 0 0-20.871529 0l-4.818824 2.258824z");
+  context.translate(size / 2, size / 2);
+  context.scale(size / 1024, size / 1024);
+  context.translate(-512, -512);
+  context.fillStyle = "#b91c1c";
+  context.strokeStyle = "#ffffff";
+  context.lineWidth = 18;
+  context.fill(path);
+  context.stroke(path);
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.beginPath();
+  context.arc(size / 2, size / 2, 6, 0, Math.PI * 2);
+  context.fillStyle = "#ffffff";
+  context.fill();
+  context.beginPath();
+  context.arc(size / 2, size / 2, 3, 0, Math.PI * 2);
+  context.fillStyle = "#b91c1c";
+  context.fill();
+  return context.getImageData(0, 0, size, size);
+}
+
+/**
+ * 事件异常：黄色圆底加感叹号。
+ */
+function drawEventIcon(): ImageData {
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+  if (!context) {
+    throw new Error("无法创建事件图标画布");
+  }
+  context.beginPath();
+  context.arc(size / 2, size / 2, 24, 0, Math.PI * 2);
+  context.fillStyle = "#facc15";
+  context.fill();
+  context.lineWidth = 4;
+  context.strokeStyle = "#713f12";
+  context.stroke();
+  context.fillStyle = "#713f12";
+  context.font = "bold 36px sans-serif";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText("!", size / 2, size / 2 + 2);
+  return context.getImageData(0, 0, size, size);
+}
+
 export function clearBusinessPointLayerState(map: Map): void {
   installedByMap.delete(map);
   pendingByMap.delete(map);

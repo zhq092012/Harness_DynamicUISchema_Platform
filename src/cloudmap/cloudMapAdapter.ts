@@ -290,19 +290,14 @@ export function anomaliesToMapCollections(items: readonly CloudMapAnomalyView[])
         },
         geometry: { type: "LineString", coordinates: line },
       });
+      const aircraftAt = line[line.length - 1];
+      if (aircraftAt) {
+        points.push(anomalyPointFeature(item, aircraftAt));
+      }
       continue;
     }
     if (point) {
-      points.push({
-        type: "Feature",
-        properties: {
-          id: item.anomalyId,
-          name: item.title,
-          kind: "anomaly",
-          status: threatStatus(item),
-        },
-        geometry: { type: "Point", coordinates: point },
-      });
+      points.push(anomalyPointFeature(item, point));
       continue;
     }
     unmappedIds.push(item.anomalyId);
@@ -384,7 +379,7 @@ export function confirmCloudMapAnalysis(input: {
   selectionId: string;
 }):
   | { ok: true; handoff: CloudMapAnalysisHandoff }
-  | { ok: false; reason: "pending" | "already-confirmed" | "no-selection" | "no-result" | "stale" | "no-scenario"; message: string } {
+  | { ok: false; reason: "pending" | "already-confirmed" | "no-selection" | "too-many" | "no-result" | "stale" | "no-scenario"; message: string } {
   if (input.pending) {
     return { ok: false, reason: "pending", message: "分析确认正在提交" };
   }
@@ -399,6 +394,9 @@ export function confirmCloudMapAnalysis(input: {
   }
   if (input.selectedAnomalyIds.length === 0) {
     return { ok: false, reason: "no-selection", message: "至少选择一条异常" };
+  }
+  if (input.selectedAnomalyIds.length > 100) {
+    return { ok: false, reason: "too-many", message: "一次最多选择 100 条异常" };
   }
   const known = new Set(input.anomalies.map((item) => item.anomalyId));
   const missing = input.selectedAnomalyIds.filter((id) => !known.has(id));
@@ -725,6 +723,31 @@ function pointFromAnomaly(item: CloudMapAnomalyView): [number, number] | null {
 /**
  * @param item - 异常
  */
+/**
+ * 事件用感叹号，轨迹用飞机。航向取最后一个采样点。
+ *
+ * @param item - 异常
+ * @param coordinates - [经度, 纬度]
+ */
+function anomalyPointFeature(
+  item: CloudMapAnomalyView,
+  coordinates: [number, number],
+): Feature {
+  const lastHeading = [...item.trackPoints].reverse().find((point) => typeof point.heading === "number")?.heading;
+  return {
+    type: "Feature",
+    properties: {
+      id: item.anomalyId,
+      name: item.title,
+      kind: "anomaly",
+      status: threatStatus(item),
+      marker: item.anomalyType === "TRAJECTORY" ? "aircraft" : "event",
+      heading: lastHeading ?? 0,
+    },
+    geometry: { type: "Point", coordinates },
+  };
+}
+
 function threatStatus(item: CloudMapAnomalyView): "abnormal" | "normal" {
   return item.scores.threatLevel === "HIGH" || item.scores.threatLevel === "CRITICAL" ? "abnormal" : "normal";
 }

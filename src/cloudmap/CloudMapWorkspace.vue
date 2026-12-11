@@ -170,8 +170,9 @@ onMounted(() => {
   overflow: hidden;
 }
 .cloudmap-workspace__map {
-  flex: 0 0 240px;
+  min-width: 0;
   min-height: 0;
+  height: 100%;
   overflow: hidden;
 }
 .cloudmap-workspace__flow {

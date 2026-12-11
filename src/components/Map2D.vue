@@ -25,6 +25,7 @@ import { getLastWorldGeoJsonMetrics } from "@/services/geoJsonService";
 import {
   BUSINESS_POINT_LABEL_LAYER_ID,
   BUSINESS_POINT_LAYER_ID,
+  CLOUDMAP_MARKER_LAYER_ID,
   clearBusinessPointLayerState,
   EMPTY_FEATURE_COLLECTION,
   normalizeBusinessGeoJson,
@@ -79,8 +80,10 @@ export type Map2DTileScheme = "xyz" | "tms";
 export interface Map2DProps {
   /** 地图区块标题 */
   title?: string;
-  /** 地图容器高度（像素） */
+  /** 地图容器高度（像素）。fill 为 true 时忽略。 */
   height?: number;
+  /** 为 true 时地图占满父容器剩余高度，而不是固定像素。 */
+  fill?: boolean;
   /** 初始中心点 [经度, 纬度] WGS84 */
   center?: [number, number];
   /** 初始缩放级别 */
@@ -132,6 +135,7 @@ export interface Map2DProps {
 const props = withDefaults(defineProps<Map2DProps>(), {
   title: "二维地图",
   height: 420,
+  fill: false,
   center: () => [116.4, 39.9],
   zoom: 5,
   minZoom: 4,
@@ -352,6 +356,7 @@ function queueBusinessPointCommit(map: Map): void {
 
 /** 参与命中测试的业务/区域图层（顺序无关，由 queryRenderedFeatures 自顶向下返回） */
 const MAP_POINTER_QUERY_LAYERS = [
+  CLOUDMAP_MARKER_LAYER_ID,
   BUSINESS_POINT_LAYER_ID,
   BUSINESS_POINT_LABEL_LAYER_ID,
   BUSINESS_TRACK_LAYER_ID,
@@ -879,7 +884,7 @@ watch(
   <article
     ref="panelRoot"
     class="map-2d"
-    :class="{ 'map-2d--fullscreen': isFullscreen }"
+    :class="{ 'map-2d--fullscreen': isFullscreen, 'map-2d--fill': fill && !isFullscreen }"
   >
     <header class="map-2d__header">
       <h3 class="map-2d__title">{{ title }}</h3>
@@ -898,7 +903,7 @@ watch(
     <div
       ref="mapRoot"
       class="map-2d__canvas"
-      :style="{ height: `${canvasHeightPx}px` }"
+      :style="fill && !isFullscreen ? undefined : { height: `${canvasHeightPx}px` }"
       role="application"
       :aria-label="`${title} 离线栅格地图`"
     />
@@ -929,6 +934,20 @@ watch(
 .map-2d--fullscreen .map-2d__canvas {
   flex: 1;
   min-height: 0;
+}
+
+.map-2d--fill {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+}
+
+.map-2d--fill .map-2d__canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
 }
 
 .map-2d__header {
