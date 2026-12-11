@@ -3,14 +3,16 @@
  * 权威状态在服务端。preparationId 只关联 Task A 确认快照，不是 Run 本身。
  */
 
-/** 本任务执行的三个阶段。不包含风险评估。 */
+/** 云图分析阶段。风险评估接在红方选择之后。 */
 export type WorkflowStage =
   /** 由已确认异常生成意图候选。 */
   | "INTENT_ANALYSIS"
   /** 由已选意图生成蓝方候选。 */
   | "BLUE_PLAN"
   /** 由已选蓝方方案生成红方候选。 */
-  | "RED_PLAN";
+  | "RED_PLAN"
+  /** 由三个已选候选生成风险评估。 */
+  | "RISK_ASSESSMENT";
 
 /** Run 当前停在哪个阶段。完成后为 COMPLETE。 */
 export type WorkflowRunStage = WorkflowStage | "COMPLETE";
@@ -23,7 +25,7 @@ export type WorkflowRunStatus =
   | "WAITING_SELECTION"
   /** 最近阶段失败，可以重试。 */
   | "FAILED"
-  /** 红方候选已选择。Task B 到此结束。 */
+  /** 风险评估已产出当前有效结果。 */
   | "COMPLETED";
 
 /** Step 执行状态。 */
@@ -48,7 +50,9 @@ export type WorkflowArtifactType =
   /** 蓝方候选。 */
   | "BLUE_PLAN_CANDIDATE"
   /** 红方候选。 */
-  | "RED_PLAN_CANDIDATE";
+  | "RED_PLAN_CANDIDATE"
+  /** 风险评估结果。 */
+  | "RISK_ASSESSMENT";
 
 /** 记录是否仍是当前有效版本。历史记录改为 SUPERSEDED，不删除。 */
 export type WorkflowRecordStatus =
@@ -219,15 +223,16 @@ export interface WorkflowRunCreateInput {
   sourceSystem: string;
 }
 
-/** 三个阶段的固定顺序。 */
+/** 四个阶段的固定顺序。 */
 export const WORKFLOW_STAGES: readonly WorkflowStage[] = [
   "INTENT_ANALYSIS",
   "BLUE_PLAN",
   "RED_PLAN",
+  "RISK_ASSESSMENT",
 ];
 
 /**
- * 阶段对应的 MCP 工具。不包含风险评估。
+ * 阶段对应的 MCP 工具。
  *
  * @param stage - 阶段
  */
@@ -238,7 +243,10 @@ export function toolForStage(stage: WorkflowStage): string {
   if (stage === "BLUE_PLAN") {
     return "get_cloudmap_blue_plan_candidates";
   }
-  return "get_cloudmap_red_plan_candidates";
+  if (stage === "RED_PLAN") {
+    return "get_cloudmap_red_plan_candidates";
+  }
+  return "get_cloudmap_risk_assessment";
 }
 
 /**
@@ -253,7 +261,10 @@ export function artifactTypeForStage(stage: WorkflowStage): WorkflowArtifactType
   if (stage === "BLUE_PLAN") {
     return "BLUE_PLAN_CANDIDATE";
   }
-  return "RED_PLAN_CANDIDATE";
+  if (stage === "RED_PLAN") {
+    return "RED_PLAN_CANDIDATE";
+  }
+  return "RISK_ASSESSMENT";
 }
 
 /**
@@ -261,14 +272,17 @@ export function artifactTypeForStage(stage: WorkflowStage): WorkflowArtifactType
  *
  * @param stage - 阶段
  */
-export function mcpArtifactTypeForStage(stage: WorkflowStage): "INTENT" | "BLUE_PLAN" | "RED_PLAN" {
+export function mcpArtifactTypeForStage(stage: WorkflowStage): "INTENT" | "BLUE_PLAN" | "RED_PLAN" | "ASSESSMENT" {
   if (stage === "INTENT_ANALYSIS") {
     return "INTENT";
   }
   if (stage === "BLUE_PLAN") {
     return "BLUE_PLAN";
   }
-  return "RED_PLAN";
+  if (stage === "RED_PLAN") {
+    return "RED_PLAN";
+  }
+  return "ASSESSMENT";
 }
 
 /**

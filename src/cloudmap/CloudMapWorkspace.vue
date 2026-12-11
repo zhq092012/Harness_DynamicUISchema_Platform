@@ -63,16 +63,20 @@ onMounted(() => {
           @toggle="selectFromList"
         />
       </div>
-      <CloudMapMapView
-        :points="mapCollections.points"
-        :tracks="mapCollections.tracks"
-        :selected-ids="selectedAnomalyIds"
-        :focus-center="focusCenter"
-        :unmapped-count="mapCollections.unmappedIds.length"
-        :anomalies="anomalies"
-        :focused-id="focusedAnomalyId"
-        @select-anomaly="selectFromMap"
-      />
+      <div class="cloudmap-workspace__stage">
+        <CloudMapMapView
+          class="cloudmap-workspace__map"
+          :points="mapCollections.points"
+          :tracks="mapCollections.tracks"
+          :selected-ids="selectedAnomalyIds"
+          :focus-center="focusCenter"
+          :unmapped-count="mapCollections.unmappedIds.length"
+          :anomalies="anomalies"
+          :focused-id="focusedAnomalyId"
+          @select-anomaly="selectFromMap"
+        />
+        <CloudMapWorkflowPanel class="cloudmap-workspace__flow" :handoff="handoff" />
+      </div>
     </div>
     <footer class="cloudmap-workspace__bar">
       <p>
@@ -98,7 +102,6 @@ onMounted(() => {
         </button>
       </div>
     </footer>
-    <CloudMapWorkflowPanel :handoff="handoff" />
   </div>
 </template>
 
@@ -134,9 +137,22 @@ onMounted(() => {
 .cloudmap-workspace__side > * {
   flex-shrink: 0;
 }
-.cloudmap-workspace__main > :last-child {
+.cloudmap-workspace__stage {
+  min-width: 0;
   min-height: 0;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.cloudmap-workspace__map {
+  flex: 0 0 240px;
+  min-height: 0;
+  overflow: hidden;
+}
+.cloudmap-workspace__flow {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 .cloudmap-workspace__bar {
   display: flex;

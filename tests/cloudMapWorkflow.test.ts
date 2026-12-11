@@ -2,7 +2,7 @@
  * 云图 Workflow：Run、Step、Artifact、Selection 和阶段推进。
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -207,6 +207,111 @@ test("HTTP 创建和非法推进返回业务状态码", async () => {
 /**
  * @param callTool - 假 MCP
  */
+test("没有红方选择时不能评估；成功后完成 Run，并在上游变化后保留失效结果", async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const { service } = harness(async (name, args) => {
+    calls.push({ name, args });
+    if (name === "get_cloudmap_intent_candidates") {
+      return envelope([candidate("art_intent", "intent_1", "INTENT", false)]);
+    }
+    if (name === "get_cloudmap_blue_plan_candidates") {
+      return envelope([candidate("art_blue", "blue_1", "BLUE_PLAN", false)]);
+    }
+    if (name === "get_cloudmap_red_plan_candidates") {
+      return envelope([
+        candidate("art_red_a", "red_a", "RED_PLAN", false),
+        candidate("art_red_b", "red_b", "RED_PLAN", false),
+      ]);
+    }
+    if (name === "get_cloudmap_risk_assessment") {
+      return envelope([assessment("art_risk", false)]);
+    }
+    throw new Error(`意外工具 ${name}`);
+  });
+  const run = await service.createRun(handoff);
+  await assert.rejects(() => service.executeStage(run.runId, "RISK_ASSESSMENT"), (error: unknown) => {
+    assert.equal((error as WorkflowRuleError).statusCode, 409);
+    return true;
+  });
+  await service.executeStage(run.runId, "INTENT_ANALYSIS");
+  await service.selectCandidate(run.runId, "art_intent");
+  await service.executeStage(run.runId, "BLUE_PLAN");
+  await service.selectCandidate(run.runId, "art_blue");
+  await service.executeStage(run.runId, "RED_PLAN");
+  await service.selectCandidate(run.runId, "art_red_a");
+  assert.equal((await service.getRun(run.runId)).currentStage, "RISK_ASSESSMENT");
+  const assessed = await service.executeStage(run.runId, "RISK_ASSESSMENT");
+  assert.equal(assessed.step.status, "SUCCEEDED");
+  assert.equal((await service.getRun(run.runId)).status, "COMPLETED");
+  const risk = (await service.getRunArtifacts(run.runId)).find((item) => item.artifactId === "art_risk");
+  assert.equal(risk?.artifactType, "RISK_ASSESSMENT");
+  assert.equal(risk?.dataQuality.mock, false);
+  assert.deepEqual(risk?.sourceArtifactIds, ["art_intent", "art_blue", "art_red_a"]);
+  const riskCall = calls.find((call) => call.name === "get_cloudmap_risk_assessment");
+  assert.deepEqual(riskCall?.args, {
+    scenarioId: "cloudmap",
+    selectedIntentCandidateId: "intent_1",
+    selectedBluePlanCandidateId: "blue_1",
+    selectedRedPlanCandidateId: "red_a",
+  });
+  const repeat = await service.executeStage(run.runId, "RISK_ASSESSMENT");
+  assert.equal(repeat.idempotent, true);
+  assert.equal(calls.filter((call) => call.name === "get_cloudmap_risk_assessment").length, 1);
+  await service.selectCandidate(run.runId, "art_red_b");
+  const after = await service.getRunArtifacts(run.runId);
+  const oldRisk = after.find((item) => item.artifactId === "art_risk");
+  assert.equal(oldRisk?.recordStatus, "SUPERSEDED");
+  assert.equal((await service.getRun(run.runId)).status, "ACTIVE");
+});
+
+test("分析工作区在自身容器内滚动，不改全局页面滚动", () => {
+  const panel = readFileSync(new URL("../src/cloudmap/CloudMapWorkflowPanel.vue", import.meta.url), "utf8");
+  const workspace = readFileSync(new URL("../src/cloudmap/CloudMapWorkspace.vue", import.meta.url), "utf8");
+  assert.match(panel, /\.flow__scroll[\s\S]*overflow-y:\s*auto/);
+  assert.match(panel, /min-height:\s*0/);
+  assert.match(workspace, /\.cloudmap-workspace__flow[\s\S]*overflow:\s*hidden/);
+  assert.doesNotMatch(panel, /body\s*\{[^}]*overflow/);
+});
+
+test("风险评估失败可重试，空结果不完成 Run", async () => {
+  let mode: "fail" | "empty" | "ok" = "fail";
+  const { service } = harness(async (name) => {
+    if (name === "get_cloudmap_risk_assessment") {
+      if (mode === "fail") {
+        throw new Error("assessment upstream unavailable");
+      }
+      if (mode === "empty") {
+        return envelope([]);
+      }
+      return envelope([assessment("art_risk", true)]);
+    }
+    if (name === "get_cloudmap_intent_candidates") {
+      return envelope([candidate("art_intent", "intent_1", "INTENT", true)]);
+    }
+    if (name === "get_cloudmap_blue_plan_candidates") {
+      return envelope([candidate("art_blue", "blue_1", "BLUE_PLAN", true)]);
+    }
+    return envelope([candidate("art_red", "red_1", "RED_PLAN", true)]);
+  });
+  const run = await service.createRun(handoff);
+  await service.executeStage(run.runId, "INTENT_ANALYSIS");
+  await service.selectCandidate(run.runId, "art_intent");
+  await service.executeStage(run.runId, "BLUE_PLAN");
+  await service.selectCandidate(run.runId, "art_blue");
+  await service.executeStage(run.runId, "RED_PLAN");
+  await service.selectCandidate(run.runId, "art_red");
+  await assert.rejects(() => service.executeStage(run.runId, "RISK_ASSESSMENT"), /assessment upstream unavailable/);
+  assert.equal((await service.getRunSteps(run.runId)).find((step) => step.stage === "RISK_ASSESSMENT")?.status, "FAILED");
+  assert.equal((await service.getRun(run.runId)).recovery, "RETRY_AVAILABLE");
+  mode = "empty";
+  const empty = await service.retryStage(run.runId, "RISK_ASSESSMENT");
+  assert.equal(empty.step.status, "SUCCEEDED");
+  assert.equal((await service.getRun(run.runId)).status, "ACTIVE");
+  mode = "ok";
+  const done = await service.executeStage(run.runId, "RISK_ASSESSMENT");
+  assert.equal(done.idempotent, true);
+});
+
 function harness(callTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>) {
   return {
     service: new WorkflowService(
@@ -238,6 +343,21 @@ function candidate(artifactId: string, candidateId: string, artifactType: string
     confidence: 70,
     details: "详情",
     dataQuality: { mock, inferred: true },
+  };
+}
+
+function assessment(artifactId: string, mock: boolean) {
+  return {
+    artifactId,
+    artifactType: "ASSESSMENT",
+    summary: "评估摘要",
+    details: "评估详情",
+    dataQuality: { mock, inferred: true },
+    assessment: {
+      spatiotemporalCheck: { status: "REVIEW", summary: "需要复核" },
+      criteriaValidation: { status: "PASS", summary: "准则通过" },
+      riskFindings: [{ title: "窗口重叠", description: "时间窗重叠", severity: "MEDIUM" }],
+    },
   };
 }
 

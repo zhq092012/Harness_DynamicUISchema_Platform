@@ -59,8 +59,8 @@ export type WorkflowToolCaller = (
 interface CandidateDraft {
   /** MCP artifactId。 */
   artifactId: string;
-  /** MCP candidateId。 */
-  candidateId: string;
+  /** MCP candidateId。风险评估结果没有候选 ID。 */
+  candidateId: string | null;
   /** 原文。 */
   payload: Record<string, unknown>;
   /** 工具声明的 mock。 */
@@ -224,8 +224,8 @@ export class WorkflowService {
       if (!artifact || artifact.recordStatus !== "ACTIVE" || !artifact.candidateId) {
         throw new WorkflowRuleError(`Artifact 不存在或已失效: ${artifactId}`, 404);
       }
-      if (artifact.stage === "PREPARATION") {
-        throw new WorkflowRuleError("异常快照不能作为阶段候选", 409);
+      if (artifact.stage === "PREPARATION" || artifact.artifactType === "RISK_ASSESSMENT") {
+        throw new WorkflowRuleError("这个产物不能作为候选选择", 409);
       }
       const stage = artifact.stage;
       const step = database.steps.find((item) => item.stepId === artifact.stepId && item.status === "SUCCEEDED");
@@ -255,7 +255,7 @@ export class WorkflowService {
       };
       database.selections.push(selection);
       run.currentStage = nextStage(stage);
-      run.status = stage === "RED_PLAN" ? "COMPLETED" : "ACTIVE";
+      run.status = "ACTIVE";
       run.error = null;
       run.recovery = "NONE";
       run.updatedAt = timestamp;
@@ -351,8 +351,20 @@ export class WorkflowService {
       }
       savedStep.status = "SUCCEEDED";
       savedStep.finishedAt = finishedAt;
-      savedRun.status = "WAITING_SELECTION";
-      savedRun.error = candidates.length === 0 ? "工具没有返回候选，不能自动进入下一阶段" : null;
+      if (stage === "RISK_ASSESSMENT") {
+        if (candidates.length === 0) {
+          savedRun.status = "ACTIVE";
+          savedRun.currentStage = "RISK_ASSESSMENT";
+          savedRun.error = "工具没有返回风险评估结果";
+        } else {
+          savedRun.status = "COMPLETED";
+          savedRun.currentStage = "COMPLETE";
+          savedRun.error = null;
+        }
+      } else {
+        savedRun.status = "WAITING_SELECTION";
+        savedRun.error = candidates.length === 0 ? "工具没有返回候选，不能自动进入下一阶段" : null;
+      }
       savedRun.recovery = "NONE";
       savedRun.updatedAt = finishedAt;
       await this.repository.save(fresh);
@@ -381,15 +393,23 @@ export class WorkflowService {
    * @param stage - 要执行的阶段
    */
   private assertStageReady(database: WorkflowDatabase, run: WorkflowRun, stage: WorkflowStage): void {
-    if (stage === "BLUE_PLAN" || stage === "RED_PLAN") {
-      const required = stage === "BLUE_PLAN" ? "INTENT_ANALYSIS" : "BLUE_PLAN";
-      const previous = latestEffectiveStep(database, run.runId, required);
-      if (!previous || previous.status !== "SUCCEEDED") {
-        throw new WorkflowRuleError(`${stage} 需要 ${required} 已成功`, 409);
-      }
-      const selection = activeSelection(database, run.runId, required);
-      if (!selection) {
-        throw new WorkflowRuleError(`${stage} 需要已选择的上游候选`, 409);
+    const required = prerequisiteStage(stage);
+    if (!required) {
+      return;
+    }
+    const previous = latestEffectiveStep(database, run.runId, required);
+    if (!previous || previous.status !== "SUCCEEDED") {
+      throw new WorkflowRuleError(`${stage} 需要 ${required} 已成功`, 409);
+    }
+    const selection = activeSelection(database, run.runId, required);
+    if (!selection) {
+      throw new WorkflowRuleError(`${stage} 需要已选择的上游候选`, 409);
+    }
+    if (stage === "RISK_ASSESSMENT") {
+      for (const earlier of ["INTENT_ANALYSIS", "BLUE_PLAN", "RED_PLAN"] as const) {
+        if (!activeSelection(database, run.runId, earlier)) {
+          throw new WorkflowRuleError(`风险评估缺少有效的 ${earlier} 选择`, 409);
+        }
       }
     }
   }
@@ -519,12 +539,19 @@ function activeSelection(
 /**
  * @param stage - 当前阶段
  */
+function prerequisiteStage(stage: WorkflowStage): WorkflowStage | null {
+  return previousStage(stage);
+}
+
 function previousStage(stage: WorkflowStage): WorkflowStage | null {
   if (stage === "BLUE_PLAN") {
     return "INTENT_ANALYSIS";
   }
   if (stage === "RED_PLAN") {
     return "BLUE_PLAN";
+  }
+  if (stage === "RISK_ASSESSMENT") {
+    return "RED_PLAN";
   }
   return null;
 }
@@ -539,6 +566,9 @@ function nextStage(stage: WorkflowStage): WorkflowRun["currentStage"] {
   if (stage === "BLUE_PLAN") {
     return "RED_PLAN";
   }
+  if (stage === "RED_PLAN") {
+    return "RISK_ASSESSMENT";
+  }
   return "COMPLETE";
 }
 
@@ -548,6 +578,12 @@ function nextStage(stage: WorkflowStage): WorkflowRun["currentStage"] {
  * @param stage - 蓝方或红方
  */
 function sourceArtifactIdsForStage(database: WorkflowDatabase, runId: string, stage: WorkflowStage): string[] {
+  if (stage === "RISK_ASSESSMENT") {
+    return (["INTENT_ANALYSIS", "BLUE_PLAN", "RED_PLAN"] as const).flatMap((item) => {
+      const selection = activeSelection(database, runId, item);
+      return selection ? [selection.selectedArtifactId] : [];
+    });
+  }
   const upstream = stage === "BLUE_PLAN" ? "INTENT_ANALYSIS" : "BLUE_PLAN";
   const selection = activeSelection(database, runId, upstream);
   return selection ? [selection.selectedArtifactId] : [];
@@ -566,8 +602,16 @@ function toolArgs(database: WorkflowDatabase, run: WorkflowRun, stage: WorkflowS
     const selection = activeSelection(database, run.runId, "INTENT_ANALYSIS");
     return { scenarioId: run.scenarioId, selectedIntentCandidateId: selection?.candidateId };
   }
-  const selection = activeSelection(database, run.runId, "BLUE_PLAN");
-  return { scenarioId: run.scenarioId, selectedBluePlanCandidateId: selection?.candidateId };
+  if (stage === "RED_PLAN") {
+    const selection = activeSelection(database, run.runId, "BLUE_PLAN");
+    return { scenarioId: run.scenarioId, selectedBluePlanCandidateId: selection?.candidateId };
+  }
+  return {
+    scenarioId: run.scenarioId,
+    selectedIntentCandidateId: activeSelection(database, run.runId, "INTENT_ANALYSIS")?.candidateId,
+    selectedBluePlanCandidateId: activeSelection(database, run.runId, "BLUE_PLAN")?.candidateId,
+    selectedRedPlanCandidateId: activeSelection(database, run.runId, "RED_PLAN")?.candidateId,
+  };
 }
 
 /**
@@ -596,8 +640,11 @@ function readCandidates(payload: unknown, stage: WorkflowStage): CandidateDraft[
       throw new Error(`artifacts[${index}] 不是对象`);
     }
     const row = item as Record<string, unknown>;
-    if (typeof row.artifactId !== "string" || typeof row.candidateId !== "string") {
-      throw new Error(`artifacts[${index}] 缺少 artifactId 或 candidateId`);
+    if (typeof row.artifactId !== "string") {
+      throw new Error(`artifacts[${index}] 缺少 artifactId`);
+    }
+    if (stage !== "RISK_ASSESSMENT" && typeof row.candidateId !== "string") {
+      throw new Error(`artifacts[${index}] 缺少 candidateId`);
     }
     if (row.artifactType !== expected) {
       throw new Error(`artifacts[${index}].artifactType 不是 ${expected}`);
@@ -609,7 +656,7 @@ function readCandidates(payload: unknown, stage: WorkflowStage): CandidateDraft[
     const qualityRecord = quality as { mock: boolean; inferred?: unknown };
     return {
       artifactId: row.artifactId,
-      candidateId: row.candidateId,
+      candidateId: typeof row.candidateId === "string" ? row.candidateId : null,
       payload: row,
       mock: qualityRecord.mock,
       inferred: typeof qualityRecord.inferred === "boolean" ? qualityRecord.inferred : null,

@@ -10,7 +10,7 @@ import { getDefaultMcpSession, withTimeout } from "./providers/mcp/mcpClientSess
 import { extractJsonPayloadFromMcpResult } from "./providers/mcp/parseMcpToolResult.ts";
 import { loadProviderRuntimeConfig } from "./providers/providerConfig.ts";
 
-const STAGES = new Set<WorkflowStage>(["INTENT_ANALYSIS", "BLUE_PLAN", "RED_PLAN"]);
+const STAGES = new Set<WorkflowStage>(["INTENT_ANALYSIS", "BLUE_PLAN", "RED_PLAN", "RISK_ASSESSMENT"]);
 
 /**
  * 注册 Run 创建、查询、阶段执行、重试和选择。
@@ -59,9 +59,6 @@ export function createDefaultWorkflowService(): WorkflowService {
  * @param args - 工具入参
  */
 async function callCloudMapTool(name: string, args: Record<string, unknown>): Promise<unknown> {
-  if (name === "get_cloudmap_risk_assessment") {
-    throw new Error("Task B 不调用风险评估");
-  }
   const config = loadProviderRuntimeConfig();
   const session = getDefaultMcpSession(config);
   const result = await withTimeout(session.callTool(name, args), config.mcp.timeoutMs, name);

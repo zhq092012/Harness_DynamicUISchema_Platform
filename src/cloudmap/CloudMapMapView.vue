@@ -57,7 +57,7 @@ function onFeatureClick(payload: { id: string }): void {
   <section class="cloudmap-map" aria-label="云图地图">
     <Map2D
       title="云图异常"
-      :height="560"
+      :height="220"
       :center="center"
       :zoom="props.focusCenter ? 5 : 2"
       :min-zoom="1"
