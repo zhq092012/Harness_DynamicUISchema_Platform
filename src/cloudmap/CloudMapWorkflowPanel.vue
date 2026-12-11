@@ -1,9 +1,17 @@
 <script setup lang="ts">
 /**
- * 云图分析工作区。
- * 阶段概览固定在上方，详情在内部滚动。状态以服务端 Run 为准。
+ * 云图分析工作台。
+ * Graph 和 Inspector 只展示当前 Run，选择成功后调用服务执行下一阶段。
  */
 import { computed, onUnmounted, ref, watch } from "vue";
+import { useFullscreenPanel } from "@/composables/useFullscreenPanel";
+import {
+  buildCloudMapWorkflowGraph,
+  nextWorkflowStage,
+  shouldAdvanceAfterSelection,
+  type CloudMapGraphNode,
+  type CloudMapGraphStage,
+} from "@/cloudmap/cloudMapWorkflowGraph";
 import {
   createCloudMapWorkflowRun,
   executeCloudMapWorkflowStage,
@@ -14,39 +22,35 @@ import {
   type CloudMapWorkflowArtifact,
   type CloudMapWorkflowBundle,
   type CloudMapWorkflowRun,
-  type CloudMapWorkflowStep,
 } from "@/cloudmap/cloudMapWorkflowClient";
 import type { CloudMapAnalysisHandoff } from "@/cloudmap/cloudMapTypes";
 
 const props = defineProps<{
-  /** Task A 确认快照。没有时不能创建新 Run。 */
+  /** Task A 确认快照。 */
   handoff: CloudMapAnalysisHandoff | null;
+  /** 地图当前对准的异常。 */
+  focusedAnomalyId?: string | null;
 }>();
 
-/** 阶段导航。异常快照不是可执行阶段。 */
-const stages = [
-  { id: "SNAPSHOT", label: "异常快照", hint: "已确认的异常 ID" },
-  { id: "INTENT_ANALYSIS", label: "意图分析", hint: "由异常快照生成候选" },
-  { id: "BLUE_PLAN", label: "蓝方方案", hint: "使用已选意图" },
-  { id: "RED_PLAN", label: "红方方案", hint: "使用已选蓝方方案" },
-  { id: "RISK_ASSESSMENT", label: "风险评估", hint: "使用三个已选方案" },
-] as const;
+const emit = defineEmits<{
+  /** 返回异常查询。 */
+  back: [];
+  /** 在图上点异常快照时，让地图对准该异常。 */
+  "focus-anomaly": [anomalyId: string];
+}>();
 
-/** 可恢复的 Run。 */
+const rootRef = ref<HTMLElement | null>(null);
+const { isFullscreen, toggleFullscreen } = useFullscreenPanel(rootRef);
 const runs = ref<CloudMapWorkflowRun[]>([]);
-/** 最近一次服务端读模型。 */
 const bundle = ref<CloudMapWorkflowBundle | null>(null);
-/** 当前查看的阶段。 */
-const activeStage = ref<(typeof stages)[number]["id"]>("SNAPSHOT");
-/** 面板错误。 */
+const activeStage = ref<CloudMapGraphStage>("SNAPSHOT");
+const view = ref<"graph" | "map">("graph");
 const errorText = ref<string | null>(null);
-/** 请求进行中。 */
 const busy = ref(false);
-/** 展开原始 JSON 的 Artifact。 */
 const openRaw = ref<string | null>(null);
-/** 组件仍挂载时才接收请求结果。 */
+const candidateQuery = ref("");
+const scale = ref(1);
 let mounted = true;
-/** 最新一次恢复。更早的恢复结果不再写回界面。 */
 let restoreToken = 0;
 
 onUnmounted(() => {
@@ -56,52 +60,78 @@ onUnmounted(() => {
 /**
  * 监听确认快照。
  * 回调不返回清理函数。
- * 作用：新快照只刷新 Run 列表，不自动执行工具。
+ * 作用：只刷新可恢复列表，不自动执行工具。
  */
 watch(() => props.handoff?.preparationId, () => {
   void refreshRuns();
 }, { immediate: true });
 
 /**
- * 监听打开的 Run。
+ * 监听当前 Run。
  * 回调不返回清理函数。
- * 作用：切换 Run 后回到当前阶段，避免详情停在上一个 Run 的滚动位置语义里。
+ * 作用：打开 Run 后聚焦服务端当前阶段。
  */
 watch(() => bundle.value?.run.runId, () => {
   const stage = bundle.value?.run.currentStage;
-  activeStage.value = stage === "INTENT_ANALYSIS" || stage === "BLUE_PLAN" || stage === "RED_PLAN" || stage === "RISK_ASSESSMENT"
-    ? stage
-    : "RISK_ASSESSMENT";
+  activeStage.value = isStage(stage) ? stage : "RISK_ASSESSMENT";
   openRaw.value = null;
 });
 
 /**
- * 计算当前阶段的 Step。
- * 返回该阶段的执行记录。
- * 作用：详情区只展示正在查看的阶段。
+ * 计算当前 Run 的图。
+ * 返回节点和边。没有 Run 时为空。
+ * 作用：画布只投影这一次分析。
  */
-const activeSteps = computed(() => bundle.value?.steps.filter((step) => step.stage === activeStage.value) ?? []);
+const graph = computed(() => bundle.value ? buildCloudMapWorkflowGraph(bundle.value) : { nodes: [], edges: [] });
 
 /**
- * 计算当前阶段仍有效的产物。
- * 返回 Artifact 列表。
- * 作用：候选和评估结果卡片。
+ * 计算正在查看的节点。
+ * 返回节点摘要或 null。
+ * 作用：Inspector 跟随点击。
  */
-const activeArtifacts = computed(() =>
-  bundle.value?.artifacts.filter((artifact) => artifact.stage === activeStage.value && artifact.recordStatus === "ACTIVE") ?? [],
-);
+const activeNode = computed(() => graph.value.nodes.find((node) => node.id === activeStage.value) ?? null);
 
 /**
- * 计算当前阶段已失效但仍保留的产物。
- * 返回 Artifact 列表。
- * 作用：历史结果不会被当成当前有效结论。
+ * 计算当前阶段的有效产物。
+ * 返回 Artifact。
+ * 作用：候选和评估卡片。
  */
-const supersededArtifacts = computed(() =>
-  bundle.value?.artifacts.filter((artifact) => artifact.stage === activeStage.value && artifact.recordStatus === "SUPERSEDED") ?? [],
-);
+const activeArtifacts = computed(() => artifactsFor(activeStage.value, "ACTIVE"));
 
 /**
- * 重新读取 Run 列表。
+ * 计算当前阶段的失效产物。
+ * 返回 Artifact。
+ * 作用：历史可查看，但不能当作当前输入。
+ */
+const historyArtifacts = computed(() => artifactsFor(activeStage.value, "SUPERSEDED"));
+
+/**
+ * 计算搜索后的有效候选。
+ * 返回匹配摘要、详情或 ID 的产物。
+ * 作用：候选较多时缩小列表。
+ */
+const visibleArtifacts = computed(() => {
+  const query = candidateQuery.value.trim().toLowerCase();
+  if (!query) {
+    return activeArtifacts.value;
+  }
+  return activeArtifacts.value.filter((artifact) => {
+    const summary = textOf(artifact.payload, "summary").toLowerCase();
+    const details = textOf(artifact.payload, "details").toLowerCase();
+    return summary.includes(query) || details.includes(query) || (artifact.candidateId ?? "").toLowerCase().includes(query);
+  });
+});
+
+/**
+ * @param stage - 阶段
+ * @param status - 记录状态
+ */
+function artifactsFor(stage: string, status: string): CloudMapWorkflowArtifact[] {
+  return bundle.value?.artifacts.filter((artifact) => artifact.stage === stage && artifact.recordStatus === status) ?? [];
+}
+
+/**
+ * 读取 Run 列表。
  */
 async function refreshRuns(): Promise<void> {
   try {
@@ -112,7 +142,7 @@ async function refreshRuns(): Promise<void> {
 }
 
 /**
- * 用当前确认快照创建 Run。
+ * 用当前快照创建 Run。同一个 preparationId 不会新建第二个。
  */
 async function createRun(): Promise<void> {
   if (!props.handoff || busy.value) {
@@ -122,8 +152,7 @@ async function createRun(): Promise<void> {
   errorText.value = null;
   try {
     const run = await createCloudMapWorkflowRun(props.handoff);
-    if (!mounted || (bundle.value && bundle.value.run.runId !== run.runId)) {
-      await refreshRuns();
+    if (!mounted) {
       return;
     }
     bundle.value = await loadCloudMapWorkflowRun(run.runId);
@@ -136,7 +165,7 @@ async function createRun(): Promise<void> {
 }
 
 /**
- * @param runId - 要恢复的 Run
+ * @param runId - 要打开的 Run
  */
 async function restore(runId: string): Promise<void> {
   const token = ++restoreToken;
@@ -160,16 +189,17 @@ async function restore(runId: string): Promise<void> {
 }
 
 /**
- * @param retry - 是否重试失败阶段
+ * @param stage - 要执行的阶段
+ * @param retry - 失败重试，不是重复成功执行
  */
-async function runStage(retry: boolean): Promise<void> {
+async function runStage(stage: CloudMapGraphStage, retry = false): Promise<void> {
   const runId = bundle.value?.run.runId;
-  const stage = activeStage.value;
   if (!runId || stage === "SNAPSHOT" || busy.value) {
     return;
   }
   busy.value = true;
   errorText.value = null;
+  activeStage.value = stage;
   try {
     const loaded = retry
       ? await retryCloudMapWorkflowStage(runId, stage)
@@ -189,342 +219,338 @@ async function runStage(retry: boolean): Promise<void> {
 }
 
 /**
- * @param artifactId - 候选 Artifact
+ * 保存选择。只有新的选择才执行下一阶段。
+ *
+ * @param artifact - 当前有效候选
  */
-async function choose(artifactId: string): Promise<void> {
+async function choose(artifact: CloudMapWorkflowArtifact): Promise<void> {
   const runId = bundle.value?.run.runId;
-  if (!runId || busy.value) {
+  const stage = activeStage.value;
+  if (!runId || !artifact.candidateId || busy.value) {
     return;
   }
+  const previousSelectionId = bundle.value?.selections.find((item) => item.stage === stage && item.status === "ACTIVE")?.selectionId ?? null;
   busy.value = true;
   errorText.value = null;
   try {
-    const loaded = await selectCloudMapWorkflowCandidate(runId, artifactId);
+    const loaded = await selectCloudMapWorkflowCandidate(runId, artifact.artifactId);
     if (!mounted || bundle.value?.run.runId !== runId) {
       return;
     }
     bundle.value = loaded;
+    const nextSelectionId = loaded.selections.find((item) => item.stage === stage && item.status === "ACTIVE")?.selectionId ?? null;
+    const next = nextWorkflowStage(stage);
+    if (next && shouldAdvanceAfterSelection(previousSelectionId, nextSelectionId, stage)) {
+      activeStage.value = next;
+      const advanced = await executeCloudMapWorkflowStage(runId, next);
+      if (mounted && bundle.value?.run.runId === runId) {
+        bundle.value = advanced;
+      }
+    }
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : "选择失败";
+    if (mounted && bundle.value?.run.runId === runId) {
+      bundle.value = await loadCloudMapWorkflowRun(runId);
+    }
   } finally {
     busy.value = false;
   }
 }
 
 /**
- * @param stage - 阶段
+ * @param node - 被点击的节点
  */
-function latestStep(stage: string): CloudMapWorkflowStep | undefined {
-  return [...(bundle.value?.steps ?? [])].reverse().find((step) => step.stage === stage && step.status !== "CANCELLED");
-}
-
-/**
- * @param stage - 阶段
- */
-function stageStatus(stage: string): string {
-  if (stage === "SNAPSHOT") {
-    return bundle.value ? "已确认" : "未开始";
-  }
-  const step = latestStep(stage);
-  if (!step) {
-    return "未开始";
-  }
-  if (step.status === "RUNNING") {
-    return "执行中";
-  }
-  if (step.status === "FAILED") {
-    return "执行失败";
-  }
-  if (step.status === "SUCCEEDED") {
-    return "已成功";
-  }
-  if (step.status === "CANCELLED") {
-    return "已取消";
-  }
-  return step.status;
-}
-
-/**
- * @param stage - 阶段
- */
-function selectedArtifactId(stage: string): string | null {
-  return bundle.value?.selections.find((selection) => selection.stage === stage && selection.status === "ACTIVE")?.selectedArtifactId ?? null;
-}
-
-/**
- * @param artifact - 产物
- */
-function titleOf(artifact: CloudMapWorkflowArtifact): string {
-  const summary = artifact.payload.summary;
-  return typeof summary === "string" && summary ? summary : artifact.candidateId ?? artifact.artifactId;
-}
-
-/**
- * @param artifact - 产物
- */
-function detailsOf(artifact: CloudMapWorkflowArtifact): string {
-  const details = artifact.payload.details;
-  return typeof details === "string" ? details : "";
-}
-
-/**
- * @param artifact - 风险评估产物
- */
-function assessmentOf(artifact: CloudMapWorkflowArtifact): Record<string, unknown> | null {
-  const assessment = artifact.payload.assessment;
-  return assessment && typeof assessment === "object" && !Array.isArray(assessment)
-    ? assessment as Record<string, unknown>
-    : null;
-}
-
-/**
- * @param value - 检查对象
- */
-function checkSummary(value: unknown): { status: string; summary: string } | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return null;
-  }
-  const record = value as Record<string, unknown>;
-  if (typeof record.status !== "string" || typeof record.summary !== "string") {
-    return null;
-  }
-  return { status: record.status, summary: record.summary };
-}
-
-/**
- * @param artifact - 产物
- */
-function findingsOf(artifact: CloudMapWorkflowArtifact): Array<{ title: string; description: string; severity: string }> {
-  const assessment = assessmentOf(artifact);
-  const findings = assessment?.riskFindings;
-  if (!Array.isArray(findings)) {
-    return [];
-  }
-  return findings.flatMap((item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) {
-      return [];
+function openNode(node: CloudMapGraphNode): void {
+  activeStage.value = node.id;
+  view.value = "graph";
+  if (node.id === "SNAPSHOT") {
+    const anomalyId = props.focusedAnomalyId || bundle.value?.run.selectedAnomalyIds[0];
+    if (anomalyId) {
+      emit("focus-anomaly", anomalyId);
     }
-    const record = item as Record<string, unknown>;
-    if (typeof record.title !== "string" || typeof record.description !== "string") {
-      return [];
-    }
-    return [{
-      title: record.title,
-      description: record.description,
-      severity: typeof record.severity === "string" ? record.severity : "",
-    }];
-  });
+  }
 }
 
 /**
- * @param artifactId - Artifact
+ * @param value - 阶段字符串
+ */
+function isStage(value: string | undefined): value is CloudMapGraphStage {
+  return value === "SNAPSHOT" || value === "INTENT_ANALYSIS" || value === "BLUE_PLAN" || value === "RED_PLAN" || value === "RISK_ASSESSMENT";
+}
+
+/**
+ * @param payload - Artifact 原文
+ * @param key - 字段
+ */
+function textOf(payload: Record<string, unknown>, key: string): string {
+  const value = payload[key];
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * @param payload - Artifact 原文
+ */
+function numberOf(payload: Record<string, unknown>, key: string): number | null {
+  const value = payload[key];
+  return typeof value === "number" ? value : null;
+}
+
+/**
+ * @param artifactId - 要展开的产物
  */
 function toggleRaw(artifactId: string): void {
   openRaw.value = openRaw.value === artifactId ? null : artifactId;
 }
+
+/**
+ * @param delta - 缩放步进
+ */
+function zoom(delta: number): void {
+  scale.value = Math.min(1.8, Math.max(0.7, scale.value + delta));
+}
 </script>
 
 <template>
-  <section class="flow" aria-label="云图分析流程">
-    <header class="flow__head">
+  <section ref="rootRef" class="bench" :class="{ 'is-fullscreen': isFullscreen }" aria-label="云图分析工作台">
+    <header class="bench__bar">
       <div>
-        <p class="flow__kicker">分析工作区</p>
-        <h2>{{ bundle ? bundle.run.currentStage : "尚未创建流程" }}</h2>
-        <p v-if="bundle">{{ bundle.run.runId }} · {{ bundle.run.status }}</p>
+        <p class="bench__kicker">分析工作区</p>
+        <h2>{{ bundle?.run.currentStage ?? "尚未创建流程" }}</h2>
+        <p v-if="bundle">{{ bundle.run.runId }} · {{ bundle.run.status }} · 快照 {{ bundle.run.querySnapshotId }}</p>
       </div>
-      <div class="flow__head-actions">
-        <button type="button" class="flow__primary" :disabled="!props.handoff || busy" @click="createRun">创建流程</button>
-        <button v-for="run in runs" :key="run.runId" type="button" @click="restore(run.runId)">
-          恢复 {{ run.currentStage }}
-        </button>
+      <div class="bench__actions">
+        <button type="button" @click="emit('back')">返回异常查询</button>
+        <button type="button" :disabled="!props.handoff || busy" @click="createRun">创建流程</button>
+        <label>
+          Run
+          <select :value="bundle?.run.runId ?? ''" @change="restore(($event.target as HTMLSelectElement).value)">
+            <option value="" disabled>选择已有流程</option>
+            <option v-for="run in runs" :key="run.runId" :value="run.runId">{{ run.currentStage }} · {{ run.runId.slice(0, 8) }}</option>
+          </select>
+        </label>
+        <button type="button" :class="{ 'is-on': view === 'graph' }" @click="view = 'graph'">流程</button>
+        <button type="button" :class="{ 'is-on': view === 'map' }" @click="view = 'map'">地图</button>
+        <button type="button" @click="toggleFullscreen">{{ isFullscreen ? "退出全屏" : "全屏" }}</button>
       </div>
     </header>
-    <div class="flow__scroll">
-      <ol class="flow__steps">
-        <li v-for="(stage, index) in stages" :key="stage.id">
-          <button type="button" :class="{ 'is-on': activeStage === stage.id }" @click="activeStage = stage.id">
-            <span class="flow__index">{{ index + 1 }}</span>
-            <span>
-              <strong>{{ stage.label }}</strong>
-              <small>{{ stageStatus(stage.id) }} · {{ stage.hint }}</small>
-            </span>
-          </button>
-        </li>
-      </ol>
-      <p v-if="errorText" class="flow__error">{{ errorText }}</p>
-      <p v-if="busy">正在请求服务端，请等待本次执行结束。</p>
-      <article v-if="bundle" class="flow__detail">
-        <header>
-          <h3>{{ stages.find((stage) => stage.id === activeStage)?.label }}</h3>
-          <p>{{ stageStatus(activeStage) }}<span v-if="activeSteps[0]"> · 第 {{ activeSteps[0].attempt }} 次</span></p>
-        </header>
-        <section v-if="activeStage === 'SNAPSHOT'">
-          <p>异常 {{ bundle.run.selectedAnomalyIds.join("、") }}</p>
-          <p>查询快照 {{ bundle.run.querySnapshotId }}</p>
-        </section>
-        <section v-else>
-          <p v-if="activeSteps.length === 0">这个阶段还没有执行记录。</p>
-          <p v-for="step in activeSteps" :key="step.stepId">
-            {{ step.status }}<span v-if="step.priorStatus">，取消前是 {{ step.priorStatus }}</span>
-            <span v-if="step.error">。{{ step.error }}</span>
-          </p>
-          <div class="flow__ops">
-            <button type="button" class="flow__primary" :disabled="busy" @click="runStage(false)">执行</button>
-            <button v-if="latestStep(activeStage)?.status === 'FAILED'" type="button" :disabled="busy" @click="runStage(true)">重试</button>
+    <div class="bench__body">
+      <div v-show="view === 'graph'" class="bench__canvas">
+        <div class="bench__zoom">
+          <button type="button" @click="zoom(-0.1)">缩小</button>
+          <button type="button" @click="scale = 1">适配</button>
+          <button type="button" @click="zoom(0.1)">放大</button>
+        </div>
+        <div class="flow__scroll bench__canvas-scroll">
+          <div class="bench__graph" :style="{ transform: `scale(${scale})` }">
+            <article
+              v-for="(node, index) in graph.nodes"
+              :key="node.id"
+              class="bench__node"
+              :data-status="node.status"
+              :class="{ 'is-on': activeStage === node.id }"
+              @click="openNode(node)"
+            >
+              <span>{{ index + 1 }} · {{ node.status }}</span>
+              <strong>{{ node.label }}</strong>
+              <small>输入 {{ node.inputSummary }}</small>
+              <small>输出 {{ node.outputCount }}<span v-if="node.selectionId"> · 已选 {{ node.selectionId }}</span></small>
+            </article>
           </div>
-          <p v-if="activeArtifacts.length === 0">当前没有有效结果。</p>
-          <p v-else>有效结果 {{ activeArtifacts.length }} 条</p>
-          <ul class="flow__cards">
-            <li v-for="artifact in activeArtifacts" :key="artifact.artifactId" :class="{ 'is-on': selectedArtifactId(activeStage) === artifact.artifactId }">
-              <h4>{{ titleOf(artifact) }}</h4>
-              <p class="flow__id">{{ artifact.candidateId || artifact.artifactId }}</p>
-              <p v-if="detailsOf(artifact)">{{ detailsOf(artifact) }}</p>
-              <p class="flow__meta">{{ artifact.dataQuality.mock ? "模拟数据" : "响应未标记为模拟" }} · {{ artifact.dataQuality.source }}</p>
-              <template v-if="artifact.artifactType === 'RISK_ASSESSMENT'">
-                <p v-if="checkSummary(assessmentOf(artifact)?.spatiotemporalCheck)">
-                  时空检查 {{ checkSummary(assessmentOf(artifact)?.spatiotemporalCheck)?.status }}：{{ checkSummary(assessmentOf(artifact)?.spatiotemporalCheck)?.summary }}
-                </p>
-                <p v-if="checkSummary(assessmentOf(artifact)?.criteriaValidation)">
-                  准则检查 {{ checkSummary(assessmentOf(artifact)?.criteriaValidation)?.status }}：{{ checkSummary(assessmentOf(artifact)?.criteriaValidation)?.summary }}
-                </p>
-                <ul v-if="findingsOf(artifact).length">
-                  <li v-for="finding in findingsOf(artifact)" :key="finding.title">
-                    <strong>{{ finding.title }}</strong>
-                    <span v-if="finding.severity"> · {{ finding.severity }}</span>
-                    <p>{{ finding.description }}</p>
-                  </li>
-                </ul>
-              </template>
-              <button v-if="artifact.candidateId" type="button" :disabled="busy" @click="choose(artifact.artifactId)">
-                {{ selectedArtifactId(activeStage) === artifact.artifactId ? "当前选择" : "选择" }}
-              </button>
-              <button type="button" @click="toggleRaw(artifact.artifactId)">{{ openRaw === artifact.artifactId ? "收起原始数据" : "查看原始数据" }}</button>
-              <pre v-if="openRaw === artifact.artifactId">{{ JSON.stringify(artifact.payload, null, 2) }}</pre>
-            </li>
-          </ul>
-          <p v-if="supersededArtifacts.length">已保留 {{ supersededArtifacts.length }} 条失效历史，不作为当前结果。</p>
-        </section>
-      </article>
+        </div>
+      </div>
+      <div v-show="view === 'map'" class="bench__canvas">
+        <slot name="map" />
+      </div>
+      <aside class="bench__inspector flow__scroll">
+        <p v-if="errorText" class="bench__error">{{ errorText }}</p>
+        <p v-if="busy">正在按服务端状态执行，请等待本次请求结束。</p>
+        <template v-if="activeNode && bundle">
+          <h3>{{ activeNode.label }}</h3>
+          <p>{{ activeNode.status }}<span v-if="activeNode.stepId"> · {{ activeNode.stepId }}</span></p>
+          <p>Run {{ bundle.run.runId }}</p>
+          <p>输入：{{ activeNode.inputSummary }}</p>
+          <p v-if="activeNode.error">{{ activeNode.error }}</p>
+          <div class="bench__ops">
+            <button v-if="activeStage !== 'SNAPSHOT'" type="button" :disabled="busy" @click="runStage(activeStage, false)">执行</button>
+            <button v-if="activeNode.status === 'FAILED'" type="button" :disabled="busy" @click="runStage(activeStage, true)">重试</button>
+          </div>
+          <label v-if="activeArtifacts.length > 1">
+            筛选候选
+            <input v-model="candidateQuery" type="search" />
+          </label>
+          <p>有效结果 {{ activeArtifacts.length }} 条<span v-if="historyArtifacts.length">，失效历史 {{ historyArtifacts.length }} 条</span></p>
+          <article v-for="artifact in visibleArtifacts" :key="artifact.artifactId" class="bench__card" :class="{ 'is-on': activeNode.selectionId === artifact.candidateId }">
+            <h4>{{ textOf(artifact.payload, "summary") || artifact.candidateId || artifact.artifactId }}</h4>
+            <p>{{ artifact.candidateId || artifact.artifactId }}</p>
+            <p v-if="textOf(artifact.payload, 'details')">{{ textOf(artifact.payload, "details") }}</p>
+            <p v-if="numberOf(artifact.payload, 'confidence') !== null">置信度 {{ numberOf(artifact.payload, "confidence") }}</p>
+            <p>{{ artifact.dataQuality.mock ? "模拟数据" : "响应未标记为模拟" }} · {{ artifact.dataQuality.source }}</p>
+            <button v-if="artifact.candidateId" type="button" :disabled="busy" @click="choose(artifact)">
+              {{ activeNode.selectionId === artifact.candidateId ? "当前选择" : "选择并继续" }}
+            </button>
+            <button type="button" @click="toggleRaw(artifact.artifactId)">{{ openRaw === artifact.artifactId ? "收起原始数据" : "查看原始数据" }}</button>
+            <pre v-if="openRaw === artifact.artifactId">{{ JSON.stringify(artifact.payload, null, 2) }}</pre>
+          </article>
+          <article v-for="artifact in historyArtifacts" :key="artifact.artifactId" class="bench__card is-history">
+            <h4>已失效 · {{ textOf(artifact.payload, "summary") || artifact.artifactId }}</h4>
+            <p>不能作为当前阶段输入。</p>
+          </article>
+        </template>
+        <p v-else>确认异常快照后创建流程。图只显示当前 Run。</p>
+      </aside>
     </div>
   </section>
 </template>
 
 <style scoped>
-.flow {
+.bench {
   display: flex;
   flex-direction: column;
   min-height: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--color-surface);
+  background: var(--color-page);
   color: var(--color-text-primary);
 }
-.flow__head,
-.flow__detail header,
-.flow__ops,
-.flow__head-actions {
+.bench.is-fullscreen {
+  background: var(--color-page);
+}
+.bench__bar,
+.bench__actions,
+.bench__ops {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   align-items: center;
+  flex-wrap: wrap;
 }
-.flow__head {
-  flex-shrink: 0;
-  padding: 12px 14px;
+.bench__bar {
+  justify-content: space-between;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
 }
-.flow__scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 12px 14px 20px;
-}
-.flow__kicker,
-.flow__id,
-.flow__meta,
-.flow small,
-.flow p {
+.bench__kicker,
+.bench p,
+.bench small {
+  margin: 0;
   color: var(--color-text-secondary);
+  font-size: 12px;
 }
-.flow h2,
-.flow h3,
-.flow h4,
-.flow p {
+.bench h2,
+.bench h3,
+.bench h4 {
   margin: 0;
 }
-.flow h2 {
+.bench h2 {
   font-size: 18px;
 }
-.flow__steps {
+.bench__body {
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
-  margin: 0 0 12px;
-  padding: 0;
-  list-style: none;
+  grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.8fr);
 }
-.flow__steps button,
-.flow button {
+.bench__canvas,
+.bench__inspector {
+  min-height: 0;
+  min-width: 0;
+}
+.bench__canvas {
+  position: relative;
+  overflow: hidden;
+  background: var(--color-surface-muted);
+}
+.bench__canvas-scroll,
+.bench__inspector {
+  height: 100%;
+  overflow: auto;
+}
+.bench__zoom {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  top: 8px;
+  left: 8px;
+}
+.bench__graph {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  min-width: max-content;
+  padding: 48px 24px;
+  transform-origin: left center;
+}
+.bench__node {
+  width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  cursor: pointer;
+  position: relative;
+}
+.bench__node:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  right: -24px;
+  top: 50%;
+  width: 20px;
+  border-top: 1px solid var(--color-border-strong);
+}
+.bench__node.is-on {
+  border-color: var(--color-primary);
+}
+.bench__node[data-status="FAILED"] {
+  border-color: var(--color-danger);
+}
+.bench__node[data-status="CANCELLED"],
+.bench__node[data-status="SUPERSEDED"] {
+  opacity: 0.72;
+}
+.bench__inspector {
+  padding: 12px;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+.bench__card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+.bench__card.is-on {
+  border-color: var(--color-primary);
+}
+.bench__card.is-history {
+  opacity: 0.75;
+}
+.bench button,
+.bench select,
+.bench input {
   border: 1px solid var(--color-border);
   background: var(--color-surface-muted);
   color: inherit;
   border-radius: 6px;
-  padding: 8px;
-  text-align: left;
-  cursor: pointer;
+  padding: 6px 8px;
 }
-.flow__steps button {
-  display: flex;
-  gap: 8px;
-  width: 100%;
-}
-.flow__steps button.is-on,
-.flow__cards .is-on {
+.bench button.is-on {
   border-color: var(--color-primary);
 }
-.flow__index {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--color-surface-active);
-  font-size: 12px;
-}
-.flow__steps small {
-  display: block;
-}
-.flow__primary {
-  background: var(--color-primary);
-  color: var(--color-text-inverse);
-  border-color: transparent;
-}
-.flow__error {
+.bench__error {
   color: var(--color-danger);
 }
-.flow__detail {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.flow__scroll {
+  min-height: 0;
+  overflow-y: auto;
 }
-.flow__cards {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.flow__cards li {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-}
-.flow pre {
+.bench pre {
   margin: 0;
   max-height: 220px;
   overflow: auto;
@@ -533,8 +559,11 @@ function toggleRaw(artifactId: string): void {
   font-size: 12px;
 }
 @media (max-width: 960px) {
-  .flow__steps {
+  .bench__body {
     grid-template-columns: 1fr;
+  }
+  .bench__inspector {
+    max-height: 45%;
   }
 }
 </style>

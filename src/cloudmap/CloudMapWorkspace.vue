@@ -3,12 +3,15 @@
  * 云图准备态工作区。
  * 进入云图模式后挂载，离开时如果父级用 v-show 则保留查询和选择。
  */
-import { onMounted } from "vue";
+import { onMounted, ref } from "vue";
 import CloudMapAnomalyList from "@/cloudmap/CloudMapAnomalyList.vue";
 import CloudMapMapView from "@/cloudmap/CloudMapMapView.vue";
 import CloudMapQueryPanel from "@/cloudmap/CloudMapQueryPanel.vue";
 import CloudMapWorkflowPanel from "@/cloudmap/CloudMapWorkflowPanel.vue";
 import { useCloudMapPreparation } from "@/cloudmap/useCloudMapPreparation";
+
+/** 准备查询和分析工作台是两种页面，不把查询表单留在分析图上。 */
+const analysis = ref(false);
 
 const {
   scenario,
@@ -41,7 +44,7 @@ onMounted(() => {
 
 <template>
   <div class="cloudmap-workspace">
-    <div class="cloudmap-workspace__main">
+    <div v-show="!analysis" class="cloudmap-workspace__main">
       <div class="cloudmap-workspace__side">
         <CloudMapQueryPanel
           :scenario="scenario"
@@ -63,9 +66,29 @@ onMounted(() => {
           @toggle="selectFromList"
         />
       </div>
-      <div class="cloudmap-workspace__stage">
+      <CloudMapMapView
+        v-if="!analysis"
+        class="cloudmap-workspace__map"
+        :points="mapCollections.points"
+        :tracks="mapCollections.tracks"
+        :selected-ids="selectedAnomalyIds"
+        :focus-center="focusCenter"
+        :unmapped-count="mapCollections.unmappedIds.length"
+        :anomalies="anomalies"
+        :focused-id="focusedAnomalyId"
+        @select-anomaly="selectFromMap"
+      />
+    </div>
+    <CloudMapWorkflowPanel
+      v-if="analysis"
+      class="cloudmap-workspace__flow"
+      :handoff="handoff"
+      :focused-anomaly-id="focusedAnomalyId"
+      @back="analysis = false"
+      @focus-anomaly="focusedAnomalyId = $event"
+    >
+      <template #map>
         <CloudMapMapView
-          class="cloudmap-workspace__map"
           :points="mapCollections.points"
           :tracks="mapCollections.tracks"
           :selected-ids="selectedAnomalyIds"
@@ -75,10 +98,9 @@ onMounted(() => {
           :focused-id="focusedAnomalyId"
           @select-anomaly="selectFromMap"
         />
-        <CloudMapWorkflowPanel class="cloudmap-workspace__flow" :handoff="handoff" />
-      </div>
-    </div>
-    <footer class="cloudmap-workspace__bar">
+      </template>
+    </CloudMapWorkflowPanel>
+    <footer v-show="!analysis" class="cloudmap-workspace__bar">
       <p>
         <template v-if="handoff">
           已确认 {{ handoff.selectedAnomalyIds.length }} 条，快照
@@ -96,6 +118,9 @@ onMounted(() => {
           @click="startAnalysis"
         >
           开始分析
+        </button>
+        <button v-if="handoff" type="button" class="cloudmap-workspace__start" @click="analysis = true">
+          进入分析
         </button>
         <button v-if="handoff" type="button" @click="releaseConfirmation">
           解除确认

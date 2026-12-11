@@ -54,15 +54,8 @@ export interface CloudMapWorkflowArtifact {
   candidateId: string | null;
   /** 是否仍可选择。 */
   recordStatus: string;
-  /** MCP 原文。只读取实际存在的字段。 */
-  payload: {
-    /** 摘要。 */
-    summary?: string;
-    /** 详情。 */
-    details?: string;
-    /** 风险评估正文。 */
-    assessment?: unknown;
-  };
+  /** MCP 原文。只读取实际返回的字段。 */
+  payload: Record<string, unknown>;
   /** 数据质量。 */
   dataQuality: { mock: boolean; source: string };
 }
