@@ -22,7 +22,7 @@
 | src/cloudmap/cloudMapChatGraph.ts | 新增 | 六步问答节点 |
 | src/cloudmap/CloudMapAgentPane.vue | 新增 | 左侧问答和选择 |
 | src/cloudmap/CloudMapChatBoard.vue | 新增 | 流程图和坐标地图 |
-| src/cloudmap/CloudMapWorkspace.vue | 修改 | 挂上问答流程图 |
+| src/cloudmap/CloudMapWorkspace.vue | 修改 | 仅挂载 Agent 问答流程图，不自动调 MCP 场景/异常查询 |
 | tests/cloudMapAgentChat.test.ts | 新增 | 路由、引用、适配 |
 | package.json | 修改 | 纳入新测试 |
 
@@ -34,11 +34,21 @@
 
 ## 上下文
 
-goal 分为「用户问题」和「用户选中的上一轮内容」。引用正文必须出现在当前会话的助手消息中。消息自带 id 时，`sourceTurnId` 必须等于该 id。失败时输入框和引用保留，不自动重发。
+goal 分为「用户问题」和「用户选中的上一轮内容」。引用正文必须出现在当前会话的助手消息中。`sourceTurnId` 等于某条消息 id 时，正文必须在那一条里；界面轮次号对不上 Harness 消息 id 时，只要正文出现在任一助手回答里即可。不能引用用户自己的话。失败时输入框和引用保留，不自动重发。
 
 ## 展示
 
 `adaptCloudMapAnswer` 识别编号事件、Markdown 和 `--- item ---`。没有 `pruned:` 行的 item 视为截断并舍弃。空的风险等级和推荐标记保留为空。`readCoordinatePairs` 只收集成对的纬度经度。
+
+云图模式主工作区为左侧 Harness 问答 + 右侧 `CloudMapChatBoard`：顶部六步引导（带入默认问题、缺引用时提示），主画布为分析结果图（事件/候选/分析节点与引用箭头），有经纬度时下方显示地图。数据只读 Agent 轮次，进入云图不再 `POST /api/cloudmap/scenario`。MCP 异常查询与工作流仍留在代码库，但不在云图主界面挂载。
+
+## 2026-12-11 晚间：版本标签与引用回填
+
+点会话从 Harness 全量同步时，会解析 goal 里的「用户选中的上一轮内容」，写入 `metadata.cloudMapSelectedContext`（含 `harness_<助手消息 id>` 与 `event_n`），hydrate 后分析图可自动画出引用边，无需再手选事件。
+
+右侧 v1/v2/v3 副标题改为步骤名（事件 / 异常分析 / 意图…），不再一律显示「云图」。同步完成后自动 `restoreCloudMapTurn` 最后一轮。
+
+用户提供的 trace（`msg_4b38f132f107`）对应的问题是「分析当前事件有哪些异常？」，助手正文为五条异常说明；trace 内 `ui_step` 的 dashboard JSON 是子 Agent 内部产物，云图 UI 不把它当作该轮 Schema。若 Harness 里尚未出现「分析意图」的 user 消息，则不会有第四轮 v4。
 
 ## 测试记录
 

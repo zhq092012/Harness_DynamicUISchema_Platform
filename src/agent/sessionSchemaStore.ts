@@ -1,6 +1,7 @@
 import type { ArtifactFallbackInfo, AssistantMessageArtifact } from "@/agent/artifacts";
 import type { GenerationMode } from "@/agent/generationMode";
 import type { AgentTurnMetadata } from "@/agent/types";
+import type { CloudMapConversationUiState } from "@/cloudmap/cloudMapUiStateTypes";
 
 /** localStorage 根键 */
 export const SESSION_SCHEMA_STORE_KEY = "harness-component-demo.sessionSchemaStore.v1";
@@ -81,6 +82,8 @@ export interface ConversationLocalState {
   schemaHistory: SchemaVersionRecord[];
   /** 本会话每一轮提问与回答，含失败轮次 */
   turnLog?: AgentTurnLogEntry[];
+  /** 云图：引用、草稿、焦点与版本选择（刷新后恢复） */
+  cloudMapUiState?: CloudMapConversationUiState;
   /** 创建时间 ISO */
   createdAt: string;
   /** 更新时间 ISO */

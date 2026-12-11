@@ -33,21 +33,102 @@ export interface CloudMapChatGraphNode {
   turnId: string | null;
 }
 
-const STEPS: Array<{ id: CloudMapChatStageId; label: string; pattern: RegExp; paintStage: CloudMapChatGraphNode["paintStage"] }> = [
-  { id: "events", label: "事件", pattern: /有哪些事件/, paintStage: "SNAPSHOT" },
-  { id: "anomaly", label: "异常分析", pattern: /分析异常/, paintStage: "INTENT_ANALYSIS" },
-  { id: "intent", label: "意图", pattern: /分析意图/, paintStage: "INTENT_ANALYSIS" },
-  { id: "blue", label: "蓝方方案", pattern: /生成蓝方方案/, paintStage: "BLUE_PLAN" },
-  { id: "red", label: "红方方案", pattern: /生成红方方案/, paintStage: "RED_PLAN" },
-  { id: "assessment", label: "评估", pattern: /生成评估/, paintStage: "RISK_ASSESSMENT" },
+/** 六步顺序；重跑某步时该步及之后轮次均作废。 */
+export const CLOUDMAP_CHAT_STAGE_ORDER: readonly CloudMapChatStageId[] = [
+  "events",
+  "anomaly",
+  "intent",
+  "blue",
+  "red",
+  "assessment",
 ];
+
+const STEPS: Array<{ id: CloudMapChatStageId; label: string; paintStage: CloudMapChatGraphNode["paintStage"] }> = [
+  { id: "events", label: "事件", paintStage: "SNAPSHOT" },
+  { id: "anomaly", label: "异常分析", paintStage: "INTENT_ANALYSIS" },
+  { id: "intent", label: "意图", paintStage: "INTENT_ANALYSIS" },
+  { id: "blue", label: "蓝方方案", paintStage: "BLUE_PLAN" },
+  { id: "red", label: "红方方案", paintStage: "RED_PLAN" },
+  { id: "assessment", label: "评估", paintStage: "RISK_ASSESSMENT" },
+];
+
+/**
+ * 判断用户问题属于哪一步（与 cloudMapStepGuide 默认问法一致）。
+ *
+ * @param stageId - 步骤 id
+ * @param userMessage - 用户问题
+ */
+export function matchesCloudMapChatStage(stageId: CloudMapChatStageId, userMessage: string): boolean {
+  const text = userMessage.trim();
+  switch (stageId) {
+    case "events":
+      return /有哪些事件/.test(text);
+    case "anomaly":
+      return /分析.*异常/.test(text) || /有哪些异常/.test(text);
+    case "intent":
+      return /分析意图/.test(text);
+    case "blue":
+      return /生成蓝方/.test(text);
+    case "red":
+      return /生成红方/.test(text);
+    case "assessment":
+      return /生成评估/.test(text);
+    default:
+      return false;
+  }
+}
+
+/**
+ * @param userMessage - 用户问题
+ */
+export function inferCloudMapChatStageId(userMessage: string): CloudMapChatStageId | null {
+  const matched = STEPS.find((step) => matchesCloudMapChatStage(step.id, userMessage));
+  return matched?.id ?? null;
+}
+
+/**
+ * 重跑某步前：去掉该步及之后所有轮次，仅保留更早步骤。
+ *
+ * @param turns - 当前轮次
+ * @param stageId - 即将发送的步骤
+ */
+export function dropCloudMapTurnsFromStage<T extends { userMessage: string }>(
+  turns: readonly T[],
+  stageId: CloudMapChatStageId,
+): T[] {
+  const cutIndex = CLOUDMAP_CHAT_STAGE_ORDER.indexOf(stageId);
+  if (cutIndex < 0) {
+    return [...turns];
+  }
+  return turns.filter((turn) => {
+    const turnStage = inferCloudMapChatStageId(turn.userMessage);
+    if (!turnStage) {
+      return true;
+    }
+    return CLOUDMAP_CHAT_STAGE_ORDER.indexOf(turnStage) < cutIndex;
+  });
+}
+
+/**
+ * 该步在现有轮次中是否已经成功完成（用于区分重跑与首次执行）。
+ *
+ * @param stageId - 步骤
+ * @param turns - 轮次
+ */
+export function isCloudMapStageSucceeded(
+  stageId: CloudMapChatStageId,
+  turns: readonly CloudMapChatTurn[],
+): boolean {
+  const graph = buildCloudMapChatGraph(turns);
+  return graph.find((node) => node.id === stageId)?.status === "SUCCEEDED";
+}
 
 /**
  * @param turns - 当前会话已发生的轮次
  */
 export function buildCloudMapChatGraph(turns: readonly CloudMapChatTurn[]): CloudMapChatGraphNode[] {
-  return STEPS.map((step) => {
-    const matched = [...turns].reverse().find((turn) => step.pattern.test(turn.userMessage));
+  const raw = STEPS.map((step) => {
+    const matched = [...turns].reverse().find((turn) => matchesCloudMapChatStage(step.id, turn.userMessage));
     return {
       id: step.id,
       label: step.label,
@@ -56,6 +137,68 @@ export function buildCloudMapChatGraph(turns: readonly CloudMapChatTurn[]): Clou
       turnId: matched?.turnId ?? null,
     };
   });
+  return applySequentialStepGate(raw);
+}
+
+/**
+ * 串行六步：上一步未 SUCCEEDED 时，后续不得显示为 SUCCEEDED / RUNNING。
+ *
+ * @param nodes - 按轮次匹配后的原始状态
+ */
+function applySequentialStepGate(nodes: readonly CloudMapChatGraphNode[]): CloudMapChatGraphNode[] {
+  const result: CloudMapChatGraphNode[] = [];
+  let chainOpen = true;
+  for (const node of nodes) {
+    let status = node.status;
+    let turnId = node.turnId;
+    if (!chainOpen && (status === "SUCCEEDED" || status === "RUNNING")) {
+      status = "PENDING";
+      turnId = null;
+    }
+    if (status === "SUCCEEDED") {
+      chainOpen = true;
+    } else {
+      chainOpen = false;
+    }
+    result.push({ ...node, status, turnId });
+  }
+  return result;
+}
+
+/**
+ * 是否允许进入该步（发送或带入新问题）。已完成步骤可再次点选查看。
+ *
+ * @param stageId - 目标步骤
+ * @param turns - 已有轮次
+ */
+export function canExecuteCloudMapStage(
+  stageId: CloudMapChatStageId,
+  turns: readonly CloudMapChatTurn[],
+): { ok: boolean; reason?: string } {
+  const graph = buildCloudMapChatGraph(turns);
+  const index = graph.findIndex((node) => node.id === stageId);
+  if (index < 0) {
+    return { ok: false, reason: "未知步骤" };
+  }
+  const target = graph[index];
+  if (target?.status === "SUCCEEDED") {
+    return { ok: true };
+  }
+  for (let priorIndex = 0; priorIndex < index; priorIndex += 1) {
+    const prior = graph[priorIndex];
+    if (!prior || prior.status !== "SUCCEEDED") {
+      const stateLabel = prior?.status === "RUNNING"
+        ? "执行中"
+        : prior?.status === "FAILED"
+          ? "失败"
+          : "未完成";
+      return {
+        ok: false,
+        reason: `「${prior?.label ?? "上一步"}」${stateLabel}，请先完成后再进行「${target?.label ?? "该步"}」。`,
+      };
+    }
+  }
+  return { ok: true };
 }
 
 /**

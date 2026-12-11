@@ -47,6 +47,30 @@ import {
 import { shouldUseBaselineForAgentSchemaCommit } from "@/agent/uiSchemaGoalMode";
 import CloudMapWorkspace from "@/cloudmap/CloudMapWorkspace.vue";
 import CloudMapAgentPane from "@/cloudmap/CloudMapAgentPane.vue";
+import {
+  cloudMapActiveTurnId,
+  cloudMapCitation,
+  cloudMapDraft,
+  cloudMapTurns,
+  registerCloudMapTurnPersist,
+  resetCloudMapAgentSession,
+  restoreCloudMapTurn,
+} from "@/cloudmap/cloudMapAgentSession";
+import {
+  conversationLooksLikeCloudMap,
+  hydrateCloudMapTurnsFromStore,
+  rebuildCloudMapSessionStoreFromTurns,
+  shouldResyncCloudMapFromHarness,
+  syncCloudMapQaFromHarnessMessages,
+} from "@/cloudmap/cloudMapSessionSync";
+import { cloudMapStepLabel } from "@/cloudmap/cloudMapHarnessMessages";
+import {
+  applyCloudMapUiState,
+  flushCloudMapUiState,
+  registerCloudMapSchemaVersionWriter,
+  registerCloudMapUiPersistenceContext,
+  shouldUseLocalCloudMapTurns,
+} from "@/cloudmap/cloudMapUiPersistence";
 
 /** Agent 类型 */
 import type {
@@ -258,6 +282,48 @@ const schemaHistory = ref<SchemaVersionRecord[]>([]);
 const turnLog = ref<AgentTurnLogEntry[]>([]);
 /** 右侧版本列表当前选中的 versionId（点击或新生成时更新，不依赖 JSON 文本比对） */
 const selectedSchemaVersionId = ref<string | null>(null);
+
+/**
+ * 计算云图模式下版本按钮数据源。
+ * 返回 generationMode 为 cloudmap 的 schema 记录列表。
+ * 作用：v1/v2/v3 与下方问答记录共用同一条 SchemaVersionRecord。
+ */
+const cloudMapSchemaHistory = computed(() =>
+  schemaHistory.value.filter((record) => record.generationMode === "cloudmap"),
+);
+
+/**
+ * 计算当前高亮云图版本记录。
+ * 返回 selectedSchemaVersionId 对应的 cloudmap 记录。
+ * 作用：问答记录区只展示该轮的问与答。
+ */
+const activeCloudMapSchemaRecord = computed((): SchemaVersionRecord | null => {
+  const cloudmapOnly = cloudMapSchemaHistory.value;
+  if (cloudmapOnly.length === 0) {
+    return null;
+  }
+  if (selectedSchemaVersionId.value) {
+    const matched = cloudmapOnly.find((record) => record.versionId === selectedSchemaVersionId.value);
+    if (matched) {
+      return matched;
+    }
+  }
+  return cloudmapOnly[cloudmapOnly.length - 1] ?? null;
+});
+
+/**
+ * 计算当前云图版本序号（从 1 起）。
+ * 返回与版本按钮 vN 一致的数字。
+ * 作用：问答记录标题与上方 v 标签对齐。
+ */
+const activeCloudMapSchemaIndex = computed((): number => {
+  const record = activeCloudMapSchemaRecord.value;
+  if (!record) {
+    return 0;
+  }
+  const index = cloudMapSchemaHistory.value.findIndex((item) => item.versionId === record.versionId);
+  return index >= 0 ? index + 1 : 0;
+});
 
 /** 最近一轮诊断信息 */
 const lastMetadata = ref<AgentTurnMetadata | undefined>();
@@ -691,7 +757,14 @@ function applyDefaultSchemaVersionSelection(history: SchemaVersionRecord[]): voi
     selectedSchemaVersionId.value = null;
     return;
   }
-  selectedSchemaVersionId.value = history[history.length - 1]?.versionId ?? null;
+  if (generationMode.value === "cloudmap") {
+    const cloudmapRecords = history.filter((record) => record.generationMode === "cloudmap");
+    selectedSchemaVersionId.value = cloudmapRecords[cloudmapRecords.length - 1]?.versionId
+      ?? history[history.length - 1]?.versionId
+      ?? null;
+  } else {
+    selectedSchemaVersionId.value = history[history.length - 1]?.versionId ?? null;
+  }
   syncSelectedSchemaVersionFromEditor();
 }
 
@@ -701,12 +774,25 @@ function applyDefaultSchemaVersionSelection(history: SchemaVersionRecord[]): voi
  * @param conversationId - Harness id
  * @param title - 会话标题
  */
+/**
+ * 刷新右侧 Schema 版本与问答记录。
+ *
+ * @param conversationId - 当前 Harness 会话
+ */
+function refreshSchemaSidebarFromStore(conversationId: string): void {
+  const bucket = sessionStore.value.conversations[conversationId];
+  schemaHistory.value = [...(bucket?.schemaHistory ?? [])];
+  turnLog.value = [...(bucket?.turnLog ?? [])];
+  applyDefaultSchemaVersionSelection(schemaHistory.value);
+}
+
 function applyLocalConversationState(conversationId: string, title: string): void {
   const bucket = ensureConversationState(sessionStore.value, conversationId, title);
-  /** 设置 Schema 历史 */
-  schemaHistory.value = [...bucket.schemaHistory];
-  turnLog.value = [...(bucket.turnLog ?? [])];
-  applyDefaultSchemaVersionSelection(schemaHistory.value);
+  refreshSchemaSidebarFromStore(conversationId);
+  if (generationMode.value === "cloudmap") {
+    hydrateCloudMapTurnsFromStore(sessionStore.value, conversationId);
+    applyCloudMapUiState(bucket);
+  }
   const snapshot = resolveConversationSchemaPanel({ bucket, messages: [] });
   if (snapshot) {
     applySchemaPanelSnapshot(snapshot, bucket);
@@ -756,6 +842,7 @@ async function onCreateHarnessConversation(): Promise<void> {
   }
   /** 重置会话页面状态 */
   resetConversationPageState(sessionStore.value, created.conversationId, created.title ?? "新会话");
+  resetCloudMapAgentSession();
   /** 设置 Harness 会话 id */
   harnessConversationId.value = created.conversationId;
   /** 设置当前会话标题 */
@@ -812,15 +899,15 @@ async function onSelectConversation(conversationId: string): Promise<void> {
   }
   /** 设置会话忙碌状态 */
   sessionBusy.value = true;
+  agentStatusMessage.value = `正在从 Harness 拉取会话 ${conversationId}…`;
   /** 设置 Harness 会话 id */
   harnessConversationId.value = conversationId;
   setActiveConversation(sessionStore.value, conversationId);
+  resetCloudMapAgentSession();
   /** 设置当前会话标题 */
   const summary = conversationList.value.find((item) => item.id === conversationId);
   currentConversationTitle.value = summary?.title ?? conversationId;
-  /** 应用本地会话状态 */
-  applyLocalConversationState(conversationId, currentConversationTitle.value);
-  /** 拉取会话详情 */
+  /** 先从 Harness 拉 messages，再同步本地版本与问答记录 */
   const detail = await loadConversationDetail(conversationId);
   /** 设置会话忙碌状态为 false */
   sessionBusy.value = false;
@@ -830,6 +917,51 @@ async function onSelectConversation(conversationId: string): Promise<void> {
   }
   /** 确保会话状态 */
   const bucket = ensureConversationState(sessionStore.value, conversationId, detail.title ?? "新会话");
+  const detailTitle = detail.title ?? summary?.title ?? conversationId;
+  if (conversationLooksLikeCloudMap(detail.messages ?? [], detailTitle, bucket.lastGenerationMode)) {
+    generationMode.value = "cloudmap";
+  const refreshedBucket = sessionStore.value.conversations[conversationId];
+  const harnessMessages = detail.messages ?? [];
+  const useLocalOnly = shouldUseLocalCloudMapTurns(refreshedBucket)
+    && !shouldResyncCloudMapFromHarness(refreshedBucket, harnessMessages);
+  if (useLocalOnly) {
+      hydrateCloudMapTurnsFromStore(sessionStore.value, conversationId);
+      refreshSchemaSidebarFromStore(conversationId);
+      applyCloudMapUiState(refreshedBucket);
+      const ui = refreshedBucket?.cloudMapUiState;
+      if (ui?.selectedSchemaVersionId) {
+        const record = schemaHistory.value.find((item) => item.versionId === ui.selectedSchemaVersionId);
+        if (record) {
+          onActivateSchemaVersion(record);
+        }
+      } else {
+        const lastTurn = cloudMapTurns.value[cloudMapTurns.value.length - 1];
+        if (lastTurn) {
+          restoreCloudMapTurn(lastTurn.turnId);
+        }
+      }
+      agentStatusMessage.value = "已恢复本地云图进度、步骤状态与选择";
+    } else {
+      const synced = syncCloudMapQaFromHarnessMessages(
+        sessionStore.value,
+        conversationId,
+        detailTitle,
+        harnessMessages,
+      );
+      refreshSchemaSidebarFromStore(conversationId);
+      applyCloudMapUiState(sessionStore.value.conversations[conversationId]);
+      const lastTurn = cloudMapTurns.value[cloudMapTurns.value.length - 1];
+      if (lastTurn) {
+        restoreCloudMapTurn(lastTurn.turnId);
+      }
+      agentStatusMessage.value = synced > 0
+        ? `已从 Harness 同步 ${synced} 轮云图问答（Schema v1…v${synced}、问答记录）`
+        : "已拉取 Harness 会话，但消息里还没有可识别的云图问答（需「用户问题：」或六步默认问法，且助手有正文或 trace 契约）";
+    }
+    flushCloudMapUiState();
+  } else {
+    applyLocalConversationState(conversationId, detailTitle);
+  }
   const restoredPrompt = resolveUserPromptForConversation({
     bucket,
     messages: detail.messages ?? [],
@@ -958,6 +1090,9 @@ function summarizeSchema(raw: string): { types: string[]; ids: string[] } {
  * @param record - 版本记录
  */
 function versionSummary(record: SchemaVersionRecord): string {
+  if (record.generationMode === "cloudmap") {
+    return record.componentTypes[0] ?? cloudMapStepLabel(record.userMessage);
+  }
   if (record.artifactKind === "business-report") {
     return "报告";
   }
@@ -989,7 +1124,7 @@ function pushArtifactVersion(
     userMessage,
     generationMode: generationMode.value,
     uiSchemaText: text,
-    componentTypes: artifactKind === "business-report" ? ["报告"] : ["问答"],
+    componentTypes: generationMode.value === "cloudmap" ? ["云图"] : artifactKind === "business-report" ? ["报告"] : ["问答"],
     artifactKind,
     metadata,
   });
@@ -1000,8 +1135,37 @@ function pushArtifactVersion(
 
 function onActivateSchemaVersion(record: SchemaVersionRecord): void {
   selectedSchemaVersionId.value = record.versionId;
+  if (record.generationMode === "cloudmap") {
+    flushCloudMapUiState({ selectedSchemaVersionId: record.versionId });
+  }
   if (record.generationMode) {
     generationMode.value = record.generationMode;
+  }
+  if (record.generationMode === "cloudmap") {
+    const matched = cloudMapTurns.value.find(
+      (turn) => turn.turnId === record.metadata?.cloudMapTurnId
+        || (turn.userMessage === record.userMessage
+          && (turn.assistantMessage === record.uiSchemaText || turn.error === record.uiSchemaText)),
+    );
+    if (matched) {
+      restoreCloudMapTurn(matched.turnId);
+      return;
+    }
+    const turnId = record.metadata?.cloudMapTurnId ?? record.versionId;
+    cloudMapTurns.value = [...cloudMapTurns.value, {
+      turnId,
+      userMessage: record.userMessage,
+      selectedContext: record.metadata?.cloudMapSelectedContext
+        ? { ...record.metadata.cloudMapSelectedContext }
+        : null,
+      assistantMessage: record.uiSchemaText,
+      rawResponse: null,
+      status: "success",
+      error: null,
+      createdAt: record.createdAt,
+    }];
+    restoreCloudMapTurn(turnId);
+    return;
   }
   if (record.artifactKind === "business-report") {
     tryApplyReportDocumentText(record.uiSchemaText);
@@ -1424,6 +1588,53 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
   rememberAgentTurn(harnessId, message, agentStatusMessage.value);
 }
 
+registerCloudMapTurnPersist((turns, conversationId) => {
+  rebuildCloudMapSessionStoreFromTurns(
+    sessionStore.value,
+    conversationId,
+    currentConversationTitle.value,
+    [...turns],
+  );
+  refreshSchemaSidebarFromStore(conversationId);
+  flushCloudMapUiState();
+});
+
+registerCloudMapUiPersistenceContext({
+  conversationId: () => harnessConversationId.value || null,
+  title: () => currentConversationTitle.value,
+  store: () => sessionStore.value,
+});
+registerCloudMapSchemaVersionWriter((versionId) => {
+  selectedSchemaVersionId.value = versionId;
+});
+
+let cloudMapUiFlushTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * 云图模式下防抖写入引用、草稿与选中轮次。
+ */
+function scheduleCloudMapUiFlush(): void {
+  if (generationMode.value !== "cloudmap") {
+    return;
+  }
+  if (cloudMapUiFlushTimer) {
+    clearTimeout(cloudMapUiFlushTimer);
+  }
+  cloudMapUiFlushTimer = setTimeout(() => {
+    flushCloudMapUiState();
+  }, 280);
+}
+
+/**
+ * 监听云图引用与输入草稿。
+ * 回调不返回清理函数。
+ * 作用：刷新页面后恢复用户选择与执行上下文。
+ */
+watch(
+  [cloudMapCitation, cloudMapDraft, cloudMapActiveTurnId],
+  () => scheduleCloudMapUiFlush(),
+  { deep: true },
+);
+
 onMounted(async () => {
   /** 刷新会话列表 */
   await refreshConversationList();
@@ -1441,9 +1652,7 @@ onMounted(async () => {
     /** 设置当前会话标题 */
     currentConversationTitle.value = summary?.title ?? active;
     /** 应用本地会话状态 */
-    applyLocalConversationState(active, currentConversationTitle.value);
-    /** 拉取会话详情 */
-    await loadConversationDetail(active);
+    await onSelectConversation(active);
   }
   // HMR 或会话状态不同步时：左侧有 JSON 但未写入 activeSchema
   if (schemaText.value.trim() && !activeSchema.value) {
@@ -1660,11 +1869,20 @@ const componentTypes = computed(() => {
         <!-- Schema 面板 -->
         <template #schema>
           <!-- 如果 Schema 历史存在，则显示 Schema 版本 -->
-          <section v-if="schemaHistory.length" class="app__schema-versions" aria-label="本会话 Schema 版本">
-            <p class="app__schema-versions-label">Agent 生成版本（点击切换编辑区与预览）</p>
+          <section
+            v-if="generationMode === 'cloudmap' ? cloudMapSchemaHistory.length : schemaHistory.length"
+            class="app__schema-versions"
+            aria-label="本会话 Schema 版本"
+          >
+            <p class="app__schema-versions-label">
+              {{ generationMode === 'cloudmap' ? '云图问答版本（点击还原左侧与结果图）' : 'Agent 生成版本（点击切换编辑区与预览）' }}
+            </p>
             <ul class="app__schema-versions-list">
               <!-- 遍历 Schema 历史 -->
-              <li v-for="(round, index) in schemaHistory" :key="round.versionId">
+              <li
+                v-for="(round, index) in generationMode === 'cloudmap' ? cloudMapSchemaHistory : schemaHistory"
+                :key="round.versionId"
+              >
                 <button type="button" class="app__schema-version-btn"
                   :class="{ 'app__schema-version-btn--active': isSchemaVersionActive(round.versionId) }"
                   :aria-current="isSchemaVersionActive(round.versionId) ? 'true' : undefined"
@@ -1677,48 +1895,64 @@ const componentTypes = computed(() => {
               </li>
             </ul>
           </section>
-          <p
-            v-if="renderArtifact === 'ui-schema' && schemaText.trim() && !validationSummary.ok"
-            class="app__schema-hint app__err"
-            role="alert"
-          >
-            渲染失败：{{ validationSummary.message }}
-          </p>
-          <div class="app__panel-head app__panel-head--in-rail">
-            <!-- 如果渲染产物为 UI Schema，则显示高级编辑模式切换 -->
-            <label v-if="renderArtifact === 'ui-schema'" class="app__switch">
-              <input v-model="schemaAdvancedEdit" type="checkbox" />
-              高级：手动编辑 JSON
-            </label>
-            <p v-else-if="renderArtifact === 'assistant-message'" class="app__schema-hint">
-              普通对话正文在预览区展示；此处只读副本。
+          <template v-if="generationMode !== 'cloudmap'">
+            <p
+              v-if="renderArtifact === 'ui-schema' && schemaText.trim() && !validationSummary.ok"
+              class="app__schema-hint app__err"
+              role="alert"
+            >
+              渲染失败：{{ validationSummary.message }}
             </p>
-            <label v-else class="app__switch">
-              <input v-model="schemaAdvancedEdit" type="checkbox" />
-              高级：手动编辑报告 JSON
-            </label>
-          </div>
-          <textarea v-model="artifactEditorText" class="app__textarea app__textarea--rail" spellcheck="false"
-            :readonly="renderArtifact === 'assistant-message' || !schemaAdvancedEdit" :aria-label="renderArtifact === 'assistant-message'
-              ? '普通对话正文（只读）'
-              : renderArtifact === 'business-report'
-                ? 'ReportDocument（Agent 输出）'
-                : 'UI Schema（Agent 输出）'
-              " />
-          <div class="app__actions">
-            <button type="button" class="app__btn" @click="onRenderClick">重新校验并渲染</button>
-          </div>
+            <div class="app__panel-head app__panel-head--in-rail">
+              <!-- 如果渲染产物为 UI Schema，则显示高级编辑模式切换 -->
+              <label v-if="renderArtifact === 'ui-schema'" class="app__switch">
+                <input v-model="schemaAdvancedEdit" type="checkbox" />
+                高级：手动编辑 JSON
+              </label>
+              <p v-else-if="renderArtifact === 'assistant-message'" class="app__schema-hint">
+                普通对话正文在预览区展示；此处只读副本。
+              </p>
+              <label v-else class="app__switch">
+                <input v-model="schemaAdvancedEdit" type="checkbox" />
+                高级：手动编辑报告 JSON
+              </label>
+            </div>
+            <textarea v-model="artifactEditorText" class="app__textarea app__textarea--rail" spellcheck="false"
+              :readonly="renderArtifact === 'assistant-message' || !schemaAdvancedEdit" :aria-label="renderArtifact === 'assistant-message'
+                ? '普通对话正文（只读）'
+                : renderArtifact === 'business-report'
+                  ? 'ReportDocument（Agent 输出）'
+                  : 'UI Schema（Agent 输出）'
+                " />
+            <div class="app__actions">
+              <button type="button" class="app__btn" @click="onRenderClick">重新校验并渲染</button>
+            </div>
+          </template>
+          <p v-else class="app__schema-hint">云图模式不生成页面 Schema；点上方 v 标签，下方展示该轮问答并还原结果图。</p>
           <section class="app__turn-log" aria-label="本会话问答记录">
-            <p class="app__schema-versions-label">问答记录</p>
+            <p class="app__schema-versions-label">
+              {{ generationMode === 'cloudmap' ? '当前版本问答' : '问答记录' }}
+            </p>
             <div class="app__turn-log__scroll">
-              <p v-if="turnLog.length === 0" class="app__turn-log__empty">本会话还没有提问记录</p>
-              <article v-for="(item, index) in turnLog" :key="item.turnId" class="app__turn-log__item">
-                <p class="app__turn-log__q">{{ index + 1 }}. 问：{{ item.question }}</p>
-                <p class="app__turn-log__a">答：{{ item.answer }}</p>
-              </article>
+              <template v-if="generationMode === 'cloudmap'">
+                <p v-if="!activeCloudMapSchemaRecord" class="app__turn-log__empty">点选上方 v1、v2… 查看该轮问答</p>
+                <article v-else class="app__turn-log__item">
+                  <p class="app__turn-log__q">
+                    v{{ activeCloudMapSchemaIndex }} · {{ versionSummary(activeCloudMapSchemaRecord) }} · 问：{{ activeCloudMapSchemaRecord.userMessage }}
+                  </p>
+                  <p class="app__turn-log__a">答：{{ activeCloudMapSchemaRecord.uiSchemaText }}</p>
+                </article>
+              </template>
+              <template v-else>
+                <p v-if="turnLog.length === 0" class="app__turn-log__empty">本会话还没有提问记录</p>
+                <article v-for="(item, index) in turnLog" :key="item.turnId" class="app__turn-log__item">
+                  <p class="app__turn-log__q">{{ index + 1 }}. 问：{{ item.question }}</p>
+                  <p class="app__turn-log__a">答：{{ item.answer }}</p>
+                </article>
+              </template>
             </div>
           </section>
-          <p v-if="schemaText.trim() && componentCount === 0" class="app__schema-hint">
+          <p v-if="generationMode !== 'cloudmap' && schemaText.trim() && componentCount === 0" class="app__schema-hint">
             Schema 未进入渲染区：点「重新校验并渲染」，或勾选「高级：手动编辑 JSON」。
           </p>
         </template>

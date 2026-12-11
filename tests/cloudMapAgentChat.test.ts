@@ -46,7 +46,15 @@ test("引用必须来自当前会话的助手消息", () => {
     contentType: "text",
   }), true);
   assert.equal(selectedContextBelongsToConversation(messages, {
-    sourceTurnId: "other",
+    sourceTurnId: "local_1",
+    content: "特朗普警告伊朗",
+    contentType: "text",
+  }), true);
+  assert.equal(selectedContextBelongsToConversation([
+    ...messages,
+    { id: "a2", role: "assistant", content: "另一段回答" },
+  ], {
+    sourceTurnId: "a2",
     content: "特朗普警告伊朗",
     contentType: "text",
   }), false);
@@ -77,10 +85,79 @@ test("事件列表保留可选字段，没有坐标时不产生点", () => {
   assert.equal(readCoordinatePairs(text).length, 0);
 });
 
-test("异常分析保持 Markdown，不拆成 item", () => {
+test("编号异常列表拆成多条可上图的 anomaly-item-list", () => {
+  const text = "1. **甲异常**：\n**异常点**：一点\n2. **乙异常**：";
+  const adapted = adaptCloudMapAnswer(text);
+  assert.equal(adapted.blocks[0]?.type, "anomaly-item-list");
+  if (adapted.blocks[0]?.type !== "anomaly-item-list") {
+    return;
+  }
+  assert.equal(adapted.blocks[0].items.length, 2);
+  assert.equal(adapted.blocks[0].items[0]?.anomalyPoint, "一点");
+});
+
+test("异常分析拆出威胁判断供引用，其余章节进入侧栏", () => {
   const text = "## ⚡ 威胁判断\n威胁等级：高\n\n## 🔍 关键信号分析\n- 一条信号";
   const adapted = adaptCloudMapAnswer(text);
-  assert.equal(adapted.blocks[0]?.type, "markdown");
+  assert.equal(adapted.blocks[0]?.type, "anomaly-analysis");
+  if (adapted.blocks[0]?.type !== "anomaly-analysis") {
+    return;
+  }
+  assert.match(adapted.blocks[0].threat.raw, /威胁判断/);
+  assert.equal(adapted.blocks[0].sections.length, 1);
+  assert.doesNotMatch(adapted.blocks[0].threat.raw, /关键信号分析/);
+});
+
+test("两步回答中第二个半截 item 从 --- item 2 --- 起裁掉", () => {
+  const completeItem = [
+    "--- item 1 ---",
+    "sourceNodeId: n1",
+    "summary: 红方梯次拦截",
+    "confidence: 89.0",
+    "details:",
+    "任务目标：完整",
+    "pruned: false",
+    "weaponMismatch: false",
+    "riskLevel: 高",
+    "isRecommended: true",
+  ].join("\n");
+  const text = [
+    "【第 1/2 步 · 制空防御参谋】",
+    completeItem,
+    "---",
+    "【第 2/2 步 · COA方案生成Agent】",
+    completeItem.replace("红方梯次拦截", "红方梯次拦截A"),
+    "--- item 2 ---",
+    "sourceNodeId: n1",
+    "summary: 写到一半",
+    "details:",
+    "「海鹰-300",
+  ].join("\n");
+  const adapted = adaptCloudMapAnswer(text);
+  const lists = adapted.blocks.filter((block) => block.type === "candidate-list");
+  assert.equal(lists.length, 2);
+  assert.equal(lists[0]?.type === "candidate-list" ? lists[0].items.length : 0, 1);
+  assert.equal(lists[1]?.type === "candidate-list" ? lists[1].items.length : 0, 1);
+  assert.equal(adapted.discardedCount, 1);
+});
+
+test("details 字段读到 pruned 前全文，不在首行被截断", () => {
+  const text = [
+    "--- item 1 ---",
+    "summary: 评估",
+    "confidence: 87",
+    "details:",
+    "时空冲突检测结果：",
+    "- 兵力到位时间存在时间差；",
+    "",
+    "判据逻辑校验报告：",
+    "- 判据一致；",
+    "pruned: false",
+  ].join("\n");
+  const adapted = adaptCloudMapAnswer(text);
+  const item = adapted.blocks.find((block) => block.type === "candidate-list")?.items[0];
+  assert.match(item?.details ?? "", /判据逻辑校验报告/);
+  assert.match(item?.details ?? "", /兵力到位/);
 });
 
 test("完整 item 保留空字段和剪枝项，截断 item 被舍弃", () => {

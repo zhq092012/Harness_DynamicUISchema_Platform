@@ -106,8 +106,9 @@ export function buildCloudMapGoal(message: string, selected: CloudMapSelectedCon
 }
 
 /**
- * 引用必须出现在当前会话的助手消息里。
- * 消息自带 id 时，sourceTurnId 必须等于该消息 id。
+ * 引用必须出现在当前会话的助手消息里，不能引用用户自己的话。
+ * sourceTurnId 等于某条消息 id 时，正文必须就在那一条里。
+ * 界面轮次号是 local_ 开头，对不上 Harness 的 msg_ id，这时只要求正文出现在任一助手回答中。
  *
  * @param messages - 会话 messages
  * @param selected - 客户端提交的引用
@@ -116,34 +117,38 @@ export function selectedContextBelongsToConversation(
   messages: readonly Record<string, unknown>[],
   selected: CloudMapSelectedContextInput,
 ): boolean {
-  const needle = selected.content.trim();
+  const needle = normalizeCitationText(selected.content);
   if (!needle || !selected.sourceTurnId.trim()) {
     return false;
   }
-  for (const message of messages) {
-    if (message.role !== "assistant") {
-      continue;
-    }
-    const text = readAssistantText(message);
-    if (!text.includes(needle)) {
-      continue;
-    }
-    if (typeof message.id === "string" && message.id !== selected.sourceTurnId) {
-      continue;
-    }
-    return true;
+  const addressed = messages.find((message) => message.id === selected.sourceTurnId);
+  if (addressed) {
+    return addressed.role === "assistant" && readAssistantText(addressed).includes(needle);
   }
-  return false;
+  return messages.some((message) => message.role === "assistant" && readAssistantText(message).includes(needle));
 }
 
 /**
+ * 换行符不影响同一段原文是否被选中。
+ *
+ * @param value - 引用或消息正文
+ */
+function normalizeCitationText(value: string): string {
+  return value.replace(/\r\n/g, "\n").trim();
+}
+
+/**
+ * 助手正文可能在 content，也可能在 fullContent。两处都参与包含判断。
+ *
  * @param message - 单条消息
  */
 function readAssistantText(message: Record<string, unknown>): string {
-  const content = message.content;
-  if (typeof content === "string") {
-    return content;
+  const parts: string[] = [];
+  if (typeof message.content === "string") {
+    parts.push(message.content);
   }
-  const full = message.fullContent;
-  return typeof full === "string" ? full : "";
+  if (typeof message.fullContent === "string") {
+    parts.push(message.fullContent);
+  }
+  return normalizeCitationText(parts.join("\n"));
 }

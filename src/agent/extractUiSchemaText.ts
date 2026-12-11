@@ -12,6 +12,25 @@ import {
  * Harness 诊断字段。保留上游 trace、usage、governance，供页面和排障使用。
  */
 export interface AgentTurnMetadata {
+  /** 云图界面轮次 id，用于 Schema v1/v2 与左侧问答对齐。 */
+  cloudMapTurnId?: string;
+  /** Harness 助手消息 id，从会话详情回填时使用。 */
+  harnessAssistantMessageId?: string;
+  /** 该轮发送时的引用快照（从 Harness goal 解析或界面提交）。 */
+  /** 云图轮次终态；缺省为成功。 */
+  cloudMapTurnStatus?: "success" | "error";
+  /** 云图轮次失败说明。 */
+  cloudMapTurnError?: string | null;
+  cloudMapSelectedContext?: {
+    /** 来源轮次 id。 */
+    sourceTurnId: string;
+    /** 展示块 id。 */
+    sourceBlockId?: string;
+    /** 引用原文。 */
+    content: string;
+    /** 引用形态。 */
+    contentType: "text" | "markdown" | "json";
+  };
   /** 本轮生成步骤数 */
   steps?: number;
   /** harness 调用工具的次数 */

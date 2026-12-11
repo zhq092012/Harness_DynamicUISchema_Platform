@@ -32,7 +32,7 @@ import {
   resolveHarnessBaseUrl,
   verifyConversationOwnership,
 } from "./harnessUpstream.js";
-import { resolveHarnessFinalAnswer } from "../src/agent/resolveHarnessFinalAnswer.js";
+import { resolveCloudMapHarnessTurnAnswer } from "../src/cloudmap/resolveCloudMapHarnessTurnAnswer.js";
 import {
   agentIdForSessionKind,
   buildCloudMapGoal,
@@ -604,7 +604,11 @@ async function handleCloudMapChat(
     return;
   }
   const record = asRecord(parsed.body) ?? {};
-  const answer = resolveHarnessFinalAnswer(record);
+  const detailAfter = await fetchConversationDetailRecord(harnessBase, conversationId);
+  const messagesAfter = Array.isArray(detailAfter?.messages)
+    ? (detailAfter.messages as import("../src/agent/tryExtractSchemaFromMessage.js").HarnessConversationMessage[])
+    : undefined;
+  const answer = resolveCloudMapHarnessTurnAnswer(record, messagesAfter, messageText);
   res.status(200).json({
     conversationId,
     success: answer.ok,

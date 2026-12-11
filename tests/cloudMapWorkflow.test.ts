@@ -313,7 +313,13 @@ test("分析工作区在自身容器内滚动，不改全局页面滚动", () =>
   const workspace = readFileSync(new URL("../src/cloudmap/CloudMapWorkspace.vue", import.meta.url), "utf8");
   assert.match(panel, /\.flow__scroll[\s\S]*overflow-y:\s*auto/);
   assert.match(panel, /min-height:\s*0/);
-  assert.match(workspace, /\.cloudmap-workspace__flow[\s\S]*overflow:\s*hidden/);
+  assert.match(workspace, /\.cloudmap-workspace[\s\S]*overflow:\s*hidden/);
+  assert.doesNotMatch(workspace, /useCloudMapPreparation/);
+  assert.doesNotMatch(workspace, /loadScenario/);
+  const board = readFileSync(new URL("../src/cloudmap/CloudMapChatBoard.vue", import.meta.url), "utf8");
+  assert.match(board, /buildCloudMapAnalysisGraph/);
+  assert.match(board, /CloudMapMapView/);
+  assert.doesNotMatch(board, /useCloudMapPreparation/);
   assert.doesNotMatch(panel, /body\s*\{[^}]*overflow/);
 });
 
