@@ -139,9 +139,9 @@ export function restoreCloudMapTurn(turnId: string): void {
  *
  * @param conversationId - 云图会话
  */
-export async function submitCloudMapDraft(conversationId: string): Promise<void> {
+export async function submitCloudMapDraft(conversationId: string, selectedNodePruned = false): Promise<void> {
   const message = cloudMapDraft.value.trim();
-  if (!message || cloudMapSending.value) {
+  if (!message || cloudMapSending.value || selectedNodePruned) {
     return;
   }
   const stageId = inferCloudMapChatStageId(message);

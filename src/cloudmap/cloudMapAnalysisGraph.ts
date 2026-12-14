@@ -7,6 +7,7 @@ import { adaptCloudMapAnswer } from "@/cloudmap/cloudMapTurnAdapter";
 import { parseItemDetailsNumberedSections } from "@/cloudmap/cloudMapNodeInspectorParse";
 import type { CloudMapAgentTurn } from "@/cloudmap/cloudMapAgentSession";
 import {
+  cloudMapChatStageTypeLabel,
   cloudMapChatStageLayerIndex,
   inferCloudMapChatStageId,
   type CloudMapChatStageId,
@@ -221,6 +222,8 @@ export function buildCloudMapAnalysisGraph(turns: readonly CloudMapAgentTurn[]):
     const adapted = adaptCloudMapAnswer(turn.assistantMessage, { userMessage: turn.userMessage });
     const chatStageId = inferCloudMapChatStageId(turn.userMessage);
     const stepBadge = cloudMapStepLabel(turn.userMessage);
+    const stageTypeLabel = cloudMapChatStageTypeLabel(chatStageId);
+    const typeBadge = stageTypeLabel ? `type: ${stageTypeLabel}` : undefined;
     const created: CloudMapAnalysisGraphNode[] = [];
     const candidateLists = adapted.blocks.filter((block): block is Extract<typeof block, { type: "candidate-list" }> => block.type === "candidate-list");
 
@@ -259,7 +262,7 @@ export function buildCloudMapAnalysisGraph(turns: readonly CloudMapAgentTurn[]):
             turnId: turn.turnId,
             blockId: item.localId,
             kind: listKind,
-            badgeLabel: listBadge,
+            badgeLabel: typeBadge ?? listBadge,
             title: item.summary || item.localId,
             subtitle: isAssessment
               ? [confidenceLabel, fieldFromItemRaw(item.raw, "riskLevel")].filter(Boolean).join(" · ")
@@ -285,6 +288,7 @@ export function buildCloudMapAnalysisGraph(turns: readonly CloudMapAgentTurn[]):
             turnId: turn.turnId,
             blockId: item.localId,
             kind: listKind,
+            badgeLabel: typeBadge,
             title: item.title,
             subtitle: item.anomalyPoint ?? item.raw.slice(0, 80),
             citeContent: item.raw,
@@ -300,7 +304,7 @@ export function buildCloudMapAnalysisGraph(turns: readonly CloudMapAgentTurn[]):
           turnId: turn.turnId,
           blockId: block.threat.localId,
           kind: "threat",
-          badgeLabel: "异常分析",
+          badgeLabel: typeBadge ?? "异常分析",
           title: "威胁判断",
           subtitle: level ?? block.threat.content.slice(0, 72),
           citeContent: block.threat.raw,
@@ -326,7 +330,7 @@ export function buildCloudMapAnalysisGraph(turns: readonly CloudMapAgentTurn[]):
           turnId: turn.turnId,
           blockId: block.id,
           kind: markdownKind,
-          badgeLabel: stepBadge,
+          badgeLabel: typeBadge ?? stepBadge,
           title: chatStageId === "assessment"
             ? (turn.userMessage.slice(0, 20) || "评估报告")
             : stepBadge,

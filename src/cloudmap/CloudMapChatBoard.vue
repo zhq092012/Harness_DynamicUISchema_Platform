@@ -649,6 +649,13 @@ function selectGuideStep(stepId: CloudMapChatStageId): void {
  */
 function selectResultNode(node: CloudMapAnalysisGraphNode): void {
   cloudMapFocusedResultNodeId.value = node.id;
+  if (node.pruned) {
+    // 剪枝节点仍可查看详情，但不能作为问答入口。
+    cloudMapCitation.value = null;
+    guideWarning.value = null;
+    flushCloudMapUiState({ focusedResultNodeId: node.id });
+    return;
+  }
   cloudMapCitation.value = {
     sourceTurnId: node.turnId,
     sourceBlockId: node.blockId,

@@ -12,6 +12,28 @@ import {
 /** 问答步骤。 */
 export type CloudMapChatStageId = "events" | "anomaly" | "intent" | "blue" | "red" | "assessment";
 
+/**
+ * 获取流程结果的显式 type 标记；事件发现不是本次约定的流程结果类型。
+ *
+ * @param stageId - 流程步骤
+ */
+export function cloudMapChatStageTypeLabel(stageId: CloudMapChatStageId | null): string | null {
+  switch (stageId) {
+    case "anomaly":
+      return "异常";
+    case "intent":
+      return "意图";
+    case "assessment":
+      return "评估";
+    case "red":
+      return "红方方案";
+    case "blue":
+      return "蓝方方案";
+    default:
+      return null;
+  }
+}
+
 /** 一轮已发送或已返回的云图问答。 */
 export interface CloudMapChatTurn {
   /** 本轮 id。 */

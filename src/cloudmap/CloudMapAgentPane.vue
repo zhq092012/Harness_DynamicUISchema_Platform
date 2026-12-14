@@ -7,12 +7,15 @@ import { computed } from "vue";
 import {
   cloudMapCitation,
   cloudMapDraft,
+  cloudMapFocusedResultNodeId,
   cloudMapSending,
   cloudMapSendBlockedReason,
   cloudMapInvalidateNotice,
   cloudMapTurns,
   submitCloudMapDraft,
 } from "@/cloudmap/cloudMapAgentSession";
+import { buildCloudMapAnalysisGraph } from "@/cloudmap/cloudMapAnalysisGraph";
+import { flushCloudMapUiState } from "@/cloudmap/cloudMapUiPersistence";
 
 const props = defineProps<{
   /** 当前 Harness 会话。云图模式新建的会话才应发送。 */
@@ -32,11 +35,20 @@ const lastSendError = computed((): string | null => {
   return last.error;
 });
 
+/** 当前聚焦节点是否已剪枝；聚焦剪枝节点时锁定问答输入。 */
+const focusedNodePruned = computed(() => buildCloudMapAnalysisGraph(cloudMapTurns.value)
+  .nodes.find((node) => node.id === cloudMapFocusedResultNodeId.value)?.pruned === true);
+
+function clearPrunedSelection(): void {
+  cloudMapFocusedResultNodeId.value = null;
+  flushCloudMapUiState({ focusedResultNodeId: null });
+}
+
 async function send(): Promise<void> {
   if (!props.conversationId) {
     return;
   }
-  await submitCloudMapDraft(props.conversationId);
+  await submitCloudMapDraft(props.conversationId, focusedNodePruned.value);
 }
 </script>
 
@@ -44,6 +56,10 @@ async function send(): Promise<void> {
   <section class="cm-chat" aria-label="云图发送">
     <p v-if="!props.conversationId" class="cm-chat__hint">先新建云图会话，再向调度 Agent 提问。</p>
     <template v-else>
+      <p v-if="focusedNodePruned" class="cm-chat__pruned-notice" role="status">
+        当前节点已剪枝，不能针对该节点提问。请选择其他节点后继续。
+        <button type="button" @click="clearPrunedSelection">取消节点选择</button>
+      </p>
       <div class="cm-chat__preview" :class="{ 'is-empty': !cloudMapCitation }">
         <div class="cm-chat__preview-head">
           <strong>下一轮引用</strong>
@@ -57,8 +73,8 @@ async function send(): Promise<void> {
       <p v-if="cloudMapInvalidateNotice" class="cm-chat__notice">{{ cloudMapInvalidateNotice }}</p>
       <p v-if="cloudMapSendBlockedReason" class="cm-chat__error">{{ cloudMapSendBlockedReason }}</p>
       <p v-else-if="lastSendError" class="cm-chat__error">{{ lastSendError }}</p>
-      <textarea v-model="cloudMapDraft" rows="4" placeholder="例如：有哪些事件" :disabled="cloudMapSending" />
-      <button type="button" :disabled="cloudMapSending || !cloudMapDraft.trim()" @click="send">
+      <textarea v-model="cloudMapDraft" rows="4" placeholder="例如：有哪些事件" :disabled="cloudMapSending || focusedNodePruned" />
+      <button type="button" :disabled="cloudMapSending || focusedNodePruned || !cloudMapDraft.trim()" @click="send">
         {{ cloudMapSending ? "发送中" : "发送" }}
       </button>
     </template>
@@ -90,6 +106,27 @@ async function send(): Promise<void> {
   color: var(--color-warning);
   font-size: 12px;
   line-height: 1.5;
+}
+.cm-chat__pruned-notice {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--color-warning);
+  border-radius: 6px;
+  background: var(--color-warning-surface);
+  color: var(--color-warning);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.cm-chat__pruned-notice button {
+  display: block;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
 }
 .cm-chat__preview {
   flex: 1;
