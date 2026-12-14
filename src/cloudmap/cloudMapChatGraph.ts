@@ -4,6 +4,7 @@
  */
 import type { CloudMapGraphNodeStatus } from "@/cloudmap/cloudMapWorkflowGraph";
 import {
+  isCloudMapEventDiscoveryQuestion,
   isCloudMapKnowledgeEntryQuestion,
   type CloudMapStepUiContext,
 } from "@/cloudmap/cloudMapKnowledgeEntry";
@@ -66,7 +67,7 @@ export function matchesCloudMapChatStage(stageId: CloudMapChatStageId, userMessa
   const text = userMessage.trim();
   switch (stageId) {
     case "events":
-      return /有哪些事件/.test(text);
+      return /有哪些事件/.test(text) || isCloudMapEventDiscoveryQuestion(text);
     case "anomaly":
       return /分析.*异常/.test(text) || /有哪些异常/.test(text);
     case "intent":
@@ -87,7 +88,44 @@ export function matchesCloudMapChatStage(stageId: CloudMapChatStageId, userMessa
  */
 export function inferCloudMapChatStageId(userMessage: string): CloudMapChatStageId | null {
   const matched = STEPS.find((step) => matchesCloudMapChatStage(step.id, userMessage));
-  return matched?.id ?? null;
+  if (matched) {
+    return matched.id;
+  }
+  if (isCloudMapKnowledgeEntryQuestion(userMessage) || isCloudMapEventDiscoveryQuestion(userMessage)) {
+    return "events";
+  }
+  return null;
+}
+
+/**
+ * 六步在结果图中的列序号（与顶部步骤条一致）。
+ *
+ * @param stageId - 步骤 id
+ */
+export function cloudMapChatStageLayerIndex(stageId: CloudMapChatStageId): number {
+  return CLOUDMAP_CHAT_STAGE_ORDER.indexOf(stageId);
+}
+
+/**
+ * 六步引导条状态的中文展示。
+ *
+ * @param status - 流程图节点状态
+ */
+export function cloudMapGraphNodeStatusLabel(status: CloudMapGraphNodeStatus): string {
+  switch (status) {
+    case "SUCCEEDED":
+      return "已完成";
+    case "RUNNING":
+      return "进行中";
+    case "PENDING":
+      return "待执行";
+    case "FAILED":
+      return "失败";
+    default: {
+      const _exhaustive: never = status;
+      return _exhaustive;
+    }
+  }
 }
 
 /**

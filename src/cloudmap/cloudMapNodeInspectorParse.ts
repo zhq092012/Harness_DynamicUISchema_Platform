@@ -115,6 +115,27 @@ function collectItemHeaderFields(rawItem: string, fields: CloudMapInspectorField
 }
 
 /**
+ * 解析 details 内「1. **章节名**」编号小节（红方研判等长文）。
+ *
+ * @param details - item details 正文
+ */
+export function parseItemDetailsNumberedSections(details: string): CloudMapInspectorSection[] {
+  const text = details.replace(/\r\n/g, "\n").trim();
+  if (!text) {
+    return [];
+  }
+  const parts = text.split(/(?=^\d+\.\s+\*\*)/m).map((part) => part.trim()).filter((part) => /^\d+\.\s+\*\*/.test(part));
+  if (parts.length === 0) {
+    return [];
+  }
+  return parts.map((part) => {
+    const title = part.match(/^\d+\.\s+\*\*([^*]+)\*\*/)?.[1]?.trim() ?? "章节";
+    const content = part.replace(/^\d+\.\s+\*\*[^*]+\*\*\s*:?\s*/m, "").trim();
+    return { title, content };
+  }).filter((section) => section.title || section.content.trim());
+}
+
+/**
  * 从 details 正文拆章节：`标题：` 或 assessment 固定标题。
  *
  * @param details - details 字段正文
@@ -238,7 +259,12 @@ export function parseCloudMapNodeInspectorContent(source: string): CloudMapInspe
         pushField(fields, plain[1], plain[2]);
       }
     }
-    sections.push(...splitDetailsIntoSections(detailsBody));
+    const numberedSections = parseItemDetailsNumberedSections(detailsBody);
+    if (numberedSections.length > 0) {
+      sections.push(...numberedSections);
+    } else {
+      sections.push(...splitDetailsIntoSections(detailsBody));
+    }
     return { fields, sections: sections.filter((s) => s.content.trim()) };
   }
 

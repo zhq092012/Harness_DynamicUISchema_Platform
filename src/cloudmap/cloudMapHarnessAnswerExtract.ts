@@ -4,7 +4,7 @@
  */
 import type { HarnessConversationMessage } from "@/agent/tryExtractSchemaFromMessage";
 import { readHarnessAssistantAnswer } from "@/cloudmap/cloudMapHarnessMessages";
-import { sanitizeTruncatedCloudMapItemAnswer } from "@/cloudmap/cloudMapTurnAdapter";
+import { adaptCloudMapAnswer, sanitizeTruncatedCloudMapItemAnswer } from "@/cloudmap/cloudMapTurnAdapter";
 
 /** trace 中单步结构（仅读取已知字段）。 */
 interface HarnessTraceStepRecord {
@@ -126,6 +126,60 @@ export function readHarnessAssistantAnswerFromTrace(meta: unknown): string | nul
 }
 
 /**
+ * 从 meta.trace 读取 ui/contract 步的契约 item 正文。
+ *
+ * @param meta - message.meta
+ */
+function readContractItemTextFromMeta(meta: unknown): string | null {
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
+    return null;
+  }
+  const trace = (meta as { trace?: unknown }).trace;
+  if (!Array.isArray(trace)) {
+    return null;
+  }
+  for (let index = trace.length - 1; index >= 0; index -= 1) {
+    const step = trace[index] as HarnessTraceStepRecord;
+    if (typeof step?.contract_json === "string") {
+      const fromContract = formatCloudMapTextFromContractJson(step.contract_json);
+      if (fromContract) {
+        return fromContract;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * 多步 COA 回答若正文缺末步完整 item，用 trace 契约块补上（避免历史 sanitize 已裁掉第二步）。
+ *
+ * @param sanitizedDirect - 已逐条 sanitize 的正文
+ * @param meta - message.meta
+ */
+function mergeContractCoaWhenFinalStageMissing(sanitizedDirect: string, meta: unknown): string {
+  if (!sanitizedDirect.includes("--- item ") && !/【第\s*\d+\/\d+\s*步/.test(sanitizedDirect)) {
+    return sanitizedDirect;
+  }
+  const adapted = adaptCloudMapAnswer(sanitizedDirect);
+  const lists = adapted.blocks.filter(
+    (block): block is Extract<typeof block, { type: "candidate-list" }> => block.type === "candidate-list",
+  );
+  const finalItems = lists.length > 0 ? lists[lists.length - 1]?.items.length ?? 0 : 0;
+  if (finalItems > 0) {
+    return sanitizedDirect;
+  }
+  const fromContract = readContractItemTextFromMeta(meta);
+  if (!fromContract) {
+    return sanitizedDirect;
+  }
+  const stageSuffix = sanitizedDirect.includes("【第")
+    ? "\n\n【第 2/2 步 · 云图数据契约】\n"
+    : "\n\n";
+  const merged = `${sanitizedDirect.trimEnd()}${stageSuffix}${fromContract}`;
+  return sanitizeTruncatedCloudMapItemAnswer(merged).text;
+}
+
+/**
  * 读取助手正文：content / fullContent，再回退 meta.trace。
  *
  * @param message - Harness assistant 消息
@@ -136,7 +190,8 @@ export function readCloudMapHarnessAssistantAnswer(message: HarnessConversationM
   }
   const direct = readHarnessAssistantAnswer(message);
   if (direct) {
-    return sanitizeTruncatedCloudMapItemAnswer(direct).text;
+    const sanitized = sanitizeTruncatedCloudMapItemAnswer(direct).text;
+    return mergeContractCoaWhenFinalStageMissing(sanitized, message.meta);
   }
   const fromTrace = readHarnessAssistantAnswerFromTrace(message.meta);
   if (fromTrace) {

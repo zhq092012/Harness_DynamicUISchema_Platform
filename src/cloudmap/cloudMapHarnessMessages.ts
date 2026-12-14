@@ -4,6 +4,7 @@
 import type { CloudMapSelectedContext } from "@/agent/types";
 import type { HarnessConversationMessage } from "@/agent/tryExtractSchemaFromMessage";
 import { inferCloudMapChatStageId } from "@/cloudmap/cloudMapChatGraph";
+import { adaptCloudMapAnswer } from "@/cloudmap/cloudMapTurnAdapter";
 
 /** 解析后的云图用户 goal。 */
 export interface CloudMapParsedUserGoal {
@@ -93,19 +94,21 @@ export function parseCloudMapUserQuestion(userContent: string): CloudMapParsedUs
 }
 
 /**
- * 读取助手可见正文。优先 content，其次 fullContent。
+ * 读取助手可见正文。Harness 常在 content 放预览、在 fullContent 放完整正文，取更长的一份。
  *
  * @param message - Harness 消息
  */
 export function readHarnessAssistantAnswer(message: HarnessConversationMessage): string | null {
-  if (typeof message.content === "string" && message.content.trim()) {
-    return message.content.trim();
-  }
+  const content = typeof message.content === "string" ? message.content.trim() : "";
   const full = message as HarnessConversationMessage & { fullContent?: string };
-  if (typeof full.fullContent === "string" && full.fullContent.trim()) {
-    return full.fullContent.trim();
+  const fullContent = typeof full.fullContent === "string" ? full.fullContent.trim() : "";
+  if (fullContent && (!content || fullContent.length > content.length)) {
+    return fullContent;
   }
-  return null;
+  if (content) {
+    return content;
+  }
+  return fullContent || null;
 }
 
 /**
@@ -122,19 +125,89 @@ export function inferCloudMapEventBlockId(citation: string): string | undefined 
 }
 
 /**
+ * 从引用正文与上一轮助手回答匹配结果图 blockId（威胁 / item / 异常条等）。
+ *
+ * @param citation - goal 中的引用段
+ * @param priorAnswer - 上一轮助手正文
+ * @param priorQuestion - 上一轮用户问题（用于适配解析）
+ */
+export function inferCitationSourceBlockId(
+  citation: string,
+  priorAnswer: string,
+  priorQuestion: string,
+): string | undefined {
+  const fromEventList = inferCloudMapEventBlockId(citation);
+  if (fromEventList) {
+    return fromEventList;
+  }
+  const needle = citation.trim();
+  if (!needle) {
+    return undefined;
+  }
+  if (/威胁/.test(needle) && /威胁判断/.test(priorAnswer)) {
+    return "threat";
+  }
+  const adapted = adaptCloudMapAnswer(priorAnswer, { userMessage: priorQuestion });
+  for (const block of adapted.blocks) {
+    if (block.type === "event-list") {
+      for (const event of block.events) {
+        if (event.raw.includes(needle) || needle.includes(event.title)) {
+          return event.localId;
+        }
+      }
+    }
+    if (block.type === "anomaly-analysis") {
+      if (block.threat.raw.includes(needle) || /威胁/.test(needle)) {
+        return block.threat.localId;
+      }
+    }
+    if (block.type === "anomaly-item-list") {
+      for (const item of block.items) {
+        if (item.raw.includes(needle) || needle.includes(item.title)) {
+          return item.localId;
+        }
+      }
+    }
+    if (block.type === "candidate-list") {
+      for (const item of block.items) {
+        if (item.raw.includes(needle) || (item.summary && needle.includes(item.summary))) {
+          return item.localId;
+        }
+      }
+    }
+    if (block.type === "markdown" && block.content.includes(needle)) {
+      return block.id;
+    }
+  }
+  return undefined;
+}
+
+/**
  * 为同步轮次构造引用对象。
  *
  * @param citation - 引用正文
  * @param priorAssistantId - 上一轮助手消息 id
+ * @param priorAnswer - 上一轮助手正文（用于推断 blockId）
+ * @param priorQuestion - 上一轮用户问题
  */
 export function buildSyncedSelectedContext(
   citation: string,
   priorAssistantId: string,
+  priorAnswer?: string,
+  priorQuestion?: string,
 ): CloudMapSelectedContext {
+  const blockId = priorAnswer && priorQuestion
+    ? inferCitationSourceBlockId(citation, priorAnswer, priorQuestion)
+    : inferCloudMapEventBlockId(citation);
+  const contentType: CloudMapSelectedContext["contentType"] = blockId
+    && !blockId.startsWith("event_")
+    && priorAnswer?.includes("--- item ")
+    ? "text"
+    : "markdown";
   return {
     sourceTurnId: `harness_${priorAssistantId}`,
-    sourceBlockId: inferCloudMapEventBlockId(citation),
+    sourceBlockId: blockId,
     content: citation,
-    contentType: "markdown",
+    contentType,
   };
 }

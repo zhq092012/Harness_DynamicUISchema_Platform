@@ -26,6 +26,22 @@ export function isCloudMapKnowledgeEntryQuestion(message: string): boolean {
 }
 
 /**
+ * 事件检索类首步问法（具体事件名/主题），非「有哪些事件」清单、非轨迹/基础设施入口。
+ *
+ * @param message - 用户问题
+ */
+export function isCloudMapEventDiscoveryQuestion(message: string): boolean {
+  const text = message.trim();
+  if (!text || isCloudMapKnowledgeEntryQuestion(text) || /有哪些事件/.test(text)) {
+    return false;
+  }
+  if (/分析|生成|意图|异常|方案|COA/i.test(text)) {
+    return false;
+  }
+  return /事件/.test(text);
+}
+
+/**
  * 判定「事件」步是否因选点/选节点而完成（知识库入口轮次 + 有效引用）。
  *
  * @param citation - 当前引用

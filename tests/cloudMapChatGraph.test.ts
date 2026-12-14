@@ -10,6 +10,11 @@ import {
   matchesCloudMapChatStage,
 } from "../src/cloudmap/cloudMapChatGraph.ts";
 
+test("事件检索问法归入事件步", () => {
+  assert.equal(matchesCloudMapChatStage("events", "台湾事件汉光41号"), true);
+  assert.equal(matchesCloudMapChatStage("events", "分析当前事件有哪些异常？"), false);
+});
+
 test("异常分析识别「分析当前事件有哪些异常」问法", () => {
   assert.equal(
     matchesCloudMapChatStage("anomaly", "分析当前事件有哪些异常？"),

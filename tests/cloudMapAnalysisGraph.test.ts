@@ -10,6 +10,28 @@ import {
   resolveAnalysisEdgeAnchors,
 } from "../src/cloudmap/cloudMapAnalysisGraph.ts";
 
+test("云图知识库编号小节生成事件 kind 节点", () => {
+  const text = [
+    "1. **演习总体规划**",
+    "   - 来源：云图台湾知识库，事件编号 TW-HG41-001，发布时间 2025-04-02。",
+    "2. **后备动员与兵力验证**",
+    "   - 来源：云图台湾知识库，事件编号 TW-HG41-005，发布时间 2025-07-05。",
+  ].join("\n");
+  const { nodes } = buildCloudMapAnalysisGraph([{
+    turnId: "t1",
+    userMessage: "台湾事件汉光41号",
+    selectedContext: null,
+    assistantMessage: text,
+    rawResponse: null,
+    status: "success",
+    error: null,
+    createdAt: "",
+  }]);
+  assert.equal(nodes.length, 2);
+  assert.equal(nodes[0]?.kind, "event");
+  assert.equal(nodes[0]?.title, "演习总体规划");
+});
+
 test("首轮事件列表只生成节点、不生成边", () => {
   const text = [
     "1. **事件标题**：甲",
@@ -71,6 +93,26 @@ test("异常分析只在图上挂威胁判断节点", () => {
   assert.equal(nodes.length, 1);
   assert.equal(nodes[0]?.kind, "threat");
   assert.equal(nodes[0]?.panelSections.length, 1);
+});
+
+test("异常分析轮次上图节点 kind 为 anomaly", () => {
+  const text = [
+    "1. **演习课目与实战脱节**",
+    "   - 来源：台媒",
+    "2. **车辆事故**",
+  ].join("\n");
+  const { nodes } = buildCloudMapAnalysisGraph([{
+    turnId: "t2",
+    userMessage: "分析当前事件有哪些异常？",
+    selectedContext: { sourceTurnId: "t1", content: "x", contentType: "markdown" },
+    assistantMessage: text,
+    rawResponse: null,
+    status: "success",
+    error: null,
+    createdAt: "",
+  }]);
+  assert.equal(nodes.length, 2);
+  assert.equal(nodes[0]?.kind, "anomaly");
 });
 
 test("编号异常列表为每条生成一个异常节点", () => {
@@ -224,6 +266,163 @@ test("带引用的下一轮从选中事件连到分析结果", () => {
   assert.equal(edges[0]?.from, "t1|event_1");
   assert.equal(edges[0]?.to.startsWith("t2|"), true);
   assert.equal(nodes.find((node) => node.id === "t2|threat")?.layer, 1);
+});
+
+test("蓝方参谋与多方案同列并列，不向方案之间连边", () => {
+  const staff = [
+    "--- item 1 ---",
+    "summary: 蓝方参谋研判",
+    "confidence: 70",
+    "details:",
+    "作战目的：压制",
+    "pruned: false",
+  ].join("\n");
+  const planA = [
+    "--- item 1 ---",
+    "summary: 方案A",
+    "confidence: 78",
+    "details:",
+    "任务目标：A",
+    "pruned: false",
+  ].join("\n");
+  const planB = [
+    "--- item 2 ---",
+    "summary: 方案B",
+    "confidence: 65",
+    "details:",
+    "任务目标：B",
+    "pruned: false",
+  ].join("\n");
+  const text = ["【第 1/2 步 · 制空作战参谋】", staff, "【第 2/2 步 · COA】", planA, planB].join("\n");
+  const { nodes, edges } = buildCloudMapAnalysisGraph([{
+    turnId: "t_blue",
+    userMessage: "生成蓝方方案",
+    selectedContext: { sourceTurnId: "t_intent", sourceBlockId: "1_1", content: "意图片段", contentType: "text" },
+    assistantMessage: text,
+    rawResponse: null,
+    status: "success",
+    error: null,
+    createdAt: "",
+  }]);
+  assert.equal(nodes.length, 3);
+  assert.equal(new Set(nodes.map((node) => node.layer)).size, 1);
+  assert.equal(edges.length, 0);
+});
+
+test("未选中的并列事件仍上图，仅选中事件连向后续步骤", () => {
+  const events = "1. **事件标题**：甲\n2. **事件标题**：乙";
+  const analysis = ["## ⚡ 威胁判断", "威胁等级：中", "摘要"].join("\n");
+  const intentItem = ["--- item 1 ---", "summary: 意图A", "confidence: 80", "details:", "x", "pruned: false"].join("\n");
+  const { nodes, edges } = buildCloudMapAnalysisGraph([
+    {
+      turnId: "t1",
+      userMessage: "有哪些事件",
+      selectedContext: null,
+      assistantMessage: events,
+      rawResponse: null,
+      status: "success",
+      error: null,
+      createdAt: "",
+    },
+    {
+      turnId: "t2",
+      userMessage: "分析当前事件有哪些异常？",
+      selectedContext: {
+        sourceTurnId: "t1",
+        sourceBlockId: "event_1",
+        content: "1. **事件标题**：甲",
+        contentType: "markdown",
+      },
+      assistantMessage: analysis,
+      rawResponse: null,
+      status: "success",
+      error: null,
+      createdAt: "",
+    },
+    {
+      turnId: "t3",
+      userMessage: "分析意图",
+      selectedContext: {
+        sourceTurnId: "t2",
+        sourceBlockId: "threat",
+        content: "威胁等级：中",
+        contentType: "markdown",
+      },
+      assistantMessage: intentItem,
+      rawResponse: null,
+      status: "success",
+      error: null,
+      createdAt: "",
+    },
+  ]);
+  assert.equal(nodes.some((node) => node.title === "乙"), true);
+  assert.equal(nodes.filter((node) => node.layer === 0).length, 2);
+  assert.equal(edges.length, 2);
+  assert.equal(edges[0]?.from, "t1|event_1");
+  assert.equal(edges[1]?.from, "t2|threat");
+  assert.equal(edges.some((edge) => edge.from === "t1|event_2"), false);
+});
+
+test("引用蓝方方案时红方本轮节点均连自所选蓝方，同列方案之间无连线", () => {
+  const bluePlan = [
+    "--- item 1 ---",
+    "summary: 蓝方方案甲",
+    "confidence: 78",
+    "details:",
+    "任务目标：蓝",
+    "pruned: false",
+  ].join("\n");
+  const redStaff = [
+    "--- item 1 ---",
+    "summary: 红方参谋研判",
+    "confidence: 82",
+    "details:",
+    "1. **整体架构**：",
+    "- 一层",
+    "pruned: false",
+  ].join("\n");
+  const redPlan = [
+    "--- item 1 ---",
+    "summary: 红方方案甲",
+    "confidence: 85",
+    "details:",
+    "任务目标：红",
+    "pruned: false",
+  ].join("\n");
+  const redText = ["【第 1/2 步 · 制空防御参谋】", redStaff, "【第 2/2 步 · COA】", redPlan].join("\n");
+  const { nodes, edges } = buildCloudMapAnalysisGraph([
+    {
+      turnId: "t_blue",
+      userMessage: "生成蓝方方案",
+      selectedContext: null,
+      assistantMessage: bluePlan,
+      rawResponse: null,
+      status: "success",
+      error: null,
+      createdAt: "",
+    },
+    {
+      turnId: "t_red",
+      userMessage: "生成红方方案",
+      selectedContext: {
+        sourceTurnId: "t_blue",
+        sourceBlockId: "1_1",
+        content: "蓝方方案甲",
+        contentType: "text",
+      },
+      assistantMessage: redText,
+      rawResponse: null,
+      status: "success",
+      error: null,
+      createdAt: "",
+    },
+  ]);
+  const fromBlue = edges.filter((edge) => edge.from === "t_blue|1_1");
+  assert.equal(fromBlue.length, 2);
+  assert.deepEqual(fromBlue.map((edge) => edge.to).sort(), ["t_red|1_1", "t_red|2_1"].sort());
+  const redNodes = nodes.filter((node) => node.turnId === "t_red");
+  assert.equal(redNodes.length, 2);
+  assert.equal(new Set(redNodes.map((node) => node.layer)).size, 1);
 });
 
 test("评估轮次 item 节点标记为 assessment", () => {

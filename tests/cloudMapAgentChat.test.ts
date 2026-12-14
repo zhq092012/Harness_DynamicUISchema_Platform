@@ -10,6 +10,7 @@ import {
   selectedContextBelongsToConversation,
 } from "../server/cloudmapChatGoal.ts";
 import {
+  analysisGraphShouldShowMapPane,
   buildCloudMapAgentMapCollections,
   readCloudMapAircraftSnapshot,
 } from "../src/cloudmap/cloudMapAgentMapGeo.ts";
@@ -87,6 +88,50 @@ test("事件列表保留可选字段，没有坐标时不产生点", () => {
   assert.equal(adapted.blocks[0].events[0]?.fields["重要度"], undefined);
   assert.equal(adapted.blocks[0].events[1]?.fields["重要度"], "10");
   assert.equal(readCoordinatePairs(text).length, 0);
+});
+
+test("云图知识库编号小节解析为 event-list 并上图事件节点", () => {
+  const text = [
+    "相关事件与态势如下：",
+    "",
+    "1. **演习总体规划**",
+    "   - 演习分为三个阶段。",
+    "   - 来源：云图台湾知识库，事件编号 TW-HG41-001，发布时间 2025-04-02，来源为台防务部门记者会。",
+    "",
+    "2. **后备动员与兵力验证**",
+    "   - 来源：云图台湾知识库，事件编号 TW-HG41-005，发布时间 2025-07-05 至 2025-07-18。",
+  ].join("\n");
+  const adapted = adaptCloudMapAnswer(text);
+  assert.equal(adapted.blocks[0]?.type, "event-list");
+  if (adapted.blocks[0]?.type !== "event-list") {
+    return;
+  }
+  assert.equal(adapted.blocks[0].events.length, 2);
+  assert.equal(adapted.blocks[0].events[0]?.title, "演习总体规划");
+  assert.equal(adapted.blocks[0].events[0]?.fields["事件编号"], "TW-HG41-001");
+  const graph = buildCloudMapChatGraph([{
+    turnId: "t1",
+    userMessage: "台湾事件汉光41号",
+    assistantMessage: text,
+    status: "success",
+  }]);
+  assert.equal(graph.find((node) => node.id === "events")?.status, "SUCCEEDED");
+});
+
+test("异常分析轮次含来源但无事件编号时解析为 anomaly-item-list", () => {
+  const text = [
+    "1. **演习课目与实战脱节**",
+    "   - 说明段落",
+    "   - 来源：台媒报道",
+    "2. **车辆事故频发**",
+    "   - 来源：综合报道",
+  ].join("\n");
+  const adapted = adaptCloudMapAnswer(text, { userMessage: "分析当前事件有哪些异常？" });
+  assert.equal(adapted.blocks[0]?.type, "anomaly-item-list");
+  if (adapted.blocks[0]?.type !== "anomaly-item-list") {
+    return;
+  }
+  assert.equal(adapted.blocks[0].items.length, 2);
 });
 
 test("编号异常列表拆成多条可上图的 anomaly-item-list", () => {
@@ -209,20 +254,22 @@ test("轨迹列表解析 position、航向并生成飞机点与示意线", () =>
     "   **高度(altitude)**: 36000.0",
   ].join("\n");
   const adapted = adaptCloudMapAnswer(row);
-  assert.equal(adapted.blocks[0]?.type, "anomaly-item-list");
-  if (adapted.blocks[0]?.type !== "anomaly-item-list") {
+  assert.equal(adapted.blocks[0]?.type, "event-list");
+  if (adapted.blocks[0]?.type !== "event-list") {
     return;
   }
-  const item = adapted.blocks[0].items[0];
+  const item = adapted.blocks[0].events[0];
   assert.equal(item?.title, "ITY674");
   const snap = readCloudMapAircraftSnapshot(item?.raw ?? "");
+  assert.equal(snap?.latitude, -18.110772);
+  assert.equal(snap?.longitude, 13.834305);
   assert.equal(snap?.heading, 213.28);
   assert.equal(snap?.speed, 425);
   const graphNodes = [{
     id: "t1|a1",
     turnId: "t1",
     blockId: "a1",
-    kind: "anomaly" as const,
+    kind: "trajectory" as const,
     title: item?.title ?? "",
     subtitle: "",
     citeContent: item?.raw ?? "",
@@ -252,12 +299,72 @@ test("基础设施列表 **坐标**：纬度,经度 可解析并在每条记录�
   assert.equal(readCoordinatePairs(row).length, 2);
   assert.deepEqual(readCoordinatePairs(row)[0], { latitude: 56.0833, longitude: -4.8167 });
   const adapted = adaptCloudMapAnswer(row);
-  assert.equal(adapted.blocks[0]?.type, "anomaly-item-list");
-  if (adapted.blocks[0]?.type !== "anomaly-item-list") {
+  assert.equal(adapted.blocks[0]?.type, "event-list");
+  if (adapted.blocks[0]?.type !== "event-list") {
     return;
   }
-  assert.equal(adapted.blocks[0].items[0]?.title, "Faslane Naval Base (HMNB Clyde)");
-  assert.equal(readCoordinatePairs(adapted.blocks[0].items[0]?.raw ?? "").length, 1);
+  assert.equal(adapted.blocks[0].events[0]?.title, "Faslane Naval Base (HMNB Clyde)");
+  assert.equal(readCoordinatePairs(adapted.blocks[0].events[0]?.raw ?? "").length, 1);
+});
+
+test("仅有基础设施/轨迹节点时展示地图；异常事件不触发地图", () => {
+  const baseNode = {
+    turnId: "t",
+    blockId: "b",
+    title: "",
+    subtitle: "",
+    citeContent: "",
+    citeContentType: "markdown" as const,
+    layer: 0,
+    x: 0,
+    y: 0,
+    layoutHeight: 76,
+    pruned: false,
+    geoSource: "",
+    panelSections: [],
+    threatDetail: null,
+  };
+  assert.equal(
+    analysisGraphShouldShowMapPane([{ ...baseNode, id: "a", kind: "anomaly" }]),
+    false,
+  );
+  assert.equal(
+    analysisGraphShouldShowMapPane([{ ...baseNode, id: "b", kind: "infrastructure" }]),
+    true,
+  );
+});
+
+test("云图事件库 ### 章节解析为多条异常节点", () => {
+  const text = [
+    "根据当前知识库中「云图事件」库的检索结果，以下为当前存在的异常事件分析：",
+    "",
+    "### **1. 美国与伊朗军事对峙持续升级，存在重大冲突风险**",
+    "- **关键异常点**：",
+    "  - 美国海军封锁威胁伊朗石油出口",
+    "",
+    "### **2. 伊朗经济遭受严重打击**",
+    "- **关键异常点**：",
+    "  - 里亚尔跌至历史低点",
+  ].join("\n");
+  const adapted = adaptCloudMapAnswer(text, { userMessage: "分析当前事件有哪些异常？" });
+  const list = adapted.blocks.find((block) => block.type === "anomaly-item-list");
+  assert.equal(list?.type, "anomaly-item-list");
+  if (list?.type !== "anomaly-item-list") {
+    return;
+  }
+  assert.equal(list.items.length, 2);
+  assert.match(list.items[0]?.title ?? "", /对峙持续升级/);
+  assert.match(list.items[0]?.anomalyPoint ?? "", /封锁威胁/);
+});
+
+test("基础设施列表优先用中文名作标题", () => {
+  const row = "1. **名称**: Faslane Naval Base\n   **中文名**: 法斯兰海军基地\n   **坐标**: 56.0833, -4.8167";
+  const adapted = adaptCloudMapAnswer(row, { userMessage: "有哪些全部的基础设施" });
+  assert.equal(adapted.blocks[0]?.type, "event-list");
+  if (adapted.blocks[0]?.type !== "event-list") {
+    return;
+  }
+  assert.equal(adapted.blocks[0].events[0]?.title, "法斯兰海军基地");
 });
 
 test("问答节点只把已返回的步骤标为成功", () => {

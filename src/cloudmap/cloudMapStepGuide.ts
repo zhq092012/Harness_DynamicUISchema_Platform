@@ -2,6 +2,7 @@
  * 云图六步引导：说明每步做什么、默认问什么、是否必须先选引用。
  * 与主区「分析结果图」分离；引导条只负责步骤状态与带入左侧问题。
  */
+import type { CloudMapAnalysisNodeKind } from "@/cloudmap/cloudMapAnalysisGraph";
 import { buildCloudMapChatGraph, type CloudMapChatStageId, type CloudMapChatTurn } from "@/cloudmap/cloudMapChatGraph";
 
 /** 单步引导配置。 */
@@ -81,6 +82,33 @@ export function suggestActiveGuideStep(turns: readonly CloudMapChatTurn[]): Clou
     return pending.id;
   }
   return graph[graph.length - 1]?.id ?? "events";
+}
+
+/**
+ * 结果图上点选一类节点后，应带入问答框的下一步。
+ * 评估节点没有下一步，返回 null。
+ *
+ * @param kind - 结果图节点类型
+ * @returns 下一步引导 id；没有下一步时为 null
+ */
+export function guideStepAfterAnalysisKind(kind: CloudMapAnalysisNodeKind): CloudMapChatStageId | null {
+  switch (kind) {
+    case "event":
+    case "trajectory":
+    case "infrastructure":
+      return "anomaly";
+    case "anomaly":
+    case "threat":
+      return "intent";
+    case "intent":
+      return "blue";
+    case "blue":
+      return "red";
+    case "red":
+      return "assessment";
+    default:
+      return null;
+  }
 }
 
 /**

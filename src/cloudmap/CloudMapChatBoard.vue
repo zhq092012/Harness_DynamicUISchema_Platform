@@ -17,15 +17,19 @@ import {
 import {
   buildCloudMapChatGraph,
   canExecuteCloudMapStage,
+  cloudMapGraphNodeStatusLabel,
   inferCloudMapChatStageId,
-  isCloudMapStageSucceeded,
   type CloudMapChatStageId,
 } from "@/cloudmap/cloudMapChatGraph";
 import { isCloudMapEntrySelectionActive } from "@/cloudmap/cloudMapKnowledgeEntry";
 import { buildCloudMapChatAssessmentReportForItem } from "@/cloudmap/cloudMapChatAssessmentReport";
 import ReportRenderer from "@/runtime/ReportRenderer.vue";
 import type { ReportDocument } from "@/schema/reportSchema";
-import { buildCloudMapAgentMapCollections } from "@/cloudmap/cloudMapAgentMapGeo";
+import {
+  analysisGraphShouldShowMapPane,
+  buildCloudMapAgentMapCollections,
+  countAnalysisGraphUnmappedGeoNodes,
+} from "@/cloudmap/cloudMapAgentMapGeo";
 import {
   cloudMapCitation,
   cloudMapDraft,
@@ -37,6 +41,7 @@ import {
 import { flushCloudMapUiState } from "@/cloudmap/cloudMapUiPersistence";
 import {
   CLOUDMAP_STEP_GUIDE,
+  guideStepAfterAnalysisKind,
   readStepGuideItem,
   suggestActiveGuideStep,
 } from "@/cloudmap/cloudMapStepGuide";
@@ -44,8 +49,10 @@ import type { FeatureCollection } from "geojson";
 import { cloudMapGuideHintAnchorKey } from "@/cloudmap/cloudMapGuideHintAnchor";
 import {
   parseCloudMapNodeInspectorContent,
+  parseItemDetailsNumberedSections,
   type CloudMapInspectorFieldRow,
 } from "@/cloudmap/cloudMapNodeInspectorParse";
+import { adaptCloudMapAnswer } from "@/cloudmap/cloudMapTurnAdapter";
 
 const scale = ref(1);
 const panX = ref(0);
@@ -203,13 +210,21 @@ const agentMapCollections = computed(() =>
 );
 
 /**
- * 计算是否有坐标可上图。
+ * 计算是否展示右侧地图区。
  * 返回 boolean。
- * 作用：有经纬度或轨迹位置时显示地图分区。
+ * 作用：仅基础设施或轨迹节点存在时展示地图。
  */
-const hasMapCoords = computed(() =>
-  agentMapCollections.value.points.features.length > 0
-  || agentMapCollections.value.tracks.features.length > 0,
+const showMapPane = computed(() =>
+  analysisGraphShouldShowMapPane(analysisGraph.value.nodes),
+);
+
+/**
+ * 计算可地理绑定但原文未写出坐标的节点数。
+ * 返回数量。
+ * 作用：地图脚注说明为何部分条目仅出现在结果图。
+ */
+const mapUnmappedCount = computed(() =>
+  countAnalysisGraphUnmappedGeoNodes(analysisGraph.value.nodes),
 );
 
 /**
@@ -424,6 +439,74 @@ const focusedInspectorFieldGroupsDisplay = computed(() => {
 });
 
 /**
+ * 计算多步 COA 轮次（如红方方案）侧栏：首步研判 1–4 节 + 末步各方案 item 解析。
+ * 返回 null 表示非该形态或无需叠加展示。
+ * 作用：选中末步红/蓝方案节点时展示完整研判与各 COA 条目。
+ */
+const focusedTurnStagedCoaInspector = computed(() => {
+  const node = focusedResultNode.value;
+  if (!node || (node.kind !== "red" && node.kind !== "blue")) {
+    return null;
+  }
+  const turn = cloudMapTurns.value.find((item) => item.turnId === node.turnId);
+  if (!turn || turn.status !== "success") {
+    return null;
+  }
+  const adapted = adaptCloudMapAnswer(turn.assistantMessage, { userMessage: turn.userMessage });
+  const lists = adapted.blocks.filter((block) => block.type === "candidate-list");
+  if (lists.length < 2) {
+    return null;
+  }
+  const firstList = lists[0];
+  const finalList = lists[lists.length - 1];
+  if (!firstList || firstList.type !== "candidate-list" || !finalList || finalList.type !== "candidate-list") {
+    return null;
+  }
+  const onFinalList = finalList.items.some((item) => item.localId === node.blockId);
+  if (!onFinalList) {
+    return null;
+  }
+  const judgmentItem = firstList.items[0];
+  const judgmentSections = judgmentItem
+    ? parseItemDetailsNumberedSections(judgmentItem.details)
+    : [];
+  const enrichFields = (rows: CloudMapInspectorFieldRow[]) =>
+    rows.map((row) => ({
+      row,
+      ...inspectorFieldDisplay(row),
+    }));
+  const coaItems = finalList.items.map((item, index) => {
+    const parsed = parseCloudMapNodeInspectorContent(item.raw);
+    const meta: CloudMapInspectorFieldRow[] = [];
+    const detail: CloudMapInspectorFieldRow[] = [];
+    for (const row of parsed.fields) {
+      if (inspectorFieldIsMeta(row.key)) {
+        meta.push(row);
+      } else {
+        detail.push(row);
+      }
+    }
+    return {
+      localId: item.localId,
+      active: item.localId === node.blockId,
+      label: `方案 ${index + 1}`,
+      summary: item.summary,
+      sections: parsed.sections,
+      fields: enrichFields([...meta, ...detail]),
+    };
+  });
+  const staffSectionTitle =
+    firstList.stageTitle
+    ?? judgmentItem?.summary
+    ?? (turn.userMessage.includes("蓝方") ? "蓝方方案" : "红方方案");
+  return {
+    staffSectionTitle,
+    judgmentSections,
+    coaItems,
+  };
+});
+
+/**
  * 计算当前引导步配置。
  * 返回说明与默认问题。
  * 作用：顶部文案与当前默认问题展示。
@@ -458,8 +541,13 @@ const activeGuideStepStatus = computed(() =>
  *
  * @param kind - 节点 kind
  */
-function inspectorKindMeta(kind: CloudMapAnalysisGraphNode["kind"]): { label: string; tone: string } {
-  const label = cloudMapAnalysisNodeKindLabel(kind);
+function nodeBadgeLabel(node: CloudMapAnalysisGraphNode): string {
+  return node.badgeLabel?.trim() || cloudMapAnalysisNodeKindLabel(node.kind);
+}
+
+function inspectorKindMeta(node: CloudMapAnalysisGraphNode): { label: string; tone: string } {
+  const label = nodeBadgeLabel(node);
+  const kind = node.kind;
   switch (kind) {
     case "event":
     case "trajectory":
@@ -569,13 +657,13 @@ function selectResultNode(node: CloudMapAnalysisGraphNode): void {
   };
   guideWarning.value = null;
   flushCloudMapUiState({ focusedResultNodeId: node.id });
-  if (
-    isCloudMapEntrySelectionActive(cloudMapCitation.value, cloudMapTurns.value)
-    && !isCloudMapStageSucceeded("anomaly", cloudMapTurns.value)
-  ) {
-    cloudMapGuideStepId.value = "anomaly";
-    applyGuideQuestionForStep("anomaly");
+  const nextStep = guideStepAfterAnalysisKind(node.kind);
+  if (!nextStep) {
+    return;
   }
+  cloudMapGuideStepId.value = nextStep;
+  flushCloudMapUiState({ guideStepId: nextStep });
+  applyGuideQuestionForStep(nextStep);
 }
 
 /**
@@ -753,7 +841,7 @@ function edgeAnchorDots(
 
 <template>
   <section class="bench cm-agent-board" aria-label="云图分析结果">
-    <header class="cm-guide" title="点步骤将默认问题带入左侧输入框">
+    <header class="cm-guide" title="点选结果图节点会把下一步问题写入左侧输入框；也可点上方步骤">
       <div class="cm-guide__steps" role="tablist" aria-label="云图步骤">
         <button
           v-for="step in CLOUDMAP_STEP_GUIDE"
@@ -766,7 +854,7 @@ function edgeAnchorDots(
           @click="selectGuideStep(step.id)"
         >
           <span class="cm-guide__chip-label">{{ step.label }}</span>
-          <small>{{ stepStatuses.find((item) => item.id === step.id)?.status ?? "PENDING" }}</small>
+          <small>{{ cloudMapGraphNodeStatusLabel(stepStatuses.find((item) => item.id === step.id)?.status ?? "PENDING") }}</small>
         </button>
       </div>
     </header>
@@ -774,6 +862,7 @@ function edgeAnchorDots(
       <aside
         class="cm-guide__panel cm-guide__panel--head"
         :data-status="activeGuideStepStatus"
+        :title="cloudMapGraphNodeStatusLabel(activeGuideStepStatus)"
         :aria-label="`${activeGuide.label} 步骤说明`"
       >
         <span class="cm-guide__panel-hint" :title="activeGuide.hint">{{ activeGuide.hint }}</span>
@@ -795,7 +884,7 @@ function edgeAnchorDots(
       </aside>
     </Teleport>
 
-    <div class="cm-main" :class="{ 'has-map': hasMapCoords }">
+    <div class="cm-main" :class="{ 'has-map': showMapPane }">
       <div class="cm-graph-row">
       <div class="cm-graph-pane">
         <div class="bench__zoom">
@@ -856,7 +945,7 @@ function edgeAnchorDots(
               :style="{ left: `${node.x}px`, top: `${node.y}px`, width: `${ANALYSIS_NODE_W}px`, height: `${node.layoutHeight}px` }"
               @click.stop="selectResultNode(node)"
             >
-              <span class="cm-result-node__kind">{{ cloudMapAnalysisNodeKindLabel(node.kind) }}</span>
+              <span class="cm-result-node__kind">{{ nodeBadgeLabel(node) }}</span>
               <strong>{{ node.title }}</strong>
               <small v-if="node.subtitle">{{ node.subtitle }}</small>
             </article>
@@ -875,9 +964,9 @@ function edgeAnchorDots(
         <template v-else>
           <header
             class="cm-graph-inspector__hero"
-            :data-tone="inspectorKindMeta(focusedResultNode.kind).tone"
+            :data-tone="inspectorKindMeta(focusedResultNode).tone"
           >
-            <span class="cm-graph-inspector__kind-pill">{{ inspectorKindMeta(focusedResultNode.kind).label }}</span>
+            <span class="cm-graph-inspector__kind-pill">{{ inspectorKindMeta(focusedResultNode).label }}</span>
             <h3>{{ focusedResultNode.title }}</h3>
             <p v-if="focusedResultNode.subtitle" class="cm-graph-inspector__lede">{{ focusedResultNode.subtitle }}</p>
             <p v-if="stepUiContext.entrySelectionActive" class="cm-graph-inspector__entry-ok">
@@ -892,8 +981,60 @@ function edgeAnchorDots(
               {{ focusedAssessmentReport.message }}
             </p>
           </div>
+          <template v-if="focusedTurnStagedCoaInspector">
+            <section
+              v-if="focusedTurnStagedCoaInspector.judgmentSections.length > 0"
+              class="cm-graph-inspector__block"
+            >
+              <p class="cm-graph-inspector__label">{{ focusedTurnStagedCoaInspector.staffSectionTitle }}</p>
+              <div
+                v-for="(section, index) in focusedTurnStagedCoaInspector.judgmentSections"
+                :key="`judgment_${index}`"
+                class="cm-graph-inspector__nested"
+              >
+                <p class="cm-graph-inspector__sublabel">{{ section.title }}</p>
+                <pre class="cm-graph-inspector__nested-body">{{ section.content }}</pre>
+              </div>
+            </section>
+            <section
+              v-for="coa in focusedTurnStagedCoaInspector.coaItems"
+              :key="`coa_${coa.localId}`"
+              class="cm-graph-inspector__block cm-graph-inspector__block--kv"
+              :class="{ 'cm-graph-inspector__block--active': coa.active }"
+            >
+              <p class="cm-graph-inspector__label">{{ coa.label }}</p>
+              <p class="cm-graph-inspector__lede">{{ coa.summary }}</p>
+              <dl v-if="coa.fields.length > 0" class="cm-graph-inspector__kv">
+                <div
+                  v-for="entry in coa.fields"
+                  :key="`${coa.localId}_${entry.row.key}`"
+                  class="cm-graph-inspector__kv-row"
+                >
+                  <dt>{{ entry.label }}</dt>
+                  <dd>
+                    <span
+                      v-if="entry.chip"
+                      class="cm-graph-inspector__kv-chip"
+                      :data-tone="entry.chip.tone"
+                    >
+                      {{ entry.chip.text }}
+                    </span>
+                    <span v-else class="cm-graph-inspector__kv-val">{{ entry.value }}</span>
+                  </dd>
+                </div>
+              </dl>
+              <div
+                v-for="(section, secIndex) in coa.sections"
+                :key="`${coa.localId}_sec_${secIndex}`"
+                class="cm-graph-inspector__nested"
+              >
+                <p class="cm-graph-inspector__sublabel">{{ section.title || "正文" }}</p>
+                <pre class="cm-graph-inspector__nested-body">{{ section.content }}</pre>
+              </div>
+            </section>
+          </template>
           <section
-            v-if="focusedInspectorFieldGroupsDisplay && focusedInspectorFieldGroupsDisplay.all.length > 0"
+            v-else-if="focusedInspectorFieldGroupsDisplay && focusedInspectorFieldGroupsDisplay.all.length > 0"
             class="cm-graph-inspector__block cm-graph-inspector__block--kv"
           >
             <p class="cm-graph-inspector__label">属性</p>
@@ -923,7 +1064,7 @@ function edgeAnchorDots(
             <pre>{{ focusedResultNode.threatDetail }}</pre>
           </section>
           <section
-            v-for="(section, index) in focusedInspectorParsed?.sections ?? []"
+            v-for="(section, index) in focusedTurnStagedCoaInspector ? [] : (focusedInspectorParsed?.sections ?? [])"
             :key="`${focusedResultNode.id}_sec_${index}`"
             class="cm-graph-inspector__block"
           >
@@ -932,7 +1073,8 @@ function edgeAnchorDots(
           </section>
           <section
             v-if="
-              focusedResultNode.kind !== 'assessment'
+              !focusedTurnStagedCoaInspector
+              && focusedResultNode.kind !== 'assessment'
               && !focusedResultNode.threatDetail
               && (focusedInspectorParsed?.fields.length ?? 0) === 0
               && (focusedInspectorParsed?.sections.length ?? 0) === 0
@@ -962,13 +1104,13 @@ function edgeAnchorDots(
         </article>
       </div>
       </div>
-      <div v-if="hasMapCoords" class="cm-map-pane">
+      <div v-if="showMapPane" class="cm-map-pane">
         <CloudMapMapView
           :points="points"
           :tracks="tracks"
           :selected-ids="cloudMapFocusedResultNodeId ? points.features.filter((f) => f.properties?.resultNodeId === cloudMapFocusedResultNodeId).map((f) => String(f.properties?.id)) : []"
           :focus-center="focusCenter"
-          :unmapped-count="0"
+          :unmapped-count="mapUnmappedCount"
           :anomalies="[]"
           :focused-id="null"
           @select-anomaly="onMapFeatureSelect"
@@ -1547,6 +1689,34 @@ function edgeAnchorDots(
   color: var(--color-text-primary);
   font-family: inherit;
 }
+.cm-graph-inspector__block--active {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 22%, transparent);
+}
+.cm-graph-inspector__nested {
+  margin-top: 10px;
+}
+.cm-graph-inspector__nested:first-of-type {
+  margin-top: 8px;
+}
+.cm-graph-inspector__sublabel {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+}
+.cm-graph-inspector__nested-body {
+  margin: 0;
+  padding: 8px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-code-bg);
+  white-space: pre-wrap;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--color-code-text);
+  font-family: inherit;
+}
 .cm-graph-pane {
   position: relative;
   min-height: 0;
@@ -1644,13 +1814,6 @@ function edgeAnchorDots(
 .cm-result-node.is-dim {
   opacity: 0.38;
 }
-.cm-result-node.is-pruned {
-  opacity: 0.72;
-  border-style: dashed;
-}
-.cm-result-node.is-pruned.is-dim {
-  opacity: 0.32;
-}
 /* 节点类型底色（与角标语义一致，选中态仍用 is-on 主色描边） */
 .cm-result-node[data-kind="event"] {
   background: var(--cm-node-event-bg);
@@ -1690,6 +1853,9 @@ function edgeAnchorDots(
 .cm-result-node[data-kind="markdown"] {
   background: var(--cm-node-neutral-bg);
   border-color: var(--cm-node-neutral-border);
+}
+.cm-result-node.is-pruned {
+  border-style: dashed;
 }
 .cm-result-node__kind {
   font-size: 10px;

@@ -57,7 +57,7 @@ function onFeatureClick(payload: { id: string }): void {
 <template>
   <section class="cloudmap-map" aria-label="云图地图">
     <Map2D
-      title="云图异常"
+      title="云图地图"
       fill
       :center="center"
       :zoom="props.focusCenter ? 6 : 2"
@@ -77,8 +77,8 @@ function onFeatureClick(payload: { id: string }): void {
       </template>
     </Map2D>
     <p class="cloudmap-map__note">
-      地图 {{ props.points.features.length }} 个事件点，{{ props.tracks.features.length }} 条轨迹。
-      <span v-if="props.unmappedCount">{{ props.unmappedCount }} 条没有坐标，只在列表中。</span>
+      地图 {{ props.points.features.length }} 个点位，{{ props.tracks.features.length }} 条轨迹。
+      <span v-if="props.unmappedCount">另有 {{ props.unmappedCount }} 条未写出坐标，仅显示在结果图中。</span>
     </p>
   </section>
 </template>

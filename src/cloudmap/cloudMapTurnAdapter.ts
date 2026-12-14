@@ -2,6 +2,9 @@
  * 把云图 Agent 的原文拆成可展示的块。
  * 不补写截断内容，不把空字段当成截断。
  */
+import { matchesCloudMapChatStage } from "@/cloudmap/cloudMapChatGraph";
+import { isCloudMapKnowledgeEntryQuestion } from "@/cloudmap/cloudMapKnowledgeEntry";
+import { parseItemDetailsNumberedSections } from "@/cloudmap/cloudMapNodeInspectorParse";
 
 /** 编号事件里实际写出的字段。 */
 export interface CloudMapEventRecord {
@@ -77,7 +80,7 @@ export type CloudMapDisplayBlock =
   /** 回答里写出的阶段标题。 */
   | { type: "stage"; id: string; title: string }
   /** 完整 item。 */
-  | { type: "candidate-list"; id: string; items: CloudMapCandidateItem[] }
+  | { type: "candidate-list"; id: string; stageTitle: string | null; items: CloudMapCandidateItem[] }
   /** 因不完整而舍弃的片段说明。 */
   | { type: "discarded"; id: string; reason: string };
 
@@ -90,9 +93,152 @@ export interface CloudMapAdaptedAnswer {
 }
 
 /**
+ * 是否像云图知识库事件汇总（编号小节 + 事件编号/来源），与异常 item 列表区分。
+ *
  * @param text - Agent 正文
  */
-export function adaptCloudMapAnswer(text: string): CloudMapAdaptedAnswer {
+function looksLikeNumberedKnowledgeEventAnswer(text: string): boolean {
+  if (!/\d+\.\s+\*\*/.test(text)) {
+    return false;
+  }
+  if (/\*\*异常点\*\*/.test(text)) {
+    return false;
+  }
+  if (/\*\*事件标题\*\*/.test(text)) {
+    return false;
+  }
+  if (/云图(?:基础设施|轨迹)/.test(text)) {
+    return true;
+  }
+  if (/\*\*位置经纬度|\*\*坐标\*\*/.test(text)) {
+    return true;
+  }
+  const chunkCount = text.split(/(?=^\d+\.\s+\*\*)/m).filter((chunk) => /^\d+\.\s+\*\*/.test(chunk.trim())).length;
+  if (chunkCount >= 2 && /事件编号|云图[\u4e00-\u9fff]{0,12}(?:知识库|库)/.test(text)) {
+    return true;
+  }
+  return /事件编号\s*[A-Za-z0-9-]+/.test(text);
+}
+
+/**
+ * @param trimmed - 单条编号小节
+ * @param index - 序号
+ */
+function resolveNumberedKnowledgeEntryTitle(trimmed: string, index: number): string {
+  const chinese = trimmed.match(/\*\*中文名\*\*\s*[：:]\s*([^\n]+)/)?.[1]?.trim();
+  if (chinese) {
+    return chinese;
+  }
+  const name = trimmed.match(/\*\*名称\*\*\s*[：:]\s*([^\n*]+)/)?.[1]?.trim();
+  if (name) {
+    return name;
+  }
+  const callsign = trimmed.match(/\*\*呼号(?:\(callsign\))?\*\*\s*[：:]\s*([^\n]+)/i)?.[1]?.trim();
+  if (callsign) {
+    return callsign;
+  }
+  const icao = trimmed.match(/\*\*识别码(?:\(icao24\))?\*\*\s*[：:]\s*([^\n]+)/i)?.[1]?.trim();
+  if (icao) {
+    return icao;
+  }
+  const bold = trimmed.match(/^\d+\.\s+\*\*([^*]+)\*\*/)?.[1]?.trim();
+  if (bold && bold !== "名称") {
+    return bold;
+  }
+  return `条目 ${index + 1}`;
+}
+
+/**
+ * 从编号知识库小节或编号异常列表生成展示块（二选一）。
+ *
+ * @param source - 助手正文
+ * @param preferAnomalyList - 为 true 时先尝试异常列表（异常分析轮次）
+ */
+function blockFromNumberedSections(
+  source: string,
+  preferAnomalyList: boolean,
+  userMessage?: string,
+): CloudMapDisplayBlock | null {
+  const eventBlock = (): CloudMapDisplayBlock | null => {
+    const events = parseNumberedKnowledgeEvents(source);
+    if (events.length === 0) {
+      return null;
+    }
+    return { type: "event-list", id: "events", events };
+  };
+  const anomalyBlock = (): CloudMapDisplayBlock | null => {
+    const items = parseNumberedAnomalyItems(source);
+    if (items.length === 0) {
+      return null;
+    }
+    return { type: "anomaly-item-list", id: "anomalies", items };
+  };
+  const preferEntryList = userMessage ? isCloudMapKnowledgeEntryQuestion(userMessage) : false;
+  if (preferAnomalyList) {
+    return anomalyBlock() ?? eventBlock();
+  }
+  if (preferEntryList) {
+    return eventBlock() ?? anomalyBlock();
+  }
+  return eventBlock() ?? anomalyBlock();
+}
+
+/**
+ * 解析「1. **小节标题**」+ 来源/事件编号 的云图事件汇总为 event-list。
+ *
+ * @param text - Agent 正文
+ */
+function parseNumberedKnowledgeEvents(text: string): CloudMapEventRecord[] {
+  if (!looksLikeNumberedKnowledgeEventAnswer(text)) {
+    return [];
+  }
+  const chunks = text.split(/(?=^\d+\.\s+\*\*)/m).filter((chunk) => /^\d+\.\s+\*\*/.test(chunk.trim()));
+  if (chunks.some((chunk) => /\*\*事件标题\*\*/.test(chunk))) {
+    return [];
+  }
+  return chunks.map((chunk, index) => {
+    const trimmed = chunk.trim();
+    const title = resolveNumberedKnowledgeEntryTitle(trimmed, index);
+    const fields: Record<string, string> = {};
+    for (const match of trimmed.matchAll(/\*\*([^*]+)\*\*\s*[：:]\s*([^\n]+)/g)) {
+      const key = match[1]?.trim();
+      const value = match[2]?.trim();
+      if (key && value && key !== title) {
+        fields[key] = value;
+      }
+    }
+    const eventId = trimmed.match(/事件编号\s*([A-Za-z0-9-]+)/)?.[1]?.trim();
+    if (eventId) {
+      fields["事件编号"] = eventId;
+    }
+    const publish = trimmed.match(/发布时间\s*([0-9]{4}[^，,\n]+)/)?.[1]?.trim();
+    if (publish) {
+      fields["发布时间"] = publish;
+    }
+    const sourceLine = trimmed.match(/(?:^|\n)\s*[-*]?\s*来源[：:]\s*([^\n]+)/)?.[1]?.trim();
+    if (sourceLine) {
+      fields["来源"] = sourceLine;
+    }
+    return {
+      localId: `event_${index + 1}`,
+      title,
+      fields,
+      raw: trimmed,
+    };
+  });
+}
+
+/** `adaptCloudMapAnswer` 可选上下文。 */
+export interface CloudMapAdaptAnswerOptions {
+  /** 本轮用户问题；异常分析步会优先解析编号异常列表。 */
+  userMessage?: string;
+}
+
+/**
+ * @param text - Agent 正文
+ * @param options - 可选：用户问题
+ */
+export function adaptCloudMapAnswer(text: string, options?: CloudMapAdaptAnswerOptions): CloudMapAdaptedAnswer {
   const source = text.replace(/\r\n/g, "\n");
   if (!source.trim()) {
     return { blocks: [], discardedCount: 0 };
@@ -103,9 +249,18 @@ export function adaptCloudMapAnswer(text: string): CloudMapAdaptedAnswer {
   if (/\d+\.\s+\*\*事件标题\*\*/.test(source)) {
     return { blocks: [{ type: "event-list", id: "events", events: parseEvents(source) }], discardedCount: 0 };
   }
-  const numberedAnomalies = parseNumberedAnomalyItems(source);
-  if (numberedAnomalies.length > 0) {
-    return { blocks: [{ type: "anomaly-item-list", id: "anomalies", items: numberedAnomalies }], discardedCount: 0 };
+  const preferAnomalyList = options?.userMessage
+    ? matchesCloudMapChatStage("anomaly", options.userMessage)
+    : false;
+  const numberedBlock = blockFromNumberedSections(source, preferAnomalyList, options?.userMessage);
+  if (numberedBlock) {
+    return { blocks: [numberedBlock], discardedCount: 0 };
+  }
+  if (preferAnomalyList) {
+    const eventLib = parseEventLibraryAnomalyMarkdown(source);
+    if (eventLib) {
+      return { blocks: [eventLib], discardedCount: 0 };
+    }
   }
   const anomaly = parseAnomalyAnalysisMarkdown(source);
   if (anomaly) {
@@ -149,12 +304,66 @@ function parseNumberedAnomalyItems(text: string): CloudMapNumberedAnomalyItem[] 
 }
 
 /**
+ * 云图事件库回答：按 `### **标题**` 拆成多条异常（无「威胁判断」章节时）。
+ *
+ * @param text - Agent 正文
+ */
+function parseEventLibraryAnomalyMarkdown(
+  text: string,
+): Extract<CloudMapDisplayBlock, { type: "anomaly-item-list" }> | null {
+  if (!/云图事件/.test(text) && !/关键异常点/.test(text)) {
+    return null;
+  }
+  const chunks = text.split(/(?=^###\s+\*\*)/m).filter((chunk) => /^###\s+\*\*/.test(chunk.trim()));
+  if (chunks.length < 1) {
+    return null;
+  }
+  const items: CloudMapNumberedAnomalyItem[] = chunks.map((chunk, index) => {
+    const trimmed = chunk.trim();
+    const titleMatch = trimmed.match(/^###\s+\*\*([^*]+)\*\*/);
+    const title = titleMatch?.[1]?.trim() ?? `异常事件 ${index + 1}`;
+    const firstBullet = trimmed.match(/关键异常点[^\n]*\n(?:\s*-\s*[^\n]+\n)*\s*-\s*([^\n]+)/)?.[1]?.trim() ?? null;
+    return {
+      localId: `anomaly_${index + 1}`,
+      title,
+      anomalyPoint: firstBullet,
+      raw: trimmed,
+    };
+  });
+  if (items.length === 0) {
+    return null;
+  }
+  return { type: "anomaly-item-list", id: "event_lib_anomalies", items };
+}
+
+/**
  * 识别多章节异常分析；必须包含「威胁判断」才拆分为 anomaly-analysis。
  *
  * @param text - Agent 正文
  */
 function parseAnomalyAnalysisMarkdown(text: string): Extract<CloudMapDisplayBlock, { type: "anomaly-analysis" }> | null {
   const parts = text.split(/(?=^##\s+)/m).map((part) => part.trim()).filter(Boolean);
+  if (parts.length === 1) {
+    const only = parts[0];
+    if (only && /^##\s*/.test(only) && only.includes("威胁判断")) {
+      const lines = only.split("\n");
+      const headingLine = lines[0]?.replace(/^##\s*/, "").trim() ?? "威胁判断";
+      const content = lines.slice(1).join("\n").trim();
+      const threatRaw = only.trim();
+      return {
+        type: "anomaly-analysis",
+        id: "anomaly",
+        threat: {
+          localId: "threat",
+          heading: headingLine,
+          content,
+          raw: threatRaw,
+        },
+        sections: [],
+      };
+    }
+    return null;
+  }
   if (parts.length < 2) {
     return null;
   }
@@ -196,7 +405,20 @@ export function isCompleteCloudMapItem(rawItem: string): boolean {
 }
 
 /**
- * 从第一个未写完的 item 起裁掉尾部（含该 item 标题行），避免半截污染结果图与引用。
+ * 参谋步 item 无 pruned 行时，若 details 已写出编号研判节，仍可展示（不算完整 COA 候选）。
+ *
+ * @param rawItem - 单条 item 原文
+ */
+function isStaffJudgmentItemAdaptable(rawItem: string): boolean {
+  if (isCompleteCloudMapItem(rawItem)) {
+    return true;
+  }
+  const details = readCloudMapItemDetailsBody(rawItem);
+  return parseItemDetailsNumberedSections(details).length > 0;
+}
+
+/**
+ * 逐条丢弃未写完的 item，保留后续完整 item 与多步阶段正文（避免第一步截断抹掉第二步 COA）。
  *
  * @param text - 含 item 块的助手正文
  */
@@ -204,24 +426,24 @@ export function sanitizeTruncatedCloudMapItemAnswer(text: string): { text: strin
   if (!text.includes("--- item ")) {
     return { text, discardedTailItems: 0 };
   }
-  const marker = /--- item \d+ ---/g;
-  const starts: number[] = [];
-  let match = marker.exec(text);
-  while (match) {
-    starts.push(match.index);
-    match = marker.exec(text);
-  }
-  for (let index = 0; index < starts.length; index += 1) {
-    const start = starts[index]!;
-    const end = starts[index + 1] ?? text.length;
-    const rawItem = text.slice(start, end);
-    if (!isCompleteCloudMapItem(rawItem)) {
-      const discardedTailItems = starts.length - index;
-      const trimmed = text.slice(0, start).replace(/\n---\s*$/m, "").trimEnd();
-      return { text: trimmed, discardedTailItems };
+  const itemBlockPattern = /--- item \d+ ---[\s\S]*?(?=--- item \d+ ---|$)/g;
+  const pieces: string[] = [];
+  let lastIndex = 0;
+  let discardedTailItems = 0;
+  for (const match of text.matchAll(itemBlockPattern)) {
+    const matchIndex = match.index ?? 0;
+    const rawItem = match[0];
+    pieces.push(text.slice(lastIndex, matchIndex));
+    if (isCompleteCloudMapItem(rawItem) || isStaffJudgmentItemAdaptable(rawItem)) {
+      pieces.push(rawItem);
+    } else {
+      discardedTailItems += 1;
     }
+    lastIndex = matchIndex + rawItem.length;
   }
-  return { text, discardedTailItems: 0 };
+  pieces.push(text.slice(lastIndex));
+  const joined = pieces.join("").replace(/\n---\s*$/m, "").trimEnd();
+  return { text: joined, discardedTailItems };
 }
 
 /**
@@ -232,6 +454,14 @@ function adaptItemAnswer(text: string): CloudMapAdaptedAnswer {
   const blocks: CloudMapDisplayBlock[] = [];
   let discardedCount = discardedTailItems;
   const parts = sanitized.split(/(?=【第\s*\d+\/\d+\s*步 · )/);
+  const lastPartWithItemsIndex = (() => {
+    for (let index = parts.length - 1; index >= 0; index -= 1) {
+      if (/--- item \d+ ---/.test(parts[index] ?? "")) {
+        return index;
+      }
+    }
+    return -1;
+  })();
   parts.forEach((part, partIndex) => {
     const title = part.match(/^【第\s*\d+\/\d+\s*步 · [^】]+】/)?.[0];
     const body = title ? part.slice(title.length) : part;
@@ -241,15 +471,23 @@ function adaptItemAnswer(text: string): CloudMapAdaptedAnswer {
     const items: CloudMapCandidateItem[] = [];
     const pattern = /--- item \d+ ---[\s\S]*?(?=--- item \d+ ---|$)/g;
     const matches = body.match(pattern) ?? [];
+    const isFinalCoaStage = partIndex === lastPartWithItemsIndex;
     matches.forEach((rawItem, itemIndex) => {
-      if (!isCompleteCloudMapItem(rawItem)) {
+      const adaptable = isCompleteCloudMapItem(rawItem)
+        || (!isFinalCoaStage && isStaffJudgmentItemAdaptable(rawItem));
+      if (!adaptable) {
         discardedCount += 1;
         return;
       }
       items.push(parseItem(rawItem.trim(), `${partIndex + 1}_${itemIndex + 1}`));
     });
     if (items.length > 0) {
-      blocks.push({ type: "candidate-list", id: `candidates_${partIndex + 1}`, items });
+      blocks.push({
+        type: "candidate-list",
+        id: `candidates_${partIndex + 1}`,
+        stageTitle: title ?? null,
+        items,
+      });
     }
   });
   if (discardedCount > 0) {
@@ -371,7 +609,8 @@ export function readCoordinatePairs(text: string): Array<{ latitude: number; lon
   const positionField =
     /(?:\*\*)?位置经纬度(?:\(position\))?(?:\*\*)?\s*[：:]\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/gi;
   for (const match of text.matchAll(positionField)) {
-    pushPair(Number(match[1]), Number(match[2]));
+    // 云图轨迹 position 为经度、纬度（与契约 trackPoints 一致）。
+    pushPair(Number(match[2]), Number(match[1]));
   }
 
   return pairs;

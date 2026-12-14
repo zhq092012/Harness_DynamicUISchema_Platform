@@ -1,11 +1,17 @@
 /**
- * 把 Harness 问答轮次投影成「分析结果图」：事件/候选/Markdown 节点与引用连线。
+ * 把 Harness 问答轮次投影成「分析结果图」：每步全部节点上图，引用边只连被选中的那条链。
  * 不展示六步流程条本身。
  */
 import type { CloudMapSelectedContext } from "@/agent/types";
 import { adaptCloudMapAnswer } from "@/cloudmap/cloudMapTurnAdapter";
+import { parseItemDetailsNumberedSections } from "@/cloudmap/cloudMapNodeInspectorParse";
 import type { CloudMapAgentTurn } from "@/cloudmap/cloudMapAgentSession";
-import { inferCloudMapChatStageId, type CloudMapChatStageId } from "@/cloudmap/cloudMapChatGraph";
+import {
+  cloudMapChatStageLayerIndex,
+  inferCloudMapChatStageId,
+  type CloudMapChatStageId,
+} from "@/cloudmap/cloudMapChatGraph";
+import { cloudMapStepLabel } from "@/cloudmap/cloudMapHarnessMessages";
 
 /** 结果图节点在六步链路中的展示类型（与顶部步骤语义一致）。 */
 export type CloudMapAnalysisNodeKind =
@@ -60,7 +66,7 @@ export function cloudMapAnalysisNodeKindLabel(kind: CloudMapAnalysisNodeKind): s
     case "candidate":
       return "候选";
     case "markdown":
-      return "分析";
+      return "正文";
     default: {
       const _exhaustive: never = kind;
       return _exhaustive;
@@ -72,6 +78,15 @@ export function cloudMapAnalysisNodeKindLabel(kind: CloudMapAnalysisNodeKind): s
  * @param userMessage - 本轮用户问题
  */
 function nodeKindForAnomalyItemList(userMessage: string): CloudMapAnalysisNodeKind {
+  return nodeKindForKnowledgeEntryTurn(userMessage);
+}
+
+/**
+ * 知识库入口问法（事件步）在结果图上的节点类型。
+ *
+ * @param userMessage - 用户问题
+ */
+function nodeKindForKnowledgeEntryTurn(userMessage: string): CloudMapAnalysisNodeKind {
   const text = userMessage.trim();
   if (/有哪些(全部|所有).*轨迹/.test(text)) {
     return "trajectory";
@@ -83,12 +98,16 @@ function nodeKindForAnomalyItemList(userMessage: string): CloudMapAnalysisNodeKi
 }
 
 /**
+ * 结果图角标与顶部六步一致；多步 COA 首步参谋与末步方案同属蓝方/红方等一步。
+ *
  * @param chatStageId - 本轮所属六步
  */
 function nodeKindForCandidateList(chatStageId: CloudMapChatStageId | null): CloudMapAnalysisNodeKind {
   switch (chatStageId) {
     case "assessment":
       return "assessment";
+    case "anomaly":
+      return "anomaly";
     case "intent":
       return "intent";
     case "blue":
@@ -96,8 +115,22 @@ function nodeKindForCandidateList(chatStageId: CloudMapChatStageId | null): Clou
     case "red":
       return "red";
     default:
-      return "candidate";
+      return "markdown";
   }
+}
+
+/**
+ * 结果图列号：按六步固定列展示，不随错误引用叠在同一列。
+ *
+ * @param userMessage - 本轮用户问题
+ * @param parentLayer - 引用父节点列号（无法识别步骤时回退为 parent+1）
+ */
+function resolveTurnDisplayLayer(userMessage: string, parentLayer: number): number {
+  const stageId = inferCloudMapChatStageId(userMessage);
+  if (stageId) {
+    return cloudMapChatStageLayerIndex(stageId);
+  }
+  return parentLayer + 1;
 }
 
 /** 图右侧说明区展示的章节。 */
@@ -118,6 +151,8 @@ export interface CloudMapAnalysisGraphNode {
   blockId: string;
   /** 节点类型。 */
   kind: CloudMapAnalysisNodeKind;
+  /** 卡片角标文案；未设时用 kind 默认（如事件、红方方案）。 */
+  badgeLabel?: string;
   /** 主标题。 */
   title: string;
   /** 副标题或摘要。 */
@@ -177,20 +212,27 @@ export function buildCloudMapAnalysisGraph(turns: readonly CloudMapAgentTurn[]):
     if (turn.status !== "success" || !turn.assistantMessage.trim()) {
       continue;
     }
-    const parentId = resolveParentNodeId(turn.selectedContext, nodes);
+    let parentId = resolveParentNodeId(turn.selectedContext, nodes);
+    if (!parentId) {
+      parentId = resolveChainTipParent(turn.userMessage, nodes, edges);
+    }
     const parentLayer = parentId ? (nodes.find((item) => item.id === parentId)?.layer ?? 0) : -1;
-    const layer = parentLayer + 1;
-    const adapted = adaptCloudMapAnswer(turn.assistantMessage);
+    const layer = resolveTurnDisplayLayer(turn.userMessage, parentLayer);
+    const adapted = adaptCloudMapAnswer(turn.assistantMessage, { userMessage: turn.userMessage });
     const chatStageId = inferCloudMapChatStageId(turn.userMessage);
+    const stepBadge = cloudMapStepLabel(turn.userMessage);
     const created: CloudMapAnalysisGraphNode[] = [];
+    const candidateLists = adapted.blocks.filter((block): block is Extract<typeof block, { type: "candidate-list" }> => block.type === "candidate-list");
 
     for (const block of adapted.blocks) {
       if (block.type === "event-list") {
+        const entryKind = nodeKindForKnowledgeEntryTurn(turn.userMessage);
+        const listKind = entryKind === "anomaly" ? "event" : entryKind;
         for (const event of block.events) {
           created.push(makeNode({
             turnId: turn.turnId,
             blockId: event.localId,
-            kind: "event",
+            kind: listKind,
             title: event.title,
             subtitle: Object.values(event.fields).slice(0, 2).join(" · "),
             citeContent: event.raw,
@@ -201,24 +243,40 @@ export function buildCloudMapAnalysisGraph(turns: readonly CloudMapAgentTurn[]):
           }));
         }
       } else if (block.type === "candidate-list") {
+        const listOrdinal = candidateLists.indexOf(block);
+        const isFinalCoaList = listOrdinal === candidateLists.length - 1;
         const listKind = nodeKindForCandidateList(chatStageId);
         const isAssessment = listKind === "assessment";
+        const listBadge = listKind === "markdown" ? stepBadge : undefined;
+        /** 同一步内多条方案（含参谋 item）同一列并列，不用 listOrdinal 拉出「前后」列。 */
+        const itemLayer = layer;
         for (const item of block.items) {
           const confidenceLabel = item.confidence !== null ? `置信度 ${item.confidence}` : "";
-          created.push(makeNode({
+          const numberedSections = !isFinalCoaList
+            ? parseItemDetailsNumberedSections(item.details)
+            : [];
+          const node = makeNode({
             turnId: turn.turnId,
             blockId: item.localId,
             kind: listKind,
+            badgeLabel: listBadge,
             title: item.summary || item.localId,
             subtitle: isAssessment
               ? [confidenceLabel, fieldFromItemRaw(item.raw, "riskLevel")].filter(Boolean).join(" · ")
-              : item.details.slice(0, 80),
+              : !isFinalCoaList && block.stageTitle
+                ? (block.stageTitle.match(/·\s*([^】]+)/)?.[1]?.trim() ?? block.stageTitle)
+                : item.details.slice(0, 80),
             citeContent: item.raw,
             citeContentType: "text",
-            layer,
+            layer: itemLayer,
             pruned: item.pruned,
             geoSource: item.raw,
-          }));
+            panelSections: numberedSections.map((section) => ({
+              title: section.title,
+              content: section.content,
+            })),
+          });
+          created.push(node);
         }
       } else if (block.type === "anomaly-item-list") {
         const listKind = nodeKindForAnomalyItemList(turn.userMessage);
@@ -242,6 +300,7 @@ export function buildCloudMapAnalysisGraph(turns: readonly CloudMapAgentTurn[]):
           turnId: turn.turnId,
           blockId: block.threat.localId,
           kind: "threat",
+          badgeLabel: "异常分析",
           title: "威胁判断",
           subtitle: level ?? block.threat.content.slice(0, 72),
           citeContent: block.threat.raw,
@@ -256,12 +315,21 @@ export function buildCloudMapAnalysisGraph(turns: readonly CloudMapAgentTurn[]):
           threatDetail: block.threat.raw,
         }));
       } else if (block.type === "markdown") {
-        const isAssessment = chatStageId === "assessment";
+        const markdownKind: CloudMapAnalysisNodeKind = chatStageId === "assessment"
+          ? "assessment"
+          : chatStageId === "anomaly"
+            ? "anomaly"
+            : chatStageId === "intent"
+              ? "intent"
+              : "markdown";
         created.push(makeNode({
           turnId: turn.turnId,
           blockId: block.id,
-          kind: isAssessment ? "assessment" : "markdown",
-          title: isAssessment ? (turn.userMessage.slice(0, 20) || "评估报告") : (turn.userMessage.slice(0, 24) || "分析"),
+          kind: markdownKind,
+          badgeLabel: stepBadge,
+          title: chatStageId === "assessment"
+            ? (turn.userMessage.slice(0, 20) || "评估报告")
+            : stepBadge,
           subtitle: block.content.slice(0, 80),
           citeContent: block.content,
           citeContentType: "markdown",
@@ -275,9 +343,9 @@ export function buildCloudMapAnalysisGraph(turns: readonly CloudMapAgentTurn[]):
     }
 
     nodes.push(...created);
-    if (parentId) {
-      for (const child of created) {
-        edges.push({ from: parentId, to: child.id });
+    if (parentId && created.length > 0) {
+      for (const node of created) {
+        edges.push({ from: parentId, to: node.id });
       }
     }
   }
@@ -317,12 +385,14 @@ function makeNode(input: {
   geoSource: string;
   panelSections?: CloudMapAnalysisPanelSection[];
   threatDetail?: string | null;
+  badgeLabel?: string;
 }): CloudMapAnalysisGraphNode {
   return {
     id: `${input.turnId}|${input.blockId}`,
     turnId: input.turnId,
     blockId: input.blockId,
     kind: input.kind,
+    badgeLabel: input.badgeLabel,
     title: input.title,
     subtitle: input.subtitle,
     citeContent: input.citeContent,
@@ -349,16 +419,66 @@ function resolveParentNodeId(
   if (!selected) {
     return null;
   }
-  const byId = nodes.find((node) => node.turnId === selected.sourceTurnId && node.blockId === selected.sourceBlockId);
-  if (byId) {
-    return byId.id;
+  const turnId = selected.sourceTurnId.trim();
+  const blockId = selected.sourceBlockId?.trim();
+  if (blockId) {
+    const byId = nodes.find((node) => node.turnId === turnId && node.blockId === blockId);
+    if (byId) {
+      return byId.id;
+    }
   }
   const needle = selected.content.trim();
   if (!needle) {
     return null;
   }
-  const byText = nodes.find((node) => node.citeContent.includes(needle) || needle.includes(node.title));
-  return byText?.id ?? null;
+  const sameTurn = nodes.filter((node) => node.turnId === turnId);
+  const exact = sameTurn.find((node) => node.citeContent.trim() === needle);
+  if (exact) {
+    return exact.id;
+  }
+  const byContent = sameTurn.find(
+    (node) => node.citeContent.includes(needle) || needle.includes(node.citeContent.slice(0, Math.min(needle.length, 120))),
+  );
+  return byContent?.id ?? null;
+}
+
+/**
+ * 上一步无法精确解析引用时，取上一列链路上最近一个已连出的节点作为父节点。
+ *
+ * @param userMessage - 本轮用户问题
+ * @param nodes - 已有节点
+ * @param edges - 已有边
+ */
+function resolveChainTipParent(
+  userMessage: string,
+  nodes: readonly CloudMapAnalysisGraphNode[],
+  edges: readonly CloudMapAnalysisGraphEdge[],
+): string | null {
+  const stageId = inferCloudMapChatStageId(userMessage);
+  if (!stageId || stageId === "events") {
+    return null;
+  }
+  const prevLayer = cloudMapChatStageLayerIndex(stageId) - 1;
+  if (prevLayer < 0) {
+    return null;
+  }
+  const prevNodes = nodes.filter((node) => node.layer === prevLayer);
+  if (prevNodes.length === 0) {
+    return null;
+  }
+  const outgoing = new Set(edges.map((edge) => edge.from));
+  const tips = prevNodes.filter((node) => outgoing.has(node.id));
+  if (tips.length === 1) {
+    return tips[0]?.id ?? null;
+  }
+  const turnOrder = new Map<string, number>();
+  nodes.forEach((node, index) => {
+    if (!turnOrder.has(node.turnId)) {
+      turnOrder.set(node.turnId, index);
+    }
+  });
+  const sorted = [...prevNodes].sort((a, b) => (turnOrder.get(a.turnId) ?? 0) - (turnOrder.get(b.turnId) ?? 0));
+  return sorted[sorted.length - 1]?.id ?? null;
 }
 
 /**

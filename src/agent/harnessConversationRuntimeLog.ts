@@ -83,6 +83,11 @@ export function extractRuntimeTurnsFromMessages(
       continue;
     }
 
+    const extended = msg as HarnessConversationMessage & { fullContent?: string };
+    const fullFromMessage =
+      typeof extended.fullContent === "string" && extended.fullContent.trim()
+        ? extended.fullContent.trim()
+        : content;
     const meta = asMetaRecord(msg.meta);
     const trace = Array.isArray(meta?.trace) ? meta!.trace : [];
     const toolCalls =
@@ -97,8 +102,8 @@ export function extractRuntimeTurnsFromMessages(
       status: typeof meta?.status === "string" ? meta.status : undefined,
       toolCalls,
       trace,
-      contentPreview: content.replace(/\s+/g, " ").trim().slice(0, 160),
-      fullContent: content,
+      contentPreview: fullFromMessage.replace(/\s+/g, " ").trim().slice(0, 160),
+      fullContent: fullFromMessage,
       userGoalPreview: lastUserPreview || undefined,
       fullUserGoal: lastUserFull || undefined,
       meta: meta ? { ...meta } : undefined,

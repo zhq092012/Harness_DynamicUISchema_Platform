@@ -20,7 +20,7 @@ test("POST /chat 无 final 时从会话 assistant fullContent 解析红方正文
       id: "a1",
       role: "assistant",
       content: "",
-      fullContent: "【第 2/2 步 · COA方案生成Agent】\n--- item 1 ---\nsummary: 红方梯次拦截",
+      fullContent: "【第 2/2 步 · COA方案生成Agent】\n--- item 1 ---\nsummary: 红方梯次拦截\npruned: false",
     },
   ];
   const resolved = resolveCloudMapHarnessTurnAnswer(chatRecord, messages, "生成红方方案");

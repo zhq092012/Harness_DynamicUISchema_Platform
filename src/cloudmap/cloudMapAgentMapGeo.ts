@@ -25,6 +25,47 @@ export interface CloudMapAircraftSnapshot {
 const HEADING_STUB_DEG = 0.12;
 
 /**
+ * @param kind - 结果图节点类型
+ */
+function mapMarkerForNodeKind(kind: CloudMapAnalysisGraphNode["kind"]): string {
+  if (kind === "trajectory") {
+    return "aircraft";
+  }
+  if (kind === "infrastructure") {
+    return "infrastructure";
+  }
+  return "event";
+}
+
+/**
+ * 该节点原文是否含可上图坐标。
+ *
+ * @param node - 结果图节点
+ */
+export function analysisGraphNodeHasMapGeometry(node: CloudMapAnalysisGraphNode): boolean {
+  return readCloudMapAircraftSnapshot(node.geoSource) !== null || readCoordinatePairs(node.geoSource).length > 0;
+}
+
+/**
+ * 结果图是否应展示地图区（仅基础设施与轨迹节点需要地图）。
+ *
+ * @param nodes - 结果图节点
+ */
+export function analysisGraphShouldShowMapPane(nodes: readonly CloudMapAnalysisGraphNode[]): boolean {
+  return nodes.some((node) => node.kind === "infrastructure" || node.kind === "trajectory");
+}
+
+/**
+ * @param nodes - 结果图节点
+ */
+export function countAnalysisGraphUnmappedGeoNodes(nodes: readonly CloudMapAnalysisGraphNode[]): number {
+  return nodes.filter(
+    (node) => (node.kind === "infrastructure" || node.kind === "trajectory")
+      && !analysisGraphNodeHasMapGeometry(node),
+  ).length;
+}
+
+/**
  * @param raw - 条目原文
  * @param label - 字段标签（可含括号英文名）
  */
@@ -61,8 +102,11 @@ export function readCloudMapAircraftSnapshot(raw: string): CloudMapAircraftSnaps
     /(?:\*\*)?位置经纬度(?:\(position\))?(?:\*\*)?\s*[：:]\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/i,
   );
   if (inline) {
-    latitude = Number(inline[1]);
-    longitude = Number(inline[2]);
+    const first = Number(inline[1]);
+    const second = Number(inline[2]);
+    // 云图轨迹库 position 为「经度, 纬度」（与契约 trackPoints 一致）。
+    longitude = first;
+    latitude = second;
   }
   if (latitude === null || longitude === null || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
     return null;
@@ -124,6 +168,9 @@ export function buildCloudMapAgentMapCollections(nodes: readonly CloudMapAnalysi
   const trackFeatures: Feature[] = [];
 
   for (const node of nodes) {
+    if (node.kind !== "infrastructure" && node.kind !== "trajectory") {
+      continue;
+    }
     const aircraft = readCloudMapAircraftSnapshot(node.geoSource);
     if (aircraft) {
       const featureId = `${node.id}@1`;
@@ -134,8 +181,8 @@ export function buildCloudMapAgentMapCollections(nodes: readonly CloudMapAnalysi
           id: featureId,
           resultNodeId: node.id,
           name: aircraft.label,
-          kind: "anomaly",
-          marker: "aircraft",
+          kind: node.kind,
+          marker: mapMarkerForNodeKind(node.kind),
           heading: aircraft.heading ?? 0,
           speed: aircraft.speed,
           altitude: aircraft.altitude,
@@ -150,7 +197,7 @@ export function buildCloudMapAgentMapCollections(nodes: readonly CloudMapAnalysi
             properties: {
               id: `${node.id}@track`,
               name: aircraft.label,
-              kind: "anomaly",
+              kind: "trajectory",
             },
             geometry: { type: "LineString", coordinates: line },
           });
@@ -168,8 +215,8 @@ export function buildCloudMapAgentMapCollections(nodes: readonly CloudMapAnalysi
           id: featureId,
           resultNodeId: node.id,
           name: node.title,
-          kind: "anomaly",
-          marker: node.kind === "event" ? "event" : "event",
+          kind: node.kind,
+          marker: mapMarkerForNodeKind(node.kind),
         },
         geometry: {
           type: "Point",

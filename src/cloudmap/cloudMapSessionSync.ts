@@ -250,6 +250,12 @@ export function shouldResyncCloudMapFromHarness(
   if (pairs.length > localRecords.length) {
     return true;
   }
+  for (const pair of pairs) {
+    const local = localRecords.find((record) => record.userMessage === pair.question);
+    if (local && local.uiSchemaText.trim() !== pair.answer.trim()) {
+      return true;
+    }
+  }
   const localTurns: CloudMapChatTurn[] = localRecords.map((record) => ({
     turnId: record.metadata?.cloudMapTurnId ?? record.versionId,
     userMessage: record.userMessage,
@@ -287,7 +293,7 @@ export function syncCloudMapQaFromHarnessMessages(
   for (const pair of pairs) {
     const turnId = `harness_${pair.assistantId}`;
     const stepLabel = cloudMapStepLabel(pair.question);
-    const answerText = sanitizeTruncatedCloudMapItemAnswer(pair.answer).text;
+    const answerText = pair.answer;
     appendSchemaVersion(store, {
       conversationId,
       title: title ?? bucket.title,
@@ -455,7 +461,13 @@ function resolveCitationContext(
   if (!priorId) {
     return null;
   }
-  return buildSyncedSelectedContext(citation, priorId);
+  const priorPair = priorPairs.find((pair) => pair.assistantId === priorId);
+  return buildSyncedSelectedContext(
+    citation,
+    priorId,
+    priorPair?.answer,
+    priorPair?.question,
+  );
 }
 
 /**
