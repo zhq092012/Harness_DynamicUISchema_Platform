@@ -1274,11 +1274,13 @@ function edgeAnchorDots(
   border-left-color: #64748b;
 }
 .cm-graph-inspector__hero[data-tone="assessment"] {
-  border-left-color: #dc2626;
+  border-left-color: var(--color-success);
+  background: linear-gradient(135deg, var(--color-success-surface) 0%, var(--color-surface) 58%);
 }
 .cm-graph-inspector__hero[data-tone="assessment"] .cm-graph-inspector__kind-pill {
-  background: var(--color-danger-surface);
-  color: var(--color-danger);
+  background: var(--color-success-surface);
+  color: var(--color-success);
+  border: 1px solid color-mix(in srgb, var(--color-success) 45%, transparent);
 }
 .cm-graph-inspector__actions {
   display: flex;
@@ -1289,17 +1291,17 @@ function edgeAnchorDots(
   align-self: flex-start;
   padding: 8px 14px;
   border-radius: 8px;
-  border: 1px solid var(--color-danger);
-  background: var(--color-danger-surface);
-  color: var(--color-danger);
+  border: 1px solid var(--color-success);
+  background: var(--color-success-surface);
+  color: var(--color-success);
   font-size: 13px;
   font-weight: 650;
   cursor: pointer;
   box-shadow: var(--shadow-sm);
 }
 .cm-graph-inspector__report-btn:hover {
-  border-color: var(--color-danger);
-  background: color-mix(in srgb, var(--color-danger-surface) 65%, var(--color-surface-hover));
+  border-color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success-surface) 65%, var(--color-surface-hover));
 }
 .cm-graph-inspector__report-hint {
   margin: 0;
@@ -1760,10 +1762,17 @@ function edgeAnchorDots(
   color: #7dd3fc;
 }
 :global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="red"] .cm-graph-inspector__kind-pill,
-:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="threat"] .cm-graph-inspector__kind-pill,
-:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="assessment"] .cm-graph-inspector__kind-pill {
+:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="threat"] .cm-graph-inspector__kind-pill {
   background: rgb(239 68 68 / 28%);
   color: #fca5a5;
+}
+:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="assessment"] {
+  background: linear-gradient(135deg, rgb(34 197 94 / 18%) 0%, var(--color-surface) 58%);
+}
+:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="assessment"] .cm-graph-inspector__kind-pill {
+  background: rgb(34 197 94 / 28%);
+  color: #86efac;
+  border-color: rgb(74 222 128 / 35%);
 }
 :global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="anomaly"] .cm-graph-inspector__kind-pill {
   background: rgb(245 158 11 / 28%);
