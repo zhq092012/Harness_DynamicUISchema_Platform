@@ -97,8 +97,13 @@ export function readHarnessAssistantAnswerFromTrace(meta: unknown): string | nul
     if (!step || typeof step !== "object") {
       continue;
     }
-    if (typeof step.answer === "string" && step.answer.trim()) {
-      textParts.push(step.answer.trim());
+    const stepRecord = step as Record<string, unknown>;
+    for (const key of ["answer", "final", "final_answer", "content", "output", "text"] as const) {
+      const value = stepRecord[key];
+      if (typeof value === "string" && value.trim()) {
+        textParts.push(value.trim());
+        break;
+      }
     }
     if (typeof step.contract_json === "string") {
       const fromContract = formatCloudMapTextFromContractJson(step.contract_json);

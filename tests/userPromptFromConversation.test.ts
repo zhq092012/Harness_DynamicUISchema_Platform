@@ -78,6 +78,32 @@ describe("resolveGenerationModeForConversation", () => {
     assert.equal(mode, "data-dashboard");
   });
 
+  test("有云图 schema 版本时不因提问含「轨迹」推断为态势大屏", () => {
+    const mode = resolveGenerationModeForConversation({
+      bucket: {
+        conversationId: "c1",
+        title: "有哪些全部的轨迹",
+        currentSchemaText: null,
+        schemaHistory: [
+          {
+            versionId: "v1",
+            generationMode: "cloudmap",
+            artifactKind: "assistant-message",
+            schemaText: "",
+            componentCount: 0,
+            createdAt: "",
+            cloudMapTurnStatus: "success",
+          },
+        ],
+        createdAt: "",
+        updatedAt: "",
+      },
+      messages: [],
+      restoredPrompt: "有哪些全部的轨迹？",
+    });
+    assert.equal(mode, "cloudmap");
+  });
+
   test("从 user 消息解析模式标记", () => {
     const mode = resolveGenerationModeForConversation({
       messages: [

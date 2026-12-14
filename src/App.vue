@@ -4,7 +4,7 @@
  * - 主路径：Harness 会话、Agent 生成、Schema/报告渲染（本文件保留）。
  * - 联调/示例：见 composables/app（Mock 面板、数据源切换、本地示例 Schema）。
  */
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, provide, ref, watch } from "vue";
 /** Agent 客户端 */
 import { createAgentClient } from "@/agent/createAgentClient";
 /** 会话 ID 验证 */
@@ -46,6 +46,7 @@ import {
 } from "@/agent/generationMode";
 import { shouldUseBaselineForAgentSchemaCommit } from "@/agent/uiSchemaGoalMode";
 import CloudMapWorkspace from "@/cloudmap/CloudMapWorkspace.vue";
+import { cloudMapGuideHintAnchorKey } from "@/cloudmap/cloudMapGuideHintAnchor";
 import CloudMapAgentPane from "@/cloudmap/CloudMapAgentPane.vue";
 import {
   cloudMapActiveTurnId,
@@ -236,6 +237,10 @@ const naturalLanguageInput = ref(
 const generationMode = ref<GenerationMode>(
   readStoredGenerationMode(localStorage) ?? "situation-dashboard",
 );
+
+/** 云图步骤说明 Teleport 挂载点（常驻 DOM，避免 v-if 导致挂载时报错）。 */
+const cloudMapGuideHintAnchorEl = ref<HTMLElement | null>(null);
+provide(cloudMapGuideHintAnchorKey, cloudMapGuideHintAnchorEl);
 
 /**
  * 生成模式下拉展示文案。
@@ -918,7 +923,12 @@ async function onSelectConversation(conversationId: string): Promise<void> {
   /** 确保会话状态 */
   const bucket = ensureConversationState(sessionStore.value, conversationId, detail.title ?? "新会话");
   const detailTitle = detail.title ?? summary?.title ?? conversationId;
-  if (conversationLooksLikeCloudMap(detail.messages ?? [], detailTitle, bucket.lastGenerationMode)) {
+  if (conversationLooksLikeCloudMap(
+    detail.messages ?? [],
+    detailTitle,
+    bucket.lastGenerationMode,
+    bucket.schemaHistory.some((record) => record.generationMode === "cloudmap"),
+  )) {
     generationMode.value = "cloudmap";
   const refreshedBucket = sessionStore.value.conversations[conversationId];
   const harnessMessages = detail.messages ?? [];
@@ -950,13 +960,29 @@ async function onSelectConversation(conversationId: string): Promise<void> {
       );
       refreshSchemaSidebarFromStore(conversationId);
       applyCloudMapUiState(sessionStore.value.conversations[conversationId]);
-      const lastTurn = cloudMapTurns.value[cloudMapTurns.value.length - 1];
-      if (lastTurn) {
-        restoreCloudMapTurn(lastTurn.turnId);
+      if (synced > 0) {
+        const lastCloudRecord = cloudMapSchemaHistory.value[cloudMapSchemaHistory.value.length - 1];
+        if (lastCloudRecord) {
+          onActivateSchemaVersion(lastCloudRecord);
+        } else {
+          const lastTurn = cloudMapTurns.value[cloudMapTurns.value.length - 1];
+          if (lastTurn) {
+            restoreCloudMapTurn(lastTurn.turnId);
+          }
+        }
+        agentStatusMessage.value = `已从 Harness 同步 ${synced} 轮云图问答（Schema v1…v${synced}、问答记录）`;
+      } else {
+        hydrateCloudMapTurnsFromStore(sessionStore.value, conversationId);
+        refreshSchemaSidebarFromStore(conversationId);
+        const fallbackRecord = cloudMapSchemaHistory.value[cloudMapSchemaHistory.value.length - 1];
+        if (fallbackRecord) {
+          onActivateSchemaVersion(fallbackRecord);
+          agentStatusMessage.value = "Harness 消息未识别为新问答，已恢复本地云图 v 版本";
+        } else {
+          agentStatusMessage.value =
+            "已拉取 Harness 会话，但消息里还没有可识别的云图问答（需「用户问题：」、有哪些全部… 或六步默认问法，且助手正文或 trace 有内容）";
+        }
       }
-      agentStatusMessage.value = synced > 0
-        ? `已从 Harness 同步 ${synced} 轮云图问答（Schema v1…v${synced}、问答记录）`
-        : "已拉取 Harness 会话，但消息里还没有可识别的云图问答（需「用户问题：」或六步默认问法，且助手有正文或 trace 契约）";
     }
     flushCloudMapUiState();
   } else {
@@ -976,12 +1002,20 @@ async function onSelectConversation(conversationId: string): Promise<void> {
     restoredPrompt,
   });
   if (restoredMode) {
-    generationMode.value = restoredMode;
+    if (generationMode.value === "cloudmap" && restoredMode !== "cloudmap") {
+      /* 云图会话里「轨迹」等词会误推断为态势大屏，保持 cloudmap */
+    } else {
+      generationMode.value = restoredMode;
+    }
   }
-  const schemaSnapshot = resolveConversationSchemaPanel({
-    bucket,
-    messages: detail.messages ?? [],
-  });
+  const cloudMapContentReady =
+    generationMode.value === "cloudmap" && cloudMapSchemaHistory.value.length > 0;
+  const schemaSnapshot = cloudMapContentReady
+    ? null
+    : resolveConversationSchemaPanel({
+      bucket,
+      messages: detail.messages ?? [],
+    });
   if (schemaSnapshot) {
     applySchemaPanelSnapshot(schemaSnapshot, bucket);
     activeRightPanel.value = "schema";
@@ -1001,7 +1035,7 @@ async function onSelectConversation(conversationId: string): Promise<void> {
         schemaSnapshot.parseResult.errors.join("；");
       agentStatusMessage.value = `已恢复最近一份 Agent Schema（校验未通过）：${reason}`;
     }
-  } else {
+  } else if (!cloudMapContentReady) {
     agentStatusMessage.value = "该会话暂无 Schema，且消息中未找到可识别的 UI Schema JSON";
     generateStatus.value = "idle";
   }
@@ -1834,8 +1868,14 @@ const componentTypes = computed(() => {
       </AppWorkspaceLeftRail>
       <!-- 中间工作区 -->
       <section class="app__center app__panel app__panel--preview" aria-label="渲染预览">
-        <div class="app__panel-head">
+        <div class="app__panel-head app__panel-head--preview">
           <h2>实时渲染</h2>
+          <div
+            ref="cloudMapGuideHintAnchorEl"
+            v-show="generationMode === 'cloudmap'"
+            class="app__cloudmap-guide-anchor"
+            aria-live="polite"
+          />
         </div>
         <!-- 预览内容区：Preview Shell 统一容器，内部分支仅切换渲染器 -->
         <div class="app__preview-body">
@@ -2734,6 +2774,21 @@ code {
 
 .app__panel-head h2 {
   margin: 0;
+}
+
+/** 云图步骤说明 Teleport 落点：与「实时渲染」标题同一行靠右 */
+.app__panel-head--preview {
+  align-items: flex-start;
+  margin-bottom: 6px;
+}
+
+.app__cloudmap-guide-anchor {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  margin-top: -2px;
 }
 
 .app__switch {

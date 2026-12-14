@@ -9,6 +9,10 @@ import {
   readSessionKind,
   selectedContextBelongsToConversation,
 } from "../server/cloudmapChatGoal.ts";
+import {
+  buildCloudMapAgentMapCollections,
+  readCloudMapAircraftSnapshot,
+} from "../src/cloudmap/cloudMapAgentMapGeo.ts";
 import { adaptCloudMapAnswer, readCoordinatePairs } from "../src/cloudmap/cloudMapTurnAdapter.ts";
 import { buildCloudMapChatGraph } from "../src/cloudmap/cloudMapChatGraph.ts";
 
@@ -193,6 +197,67 @@ test("完整 item 保留空字段和剪枝项，截断 item 被舍弃", () => {
 test("坐标成对时才生成轨迹点", () => {
   const text = 'lat: 25.291831\nlon: 55.026579';
   assert.deepEqual(readCoordinatePairs(text), [{ latitude: 25.291831, longitude: 55.026579 }]);
+});
+
+test("轨迹列表解析 position、航向并生成飞机点与示意线", () => {
+  const row = [
+    "1. **识别码(icao24)**: 300a9d",
+    "   **呼号(callsign)**: ITY674",
+    "   **位置经纬度(position)**: 13.834305, -18.110772",
+    "   **航向(heading)**: 213.28",
+    "   **速度(speed)**: 425.0",
+    "   **高度(altitude)**: 36000.0",
+  ].join("\n");
+  const adapted = adaptCloudMapAnswer(row);
+  assert.equal(adapted.blocks[0]?.type, "anomaly-item-list");
+  if (adapted.blocks[0]?.type !== "anomaly-item-list") {
+    return;
+  }
+  const item = adapted.blocks[0].items[0];
+  assert.equal(item?.title, "ITY674");
+  const snap = readCloudMapAircraftSnapshot(item?.raw ?? "");
+  assert.equal(snap?.heading, 213.28);
+  assert.equal(snap?.speed, 425);
+  const graphNodes = [{
+    id: "t1|a1",
+    turnId: "t1",
+    blockId: "a1",
+    kind: "anomaly" as const,
+    title: item?.title ?? "",
+    subtitle: "",
+    citeContent: item?.raw ?? "",
+    citeContentType: "markdown" as const,
+    layer: 0,
+    x: 0,
+    y: 0,
+    layoutHeight: 76,
+    pruned: false,
+    geoSource: item?.raw ?? "",
+    panelSections: [],
+    threatDetail: null,
+  }];
+  const geo = buildCloudMapAgentMapCollections(graphNodes);
+  assert.equal(geo.points.features.length, 1);
+  assert.equal(geo.points.features[0]?.properties?.marker, "aircraft");
+  assert.equal(geo.tracks.features.length, 1);
+});
+
+test("基础设施列表 **坐标**：纬度,经度 可解析并在每条记录上取点", () => {
+  const row = [
+    "1. **名称**: Faslane Naval Base (HMNB Clyde)",
+    "   **坐标**: 56.0833, -4.8167",
+    "2. **名称**: Guam – Andersen Air Force Base",
+    "   **坐标**: 13.5836, 144.931",
+  ].join("\n");
+  assert.equal(readCoordinatePairs(row).length, 2);
+  assert.deepEqual(readCoordinatePairs(row)[0], { latitude: 56.0833, longitude: -4.8167 });
+  const adapted = adaptCloudMapAnswer(row);
+  assert.equal(adapted.blocks[0]?.type, "anomaly-item-list");
+  if (adapted.blocks[0]?.type !== "anomaly-item-list") {
+    return;
+  }
+  assert.equal(adapted.blocks[0].items[0]?.title, "Faslane Naval Base (HMNB Clyde)");
+  assert.equal(readCoordinatePairs(adapted.blocks[0].items[0]?.raw ?? "").length, 1);
 });
 
 test("问答节点只把已返回的步骤标为成功", () => {

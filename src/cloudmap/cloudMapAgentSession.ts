@@ -12,6 +12,7 @@ import {
   isCloudMapStageSucceeded,
   type CloudMapChatStageId,
 } from "@/cloudmap/cloudMapChatGraph";
+import { isCloudMapEntrySelectionActive } from "@/cloudmap/cloudMapKnowledgeEntry";
 import { sanitizeTruncatedCloudMapItemAnswer } from "@/cloudmap/cloudMapTurnAdapter";
 
 /** 一轮云图问答。 */
@@ -145,7 +146,9 @@ export async function submitCloudMapDraft(conversationId: string): Promise<void>
   }
   const stageId = inferCloudMapChatStageId(message);
   if (stageId) {
-    const gate = canExecuteCloudMapStage(stageId, cloudMapTurns.value);
+    const gate = canExecuteCloudMapStage(stageId, cloudMapTurns.value, {
+      entrySelectionActive: isCloudMapEntrySelectionActive(cloudMapCitation.value, cloudMapTurns.value),
+    });
     if (!gate.ok) {
       cloudMapSendBlockedReason.value = gate.reason ?? "请先完成上一步";
       return;

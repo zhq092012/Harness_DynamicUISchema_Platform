@@ -3,12 +3,13 @@
  * 云图主区：顶部六步引导 + 分析结果关系图 + 坐标地图。
  * 数据全部来自 Harness Agent 问答，不调用 MCP。
  */
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, inject, onUnmounted, ref, watch } from "vue";
 import CloudMapMapView from "@/cloudmap/CloudMapMapView.vue";
 import {
   ANALYSIS_NODE_W,
   buildCloudMapAnalysisGraph,
   buildAnalysisEdgePath,
+  cloudMapAnalysisNodeKindLabel,
   collectAnalysisGraphHighlightToRoot,
   resolveAnalysisEdgeAnchors,
   type CloudMapAnalysisGraphNode,
@@ -17,12 +18,14 @@ import {
   buildCloudMapChatGraph,
   canExecuteCloudMapStage,
   inferCloudMapChatStageId,
+  isCloudMapStageSucceeded,
   type CloudMapChatStageId,
 } from "@/cloudmap/cloudMapChatGraph";
+import { isCloudMapEntrySelectionActive } from "@/cloudmap/cloudMapKnowledgeEntry";
 import { buildCloudMapChatAssessmentReportForItem } from "@/cloudmap/cloudMapChatAssessmentReport";
 import ReportRenderer from "@/runtime/ReportRenderer.vue";
 import type { ReportDocument } from "@/schema/reportSchema";
-import { readCoordinatePairs } from "@/cloudmap/cloudMapTurnAdapter";
+import { buildCloudMapAgentMapCollections } from "@/cloudmap/cloudMapAgentMapGeo";
 import {
   cloudMapCitation,
   cloudMapDraft,
@@ -38,6 +41,11 @@ import {
   suggestActiveGuideStep,
 } from "@/cloudmap/cloudMapStepGuide";
 import type { FeatureCollection } from "geojson";
+import { cloudMapGuideHintAnchorKey } from "@/cloudmap/cloudMapGuideHintAnchor";
+import {
+  parseCloudMapNodeInspectorContent,
+  type CloudMapInspectorFieldRow,
+} from "@/cloudmap/cloudMapNodeInspectorParse";
 
 const scale = ref(1);
 const panX = ref(0);
@@ -53,6 +61,15 @@ const assessmentReportDocument = ref<ReportDocument | null>(null);
 const assessmentReportError = ref<string | null>(null);
 let graphDrag: { x: number; y: number; panX: number; panY: number; moved: boolean; nodeId: string | null } | null = null;
 
+/** App 注入的标题行锚点；未就绪时不 Teleport，避免历史会话切换时报错。 */
+const cloudMapGuideHintAnchorEl = inject(cloudMapGuideHintAnchorKey, ref<HTMLElement | null>(null));
+
+/**
+ * 计算步骤说明是否可 Teleport 到标题行。
+ * 返回 boolean。锚点未挂上时为 false，内容留在本组件内占位。
+ */
+const canTeleportGuideHint = computed(() => cloudMapGuideHintAnchorEl.value instanceof HTMLElement);
+
 onUnmounted(() => {
   graphDrag = null;
 });
@@ -65,11 +82,20 @@ const turnBriefs = computed(() => cloudMapTurns.value.map((turn) => ({
 })));
 
 /**
+ * 计算六步闸门所需的选点状态。
+ * 返回 entrySelectionActive。
+ * 作用：知识库入口问法在未选点前事件步为执行中，选点后视为完成。
+ */
+const stepUiContext = computed(() => ({
+  entrySelectionActive: isCloudMapEntrySelectionActive(cloudMapCitation.value, cloudMapTurns.value),
+}));
+
+/**
  * 计算六步引导条上的状态。
  * 返回每步 SUCCEEDED / PENDING 等。
  * 作用：顶部步骤条只作指导，不是主图画布内容。
  */
-const stepStatuses = computed(() => buildCloudMapChatGraph(turnBriefs.value));
+const stepStatuses = computed(() => buildCloudMapChatGraph(turnBriefs.value, stepUiContext.value));
 
 /**
  * 计算分析结果图。
@@ -123,7 +149,7 @@ const highlightedEdgeAnchors = computed(() => {
 watch(
   () => cloudMapTurns.value.map((turn) => `${turn.turnId}:${turn.status}`).join("|"),
   (signature, previous) => {
-    const graph = buildCloudMapChatGraph(turnBriefs.value);
+    const graph = buildCloudMapChatGraph(turnBriefs.value, stepUiContext.value);
     const running = graph.find((node) => node.status === "RUNNING");
     if (running) {
       cloudMapGuideStepId.value = running.id;
@@ -150,7 +176,7 @@ watch(
         }
       }
     }
-    const gate = canExecuteCloudMapStage(cloudMapGuideStepId.value, turnBriefs.value);
+    const gate = canExecuteCloudMapStage(cloudMapGuideStepId.value, turnBriefs.value, stepUiContext.value);
     if (gate.ok) {
       guideWarning.value = null;
     }
@@ -168,31 +194,37 @@ watch(cloudMapGuideStepId, (stepId) => {
 });
 
 /**
- * 计算是否有坐标可上图。
- * 返回 boolean。
- * 作用：有经纬度时显示地图分区。
+ * 计算 Agent 坐标点与示意轨迹（按结果节点聚合）。
+ * 返回 GeoJSON 点集合与线集合。
+ * 作用：基础设施坐标、轨迹 position/航向 与结果图节点 id 对齐。
  */
-const hasMapCoords = computed(() => points.value.features.length > 0);
+const agentMapCollections = computed(() =>
+  buildCloudMapAgentMapCollections(analysisGraph.value.nodes),
+);
 
 /**
- * 计算 Agent 坐标点（按结果节点聚合）。
- * 返回 GeoJSON。
- * 作用：地图与结果图节点 id 对齐，便于点选联动。
+ * 计算是否有坐标可上图。
+ * 返回 boolean。
+ * 作用：有经纬度或轨迹位置时显示地图分区。
  */
-const points = computed((): FeatureCollection => {
-  const features = analysisGraph.value.nodes.flatMap((node) => readCoordinatePairs(node.geoSource).map((pair, index) => ({
-    type: "Feature" as const,
-    properties: {
-      id: `${node.id}@${index + 1}`,
-      resultNodeId: node.id,
-      name: node.title,
-      kind: node.kind === "candidate" ? "anomaly" : "anomaly",
-      marker: node.kind === "event" ? "event" : "event",
-    },
-    geometry: { type: "Point" as const, coordinates: [pair.longitude, pair.latitude] },
-  })));
-  return { type: "FeatureCollection", features };
-});
+const hasMapCoords = computed(() =>
+  agentMapCollections.value.points.features.length > 0
+  || agentMapCollections.value.tracks.features.length > 0,
+);
+
+/**
+ * 计算地图业务点。
+ * 返回 GeoJSON。
+ * 作用：Map2D 点图层与飞机朝向。
+ */
+const points = computed((): FeatureCollection => agentMapCollections.value.points);
+
+/**
+ * 计算地图轨迹线（含航向示意线段）。
+ * 返回 GeoJSON。
+ * 作用：Map2D 轨迹图层。
+ */
+const tracks = computed((): FeatureCollection => agentMapCollections.value.tracks);
 
 /**
  * 计算地图中心。
@@ -201,14 +233,17 @@ const points = computed((): FeatureCollection => {
  */
 const focusCenter = computed((): [number, number] | null => {
   const first = points.value.features[0];
-  if (!first || first.geometry.type !== "Point") {
-    return null;
+  if (first && first.geometry.type === "Point") {
+    const [lon, lat] = first.geometry.coordinates;
+    return [lon, lat];
   }
-  const [lon, lat] = first.geometry.coordinates;
-  return [lon, lat];
+  const track = tracks.value.features[0];
+  if (track?.geometry.type === "LineString" && track.geometry.coordinates[0]) {
+    const [lon, lat] = track.geometry.coordinates[0];
+    return [lon, lat];
+  }
+  return null;
 });
-
-const emptyTracks: FeatureCollection = { type: "FeatureCollection", features: [] };
 
 /**
  * 计算当前选中的结果图节点。
@@ -220,6 +255,172 @@ const focusedResultNode = computed(() => {
     return null;
   }
   return analysisGraph.value.nodes.find((node) => node.id === cloudMapFocusedResultNodeId.value) ?? null;
+});
+
+/**
+ * 计算选中节点侧栏的键值对与章节。
+ * 返回解析结果或 null（无选中节点）。
+ * 作用：右侧面板结构化展示 cite 原文，替代仅重复 subtitle 的正文区。
+ */
+const focusedInspectorParsed = computed(() => {
+  const node = focusedResultNode.value;
+  if (!node) {
+    return null;
+  }
+  const parsed = parseCloudMapNodeInspectorContent(node.citeContent);
+  const fields = parsed.fields.filter((row) => row.key !== "事件标题" || row.value !== node.title);
+  let sections =
+    node.panelSections.length > 0
+      ? node.panelSections.map((section) => ({ title: section.title, content: section.content }))
+      : parsed.sections;
+  if (node.threatDetail) {
+    const threatFields = parseCloudMapNodeInspectorContent(node.threatDetail).fields;
+    for (const row of threatFields) {
+      if (!fields.some((existing) => existing.key === row.key)) {
+        fields.push(row);
+      }
+    }
+  }
+  if (sections.length === 0 && node.threatDetail && node.panelSections.length > 0) {
+    sections = parsed.sections;
+  }
+  return { fields, sections };
+});
+
+/** item 顶栏英文字段 → 侧栏中文标签。 */
+const INSPECTOR_META_FIELD_LABELS: Record<string, string> = {
+  sourceNodeId: "来源节点",
+  summary: "摘要",
+  confidence: "置信度",
+  pruned: "已剪枝",
+  weaponMismatch: "装备校验",
+  riskLevel: "风险等级",
+  isRecommended: "推荐方案",
+};
+
+/**
+ * 侧栏键名展示文案。
+ *
+ * @param key - 解析出的字段名
+ */
+function inspectorFieldLabel(key: string): string {
+  const normalized = key.trim();
+  const mapped = INSPECTOR_META_FIELD_LABELS[normalized] ?? INSPECTOR_META_FIELD_LABELS[normalized.toLowerCase()];
+  return mapped ?? normalized;
+}
+
+/**
+ * 是否为 item 元数据行（与 details 内业务字段区分）。
+ *
+ * @param key - 字段名
+ */
+function inspectorFieldIsMeta(key: string): boolean {
+  return /^(sourceNodeId|summary|confidence|pruned|weaponMismatch|riskLevel|isRecommended)$/i.test(key.trim());
+}
+
+/**
+ * 布尔 / 置信度 / 风险等等标签化展示；不适配时返回 null。
+ *
+ * @param key - 字段名
+ * @param value - 字段值
+ */
+function inspectorFieldChip(
+  key: string,
+  value: string,
+): { text: string; tone: "neutral" | "ok" | "warn" | "danger" | "info" | "muted" } | null {
+  const name = key.trim().toLowerCase();
+  const raw = value.trim();
+  const lower = raw.toLowerCase();
+  if (name === "pruned" || name === "weaponmismatch") {
+    if (lower === "true") {
+      return { text: "是", tone: name === "pruned" ? "warn" : "danger" };
+    }
+    if (lower === "false") {
+      return { text: "否", tone: "ok" };
+    }
+  }
+  if (name === "isrecommended") {
+    if (lower === "true") {
+      return { text: "推荐", tone: "ok" };
+    }
+    if (lower === "false") {
+      return { text: "未推荐", tone: "muted" };
+    }
+  }
+  if (name === "confidence" && /^\d+(\.\d+)?$/.test(raw)) {
+    const num = Number(raw);
+    const text = Number.isFinite(num) ? `${num % 1 === 0 ? num.toFixed(0) : raw}%` : raw;
+    return { text, tone: "info" };
+  }
+  if (name === "risklevel" && raw) {
+    const tone = /高/.test(raw) ? "danger" : /中/.test(raw) ? "warn" : "ok";
+    return { text: raw, tone };
+  }
+  return null;
+}
+
+/**
+ * 计算侧栏键值分组：条目元数据与 details 业务字段。
+ * 返回 meta / detail 两组或 null。
+ * 作用：元数据用紧凑卡片，长文本字段纵向铺开展示。
+ */
+const focusedInspectorFieldGroups = computed((): {
+  meta: CloudMapInspectorFieldRow[];
+  detail: CloudMapInspectorFieldRow[];
+} | null => {
+  const parsed = focusedInspectorParsed.value;
+  if (!parsed || parsed.fields.length === 0) {
+    return null;
+  }
+  const meta: CloudMapInspectorFieldRow[] = [];
+  const detail: CloudMapInspectorFieldRow[] = [];
+  for (const row of parsed.fields) {
+    if (inspectorFieldIsMeta(row.key)) {
+      meta.push(row);
+    } else {
+      detail.push(row);
+    }
+  }
+  return { meta, detail };
+});
+
+/**
+ * 单条键值的侧栏展示数据。
+ *
+ * @param row - 解析字段
+ */
+function inspectorFieldDisplay(row: CloudMapInspectorFieldRow): {
+  label: string;
+  chip: ReturnType<typeof inspectorFieldChip>;
+  value: string;
+} {
+  return {
+    label: inspectorFieldLabel(row.key),
+    chip: inspectorFieldChip(row.key, row.value),
+    value: row.value,
+  };
+}
+
+/**
+ * 计算侧栏键值分组及展示文案（供模板绑定）。
+ * 返回带 label / chip 的行或 null。
+ * 作用：避免模板中重复计算展示字段。
+ */
+const focusedInspectorFieldGroupsDisplay = computed(() => {
+  const groups = focusedInspectorFieldGroups.value;
+  if (!groups) {
+    return null;
+  }
+  const enrich = (rows: CloudMapInspectorFieldRow[]) =>
+    rows.map((row) => ({
+      row,
+      ...inspectorFieldDisplay(row),
+    }));
+  return {
+    meta: enrich(groups.meta),
+    detail: enrich(groups.detail),
+    all: [...enrich(groups.meta), ...enrich(groups.detail)],
+  };
 });
 
 /**
@@ -258,19 +459,28 @@ const activeGuideStepStatus = computed(() =>
  * @param kind - 节点 kind
  */
 function inspectorKindMeta(kind: CloudMapAnalysisGraphNode["kind"]): { label: string; tone: string } {
+  const label = cloudMapAnalysisNodeKindLabel(kind);
   switch (kind) {
     case "event":
-      return { label: "事件", tone: "event" };
+    case "trajectory":
+    case "infrastructure":
+      return { label, tone: kind };
     case "anomaly":
-      return { label: "异常", tone: "anomaly" };
+      return { label, tone: "anomaly" };
+    case "intent":
+      return { label, tone: "intent" };
+    case "blue":
+      return { label, tone: "blue" };
+    case "red":
+      return { label, tone: "red" };
     case "candidate":
-      return { label: "候选", tone: "candidate" };
+      return { label, tone: "candidate" };
     case "threat":
-      return { label: "威胁", tone: "threat" };
+      return { label, tone: "threat" };
     case "assessment":
-      return { label: "评估", tone: "assessment" };
+      return { label, tone: "assessment" };
     default:
-      return { label: "分析", tone: "markdown" };
+      return { label, tone: "markdown" };
   }
 }
 
@@ -337,7 +547,7 @@ function applyGuideQuestionForStep(stepId: CloudMapChatStageId): void {
  */
 function selectGuideStep(stepId: CloudMapChatStageId): void {
   const step = stepStatuses.value.find((item) => item.id === stepId);
-  const gate = canExecuteCloudMapStage(stepId, turnBriefs.value);
+  const gate = canExecuteCloudMapStage(stepId, turnBriefs.value, stepUiContext.value);
   if (step?.status !== "SUCCEEDED" && !gate.ok) {
     guideWarning.value = gate.reason ?? "请先完成上一步";
     return;
@@ -359,6 +569,13 @@ function selectResultNode(node: CloudMapAnalysisGraphNode): void {
   };
   guideWarning.value = null;
   flushCloudMapUiState({ focusedResultNodeId: node.id });
+  if (
+    isCloudMapEntrySelectionActive(cloudMapCitation.value, cloudMapTurns.value)
+    && !isCloudMapStageSucceeded("anomaly", cloudMapTurns.value)
+  ) {
+    cloudMapGuideStepId.value = "anomaly";
+    applyGuideQuestionForStep("anomaly");
+  }
 }
 
 /**
@@ -552,7 +769,13 @@ function edgeAnchorDots(
           <small>{{ stepStatuses.find((item) => item.id === step.id)?.status ?? "PENDING" }}</small>
         </button>
       </div>
-      <aside class="cm-guide__panel" :data-status="activeGuideStepStatus" :aria-label="`${activeGuide.label} 步骤说明`">
+    </header>
+    <Teleport :to="cloudMapGuideHintAnchorEl!" :disabled="!canTeleportGuideHint">
+      <aside
+        class="cm-guide__panel cm-guide__panel--head"
+        :data-status="activeGuideStepStatus"
+        :aria-label="`${activeGuide.label} 步骤说明`"
+      >
         <span class="cm-guide__panel-hint" :title="activeGuide.hint">{{ activeGuide.hint }}</span>
         <span class="cm-guide__panel-sep" aria-hidden="true">·</span>
         <span class="cm-guide__panel-q">
@@ -570,7 +793,7 @@ function edgeAnchorDots(
           {{ guideWarning }}
         </span>
       </aside>
-    </header>
+    </Teleport>
 
     <div class="cm-main" :class="{ 'has-map': hasMapCoords }">
       <div class="cm-graph-row">
@@ -623,23 +846,17 @@ function edgeAnchorDots(
               :key="node.id"
               class="cm-result-node"
               :data-result-node="node.id"
+              :data-kind="node.kind"
               :class="{
                 'is-on': nodeHighlighted(node),
                 'is-related': nodeRelationHighlighted(node),
                 'is-dim': nodeDimmed(node),
                 'is-pruned': node.pruned,
-                'is-assessment': node.kind === 'assessment',
               }"
               :style="{ left: `${node.x}px`, top: `${node.y}px`, width: `${ANALYSIS_NODE_W}px`, height: `${node.layoutHeight}px` }"
               @click.stop="selectResultNode(node)"
             >
-              <span class="cm-result-node__kind">{{
-                node.kind === "event" ? "事件"
-                  : node.kind === "candidate" ? "候选"
-                    : node.kind === "threat" ? "威胁"
-                      : node.kind === "anomaly" ? "异常"
-                        : node.kind === "assessment" ? "评估" : "分析"
-              }}</span>
+              <span class="cm-result-node__kind">{{ cloudMapAnalysisNodeKindLabel(node.kind) }}</span>
               <strong>{{ node.title }}</strong>
               <small v-if="node.subtitle">{{ node.subtitle }}</small>
             </article>
@@ -651,7 +868,9 @@ function edgeAnchorDots(
         <div v-if="!focusedResultNode" class="cm-graph-inspector__empty">
           <span class="cm-graph-inspector__empty-icon" aria-hidden="true">◎</span>
           <p class="cm-graph-inspector__empty-title">点选结果图节点</p>
-          <p class="cm-graph-inspector__empty-desc">查看详情并设为下一轮引用；多条异常各占一个节点，可沿箭头追溯至根事件。</p>
+          <p class="cm-graph-inspector__empty-desc">
+            在结果图或右侧地图上点选一条（事件 / 轨迹 / 基础设施），右侧展示详情并作为入口引用；选点即完成「事件」步，可进入异常分析。
+          </p>
         </div>
         <template v-else>
           <header
@@ -661,6 +880,9 @@ function edgeAnchorDots(
             <span class="cm-graph-inspector__kind-pill">{{ inspectorKindMeta(focusedResultNode.kind).label }}</span>
             <h3>{{ focusedResultNode.title }}</h3>
             <p v-if="focusedResultNode.subtitle" class="cm-graph-inspector__lede">{{ focusedResultNode.subtitle }}</p>
+            <p v-if="stepUiContext.entrySelectionActive" class="cm-graph-inspector__entry-ok">
+              已选为事件入口，可进行「异常分析」。
+            </p>
           </header>
           <div v-if="focusedResultNode.kind === 'assessment'" class="cm-graph-inspector__actions">
             <button type="button" class="cm-graph-inspector__report-btn" @click="openFocusedAssessmentReport">
@@ -670,24 +892,55 @@ function edgeAnchorDots(
               {{ focusedAssessmentReport.message }}
             </p>
           </div>
+          <section
+            v-if="focusedInspectorFieldGroupsDisplay && focusedInspectorFieldGroupsDisplay.all.length > 0"
+            class="cm-graph-inspector__block cm-graph-inspector__block--kv"
+          >
+            <p class="cm-graph-inspector__label">属性</p>
+            <dl class="cm-graph-inspector__kv">
+              <div
+                v-for="entry in focusedInspectorFieldGroupsDisplay.all"
+                :key="`${focusedResultNode.id}_${entry.row.key}`"
+                class="cm-graph-inspector__kv-row"
+                :class="{ 'is-id': entry.row.key.toLowerCase() === 'sourcenodeid' }"
+              >
+                <dt>{{ entry.label }}</dt>
+                <dd>
+                  <span
+                    v-if="entry.chip"
+                    class="cm-graph-inspector__kv-chip"
+                    :data-tone="entry.chip.tone"
+                  >
+                    {{ entry.chip.text }}
+                  </span>
+                  <span v-else class="cm-graph-inspector__kv-val">{{ entry.value }}</span>
+                </dd>
+              </div>
+            </dl>
+          </section>
           <section v-if="focusedResultNode.threatDetail" class="cm-graph-inspector__block cm-graph-inspector__block--accent">
             <p class="cm-graph-inspector__label">威胁判断 · 可引用</p>
             <pre>{{ focusedResultNode.threatDetail }}</pre>
           </section>
           <section
-            v-for="(section, index) in focusedResultNode.panelSections"
-            :key="`${focusedResultNode.id}_${index}`"
+            v-for="(section, index) in focusedInspectorParsed?.sections ?? []"
+            :key="`${focusedResultNode.id}_sec_${index}`"
             class="cm-graph-inspector__block"
           >
-            <p class="cm-graph-inspector__label">{{ section.title }}</p>
+            <p class="cm-graph-inspector__label">{{ section.title || "正文" }}</p>
             <pre>{{ section.content }}</pre>
           </section>
           <section
-            v-if="focusedResultNode.kind !== 'assessment' && !focusedResultNode.threatDetail && focusedResultNode.panelSections.length === 0"
+            v-if="
+              focusedResultNode.kind !== 'assessment'
+              && !focusedResultNode.threatDetail
+              && (focusedInspectorParsed?.fields.length ?? 0) === 0
+              && (focusedInspectorParsed?.sections.length ?? 0) === 0
+            "
             class="cm-graph-inspector__block"
           >
             <p class="cm-graph-inspector__label">正文</p>
-            <pre>{{ focusedResultNode.kind === "anomaly" ? focusedResultNode.citeContent : focusedResultNode.subtitle }}</pre>
+            <pre>{{ focusedResultNode.citeContent || focusedResultNode.subtitle }}</pre>
           </section>
         </template>
       </aside>
@@ -712,7 +965,7 @@ function edgeAnchorDots(
       <div v-if="hasMapCoords" class="cm-map-pane">
         <CloudMapMapView
           :points="points"
-          :tracks="emptyTracks"
+          :tracks="tracks"
           :selected-ids="cloudMapFocusedResultNodeId ? points.features.filter((f) => f.properties?.resultNodeId === cloudMapFocusedResultNodeId).map((f) => String(f.properties?.id)) : []"
           :focus-center="focusCenter"
           :unmapped-count="0"
@@ -734,22 +987,37 @@ function edgeAnchorDots(
   overflow: hidden;
   background: var(--color-page);
   color: var(--color-text-primary);
+  --cm-node-event-bg: linear-gradient(180deg, #eef2ff 0%, var(--color-surface) 70%);
+  --cm-node-event-border: #a5b4fc;
+  --cm-node-sky-bg: linear-gradient(180deg, #f0f9ff 0%, var(--color-surface) 70%);
+  --cm-node-sky-border: #7dd3fc;
+  --cm-node-warn-bg: linear-gradient(180deg, #fefce8 0%, var(--color-surface) 70%);
+  --cm-node-warn-border: #fde047;
+  --cm-node-intent-bg: linear-gradient(180deg, #f5f3ff 0%, var(--color-surface) 70%);
+  --cm-node-intent-border: #c4b5fd;
+  --cm-node-blue-bg: linear-gradient(180deg, #eff6ff 0%, var(--color-surface) 70%);
+  --cm-node-blue-border: #93c5fd;
+  --cm-node-red-bg: linear-gradient(180deg, #fef2f2 0%, var(--color-surface) 70%);
+  --cm-node-red-border: #fca5a5;
+  --cm-node-ok-bg: linear-gradient(180deg, #ecfdf5 0%, var(--color-surface) 70%);
+  --cm-node-ok-border: #86efac;
+  --cm-node-neutral-bg: linear-gradient(180deg, var(--color-surface-muted) 0%, var(--color-surface) 70%);
+  --cm-node-neutral-border: var(--color-border-strong);
 }
 .cm-guide {
   flex-shrink: 0;
-  padding: 6px 10px;
+  padding: 4px 10px 6px;
   border-bottom: 1px solid var(--color-border);
-  background: #f8fafc;
+  background: var(--color-surface-muted);
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 0;
 }
 .cm-guide__steps {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
-  max-width: 52%;
   display: flex;
   flex-wrap: nowrap;
   gap: 4px;
@@ -757,7 +1025,6 @@ function edgeAnchorDots(
   scrollbar-width: thin;
 }
 .cm-guide__panel {
-  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: row;
@@ -765,24 +1032,36 @@ function edgeAnchorDots(
   gap: 8px;
   padding: 4px 10px;
   border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #fff;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 5%);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
   overflow: hidden;
   white-space: nowrap;
 }
+/**
+ * Teleport 到「实时渲染」标题行右侧：不占步骤条宽度，略靠上。
+ */
+.cm-guide__panel--head {
+  flex: 0 1 auto;
+  max-width: min(100%, 540px);
+  font-size: 12px;
+}
+/* Teleport 未就绪时提示条暂存在步骤条下方，不占画布 */
+.cm-guide__panel--head:only-child {
+  margin: 0 10px 6px;
+}
 .cm-guide__panel[data-status="SUCCEEDED"] {
-  border-color: #86efac;
-  background: linear-gradient(135deg, #f0fdf4 0%, #fff 55%);
+  border-color: var(--color-success);
+  background: var(--color-success-surface);
 }
 .cm-guide__panel[data-status="RUNNING"],
 .cm-guide__panel[data-status="PENDING"] {
-  border-color: #fde047;
-  background: linear-gradient(135deg, #fefce8 0%, #fff 60%);
+  border-color: var(--color-warning);
+  background: var(--color-warning-surface);
 }
 .cm-guide__panel[data-status="FAILED"] {
-  border-color: #fca5a5;
-  background: linear-gradient(135deg, #fef2f2 0%, #fff 55%);
+  border-color: var(--color-danger);
+  background: var(--color-danger-surface);
 }
 .cm-guide__panel-hint {
   flex: 1 1 auto;
@@ -791,11 +1070,11 @@ function edgeAnchorDots(
   text-overflow: ellipsis;
   font-size: 12px;
   line-height: 1.25;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 .cm-guide__panel-sep {
   flex-shrink: 0;
-  color: #cbd5e1;
+  color: var(--color-border-strong);
   font-weight: 700;
 }
 .cm-guide__panel-q {
@@ -804,7 +1083,7 @@ function edgeAnchorDots(
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 42%;
+  max-width: 38%;
   overflow: hidden;
 }
 .cm-guide__panel-qtag {
@@ -820,7 +1099,7 @@ function edgeAnchorDots(
 .cm-guide__panel-q strong {
   font-size: 12px;
   font-weight: 650;
-  color: #0f172a;
+  color: var(--color-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -835,14 +1114,14 @@ function edgeAnchorDots(
   border-radius: 4px;
 }
 .cm-guide__panel-alert--info {
-  color: #b45309;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  color: var(--color-warning);
+  background: var(--color-warning-surface);
+  border: 1px solid var(--color-warning);
 }
 .cm-guide__panel-alert--warn {
-  color: #b91c1c;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  color: var(--color-danger);
+  background: var(--color-danger-surface);
+  border: 1px solid var(--color-danger);
 }
 .cm-guide__chip {
   display: inline-flex;
@@ -863,36 +1142,36 @@ function edgeAnchorDots(
 }
 .cm-guide__chip.is-on {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px rgb(37 99 235 / 18%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 28%, transparent);
 }
 .cm-guide__chip[data-status="PENDING"] {
-  border-color: #e2e8f0;
-  background: #f8fafc;
+  border-color: var(--color-border);
+  background: var(--color-surface-muted);
   color: var(--color-text-secondary);
 }
 .cm-guide__chip[data-status="SUCCEEDED"] {
-  border-color: #86efac;
-  background: #f0fdf4;
+  border-color: var(--color-success);
+  background: var(--color-success-surface);
 }
 .cm-guide__chip[data-status="RUNNING"] {
-  border-color: #eab308;
-  background: #fef9c3;
-  box-shadow: 0 0 0 2px rgb(234 179 8 / 30%);
+  border-color: var(--color-warning);
+  background: var(--color-warning-surface);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-warning) 35%, transparent);
   color: var(--color-text-primary);
 }
 .cm-guide__chip.is-current {
-  border-color: #eab308;
-  background: #fef9c3;
-  box-shadow: 0 0 0 2px rgb(234 179 8 / 30%);
+  border-color: var(--color-warning);
+  background: var(--color-warning-surface);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-warning) 35%, transparent);
   color: var(--color-text-primary);
 }
 .cm-guide__chip.is-review {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px rgb(37 99 235 / 18%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 28%, transparent);
 }
 .cm-guide__chip[data-status="FAILED"] {
-  border-color: #f87171;
-  background: #fef2f2;
+  border-color: var(--color-danger);
+  background: var(--color-danger-surface);
 }
 .cm-guide__chip small {
   font-size: 9px;
@@ -908,23 +1187,27 @@ function edgeAnchorDots(
 }
 .cm-main.has-map {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) minmax(200px, 38%);
+  grid-template-columns: minmax(0, 1.08fr) minmax(300px, 0.92fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "workflow map";
+  gap: 0;
 }
 .cm-graph-row {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
   overflow: hidden;
 }
 .cm-main.has-map .cm-graph-row {
+  grid-area: workflow;
   min-height: 0;
 }
 .cm-graph-inspector {
   min-height: 0;
   overflow: auto;
-  border-left: 1px solid #e2e8f0;
-  background: linear-gradient(180deg, #f8fafc 0%, #fff 120px);
+  border-left: 1px solid var(--color-border);
+  background: linear-gradient(180deg, var(--color-surface-muted) 0%, var(--color-surface-raised) 120px);
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -934,38 +1217,49 @@ function edgeAnchorDots(
   margin: auto 0;
   padding: 20px 12px;
   text-align: center;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--color-border-strong);
   border-radius: 12px;
-  background: #fff;
+  background: var(--color-surface);
 }
 .cm-graph-inspector__empty-icon {
   display: block;
   font-size: 28px;
-  color: #94a3b8;
+  color: var(--color-text-disabled);
   margin-bottom: 8px;
 }
 .cm-graph-inspector__empty-title {
   margin: 0 0 6px;
   font-size: 15px;
   font-weight: 700;
-  color: #334155;
+  color: var(--color-text-primary);
 }
 .cm-graph-inspector__empty-desc {
   margin: 0;
   font-size: 12px;
   line-height: 1.55;
-  color: #64748b;
+  color: var(--color-text-muted);
 }
 .cm-graph-inspector__hero {
   padding: 12px 12px 10px;
   border-radius: 10px;
-  border: 1px solid #e2e8f0;
-  background: #fff;
-  box-shadow: 0 1px 3px rgb(15 23 42 / 6%);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
   border-left-width: 4px;
 }
-.cm-graph-inspector__hero[data-tone="event"] {
+.cm-graph-inspector__hero[data-tone="event"],
+.cm-graph-inspector__hero[data-tone="trajectory"],
+.cm-graph-inspector__hero[data-tone="infrastructure"] {
   border-left-color: #3b82f6;
+}
+.cm-graph-inspector__hero[data-tone="intent"] {
+  border-left-color: #8b5cf6;
+}
+.cm-graph-inspector__hero[data-tone="blue"] {
+  border-left-color: #0ea5e9;
+}
+.cm-graph-inspector__hero[data-tone="red"] {
+  border-left-color: #ef4444;
 }
 .cm-graph-inspector__hero[data-tone="anomaly"] {
   border-left-color: #f59e0b;
@@ -983,8 +1277,8 @@ function edgeAnchorDots(
   border-left-color: #dc2626;
 }
 .cm-graph-inspector__hero[data-tone="assessment"] .cm-graph-inspector__kind-pill {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--color-danger-surface);
+  color: var(--color-danger);
 }
 .cm-graph-inspector__actions {
   display: flex;
@@ -995,22 +1289,22 @@ function edgeAnchorDots(
   align-self: flex-start;
   padding: 8px 14px;
   border-radius: 8px;
-  border: 1px solid #fecaca;
-  background: linear-gradient(180deg, #fef2f2 0%, #fff 100%);
-  color: #b91c1c;
+  border: 1px solid var(--color-danger);
+  background: var(--color-danger-surface);
+  color: var(--color-danger);
   font-size: 13px;
   font-weight: 650;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+  box-shadow: var(--shadow-sm);
 }
 .cm-graph-inspector__report-btn:hover {
-  border-color: #f87171;
-  background: #fef2f2;
+  border-color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger-surface) 65%, var(--color-surface-hover));
 }
 .cm-graph-inspector__report-hint {
   margin: 0;
   font-size: 12px;
-  color: #b45309;
+  color: var(--color-warning);
 }
 .cm-report-overlay {
   position: fixed;
@@ -1020,16 +1314,17 @@ function edgeAnchorDots(
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgb(15 23 42 / 42%);
+  background: color-mix(in srgb, var(--color-page) 55%, transparent);
 }
 .cm-report-dialog {
   width: min(960px, 100%);
   max-height: min(88vh, 900px);
   overflow: auto;
   border-radius: 12px;
-  border: 1px solid #e2e8f0;
-  background: #fff;
-  box-shadow: 0 20px 48px rgb(15 23 42 / 18%);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-lg);
   padding: 16px 18px 20px;
 }
 .cm-report-dialog__head {
@@ -1039,15 +1334,16 @@ function edgeAnchorDots(
   gap: 12px;
   margin-bottom: 12px;
   padding-bottom: 10px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--color-border);
 }
 .cm-report-dialog__head h3 {
   margin: 0;
   font-size: 18px;
 }
 .cm-report-dialog__close {
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-muted);
+  color: var(--color-text-primary);
   border-radius: 6px;
   padding: 4px 10px;
   font-size: 12px;
@@ -1055,7 +1351,7 @@ function edgeAnchorDots(
 }
 .cm-report-dialog__err {
   margin: 0;
-  color: #b91c1c;
+  color: var(--color-danger);
   font-size: 13px;
 }
 .cm-graph-inspector__kind-pill {
@@ -1066,12 +1362,26 @@ function edgeAnchorDots(
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--color-surface-active);
+  color: var(--color-text-secondary);
 }
-.cm-graph-inspector__hero[data-tone="event"] .cm-graph-inspector__kind-pill {
+.cm-graph-inspector__hero[data-tone="event"] .cm-graph-inspector__kind-pill,
+.cm-graph-inspector__hero[data-tone="trajectory"] .cm-graph-inspector__kind-pill,
+.cm-graph-inspector__hero[data-tone="infrastructure"] .cm-graph-inspector__kind-pill {
   background: #dbeafe;
   color: #1d4ed8;
+}
+.cm-graph-inspector__hero[data-tone="intent"] .cm-graph-inspector__kind-pill {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+.cm-graph-inspector__hero[data-tone="blue"] .cm-graph-inspector__kind-pill {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+.cm-graph-inspector__hero[data-tone="red"] .cm-graph-inspector__kind-pill {
+  background: #fee2e2;
+  color: #b91c1c;
 }
 .cm-graph-inspector__hero[data-tone="anomaly"] .cm-graph-inspector__kind-pill {
   background: #ffedd5;
@@ -1090,13 +1400,23 @@ function edgeAnchorDots(
   font-size: 17px;
   font-weight: 750;
   line-height: 1.35;
-  color: #0f172a;
+  color: var(--color-text-primary);
 }
 .cm-graph-inspector__lede {
   margin: 8px 0 0;
   font-size: 12px;
   line-height: 1.55;
-  color: #64748b;
+  color: var(--color-text-muted);
+}
+.cm-graph-inspector__entry-ok {
+  margin: 10px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--color-success-surface);
+  border: 1px solid var(--color-success);
+  font-size: 12px;
+  color: var(--color-success);
+  line-height: 1.45;
 }
 .cm-graph-inspector__label {
   margin: 0 0 8px;
@@ -1104,24 +1424,125 @@ function edgeAnchorDots(
   font-weight: 750;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #64748b;
+  color: var(--color-text-muted);
+}
+.cm-graph-inspector__label.is-spaced {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--color-border);
 }
 .cm-graph-inspector__block {
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #fff;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+.cm-graph-inspector__block--kv {
+  padding: 12px;
+  background: linear-gradient(180deg, var(--color-surface-muted) 0%, var(--color-surface) 48%);
 }
 .cm-graph-inspector__block--accent {
-  border-color: #fecaca;
-  background: #fff5f5;
+  border-color: var(--color-danger);
+  background: var(--color-danger-surface);
+}
+.cm-graph-inspector__kv {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--color-surface-raised);
+}
+.cm-graph-inspector__kv-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 11px;
+  font-size: 12px;
+  line-height: 1.45;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.cm-graph-inspector__kv-row:last-child {
+  border-bottom: none;
+}
+.cm-graph-inspector__kv-row dt {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  letter-spacing: 0.02em;
+}
+.cm-graph-inspector__kv-row dd {
+  margin: 0;
+  min-width: 0;
+}
+.cm-graph-inspector__kv-val {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--color-code-bg);
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-code-text);
+  word-break: break-word;
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+.cm-graph-inspector__kv-row.is-id .cm-graph-inspector__kv-val {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 10px;
+  color: var(--color-text-secondary);
+  letter-spacing: 0.02em;
+}
+.cm-graph-inspector__kv-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.5;
+  border: 1px solid transparent;
+  word-break: break-word;
+}
+.cm-graph-inspector__kv-chip[data-tone="neutral"] {
+  background: var(--color-surface-active);
+  color: var(--color-text-secondary);
+  border-color: var(--color-border);
+}
+.cm-graph-inspector__kv-chip[data-tone="ok"] {
+  background: var(--color-success-surface);
+  color: var(--color-success);
+  border-color: var(--color-success);
+}
+.cm-graph-inspector__kv-chip[data-tone="warn"] {
+  background: var(--color-warning-surface);
+  color: var(--color-warning);
+  border-color: var(--color-warning);
+}
+.cm-graph-inspector__kv-chip[data-tone="danger"] {
+  background: var(--color-danger-surface);
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+}
+.cm-graph-inspector__kv-chip[data-tone="info"] {
+  background: var(--color-info-surface);
+  color: var(--color-info);
+  border-color: var(--color-info);
+}
+.cm-graph-inspector__kv-chip[data-tone="muted"] {
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  border-color: var(--color-border);
 }
 .cm-graph-inspector__block pre {
   margin: 0;
   white-space: pre-wrap;
   font-size: 12px;
   line-height: 1.6;
-  color: #1e293b;
+  color: var(--color-text-primary);
   font-family: inherit;
 }
 .cm-graph-pane {
@@ -1131,8 +1552,11 @@ function edgeAnchorDots(
   background: var(--color-surface-muted);
 }
 .cm-map-pane {
+  grid-area: map;
   min-height: 0;
-  border-top: 1px solid var(--color-border);
+  min-width: 0;
+  border-top: none;
+  border-left: 1px solid var(--color-border);
   overflow: hidden;
 }
 .cm-map-pane :deep(.cloudmap-map) {
@@ -1145,6 +1569,19 @@ function edgeAnchorDots(
   gap: 4px;
   top: 8px;
   left: 8px;
+}
+.bench__zoom button {
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+.bench__zoom button:hover {
+  background: var(--color-surface-hover);
 }
 .cm-graph-scroll {
   width: 100%;
@@ -1189,18 +1626,18 @@ function edgeAnchorDots(
   flex-direction: column;
   gap: 4px;
   padding: 8px 10px;
-  border: 2px solid #cbd5e1;
+  border: 2px solid var(--color-border-strong);
   border-radius: 8px;
   background: var(--color-surface);
   cursor: pointer;
 }
 .cm-result-node.is-on {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px rgb(37 99 235 / 22%);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 30%, transparent);
 }
 .cm-result-node.is-related {
-  border-color: #60a5fa;
-  box-shadow: 0 0 0 2px rgb(96 165 250 / 28%);
+  border-color: var(--color-primary-hover);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary-hover) 32%, transparent);
 }
 .cm-result-node.is-dim {
   opacity: 0.38;
@@ -1212,13 +1649,45 @@ function edgeAnchorDots(
 .cm-result-node.is-pruned.is-dim {
   opacity: 0.32;
 }
-.cm-result-node.is-assessment {
-  border-color: #fca5a5;
-  background: linear-gradient(180deg, #fff5f5 0%, #fff 55%);
+/* 节点类型底色（与角标语义一致，选中态仍用 is-on 主色描边） */
+.cm-result-node[data-kind="event"] {
+  background: var(--cm-node-event-bg);
+  border-color: var(--cm-node-event-border);
 }
-.cm-result-node.is-assessment.is-on {
-  border-color: #ef4444;
-  box-shadow: 0 0 0 2px rgb(239 68 68 / 22%);
+.cm-result-node[data-kind="trajectory"],
+.cm-result-node[data-kind="infrastructure"] {
+  background: var(--cm-node-sky-bg);
+  border-color: var(--cm-node-sky-border);
+}
+.cm-result-node[data-kind="anomaly"],
+.cm-result-node[data-kind="threat"] {
+  background: var(--cm-node-warn-bg);
+  border-color: var(--cm-node-warn-border);
+}
+.cm-result-node[data-kind="intent"] {
+  background: var(--cm-node-intent-bg);
+  border-color: var(--cm-node-intent-border);
+}
+.cm-result-node[data-kind="blue"] {
+  background: var(--cm-node-blue-bg);
+  border-color: var(--cm-node-blue-border);
+}
+.cm-result-node[data-kind="red"] {
+  background: var(--cm-node-red-bg);
+  border-color: var(--cm-node-red-border);
+}
+.cm-result-node[data-kind="assessment"] {
+  background: var(--cm-node-ok-bg);
+  border-color: var(--cm-node-ok-border);
+}
+.cm-result-node[data-kind="assessment"].is-on {
+  border-color: var(--color-success);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-success) 35%, transparent);
+}
+.cm-result-node[data-kind="candidate"],
+.cm-result-node[data-kind="markdown"] {
+  background: var(--cm-node-neutral-bg);
+  border-color: var(--cm-node-neutral-border);
 }
 .cm-result-node__kind {
   font-size: 10px;
@@ -1253,5 +1722,51 @@ function edgeAnchorDots(
   color: var(--color-text-secondary);
   font-size: 13px;
   line-height: 20px;
+}
+
+/* 深色主题：节点Tint 与侧栏类型标签 */
+:global([data-theme="dark"]) .bench {
+  --cm-node-event-bg: linear-gradient(180deg, rgb(99 102 241 / 24%) 0%, var(--color-surface) 72%);
+  --cm-node-event-border: rgb(129 140 248 / 65%);
+  --cm-node-sky-bg: linear-gradient(180deg, rgb(14 165 233 / 20%) 0%, var(--color-surface) 72%);
+  --cm-node-sky-border: rgb(56 189 248 / 55%);
+  --cm-node-warn-bg: linear-gradient(180deg, rgb(234 179 8 / 18%) 0%, var(--color-surface) 72%);
+  --cm-node-warn-border: rgb(250 204 21 / 50%);
+  --cm-node-intent-bg: linear-gradient(180deg, rgb(139 92 246 / 22%) 0%, var(--color-surface) 72%);
+  --cm-node-intent-border: rgb(167 139 250 / 55%);
+  --cm-node-blue-bg: linear-gradient(180deg, rgb(59 130 246 / 22%) 0%, var(--color-surface) 72%);
+  --cm-node-blue-border: rgb(96 165 250 / 55%);
+  --cm-node-red-bg: linear-gradient(180deg, rgb(239 68 68 / 18%) 0%, var(--color-surface) 72%);
+  --cm-node-red-border: rgb(248 113 113 / 50%);
+  --cm-node-ok-bg: linear-gradient(180deg, rgb(34 197 94 / 18%) 0%, var(--color-surface) 72%);
+  --cm-node-ok-border: rgb(74 222 128 / 45%);
+  --cm-node-neutral-bg: linear-gradient(180deg, var(--color-surface-hover) 0%, var(--color-surface) 72%);
+  --cm-node-neutral-border: var(--color-border);
+}
+
+:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="event"] .cm-graph-inspector__kind-pill,
+:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="trajectory"] .cm-graph-inspector__kind-pill,
+:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="infrastructure"] .cm-graph-inspector__kind-pill {
+  background: rgb(59 130 246 / 28%);
+  color: #93c5fd;
+}
+:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="intent"] .cm-graph-inspector__kind-pill,
+:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="candidate"] .cm-graph-inspector__kind-pill {
+  background: rgb(139 92 246 / 28%);
+  color: #c4b5fd;
+}
+:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="blue"] .cm-graph-inspector__kind-pill {
+  background: rgb(14 165 233 / 28%);
+  color: #7dd3fc;
+}
+:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="red"] .cm-graph-inspector__kind-pill,
+:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="threat"] .cm-graph-inspector__kind-pill,
+:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="assessment"] .cm-graph-inspector__kind-pill {
+  background: rgb(239 68 68 / 28%);
+  color: #fca5a5;
+}
+:global([data-theme="dark"]) .cm-graph-inspector__hero[data-tone="anomaly"] .cm-graph-inspector__kind-pill {
+  background: rgb(245 158 11 / 28%);
+  color: #fcd34d;
 }
 </style>

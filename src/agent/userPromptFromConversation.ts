@@ -141,6 +141,10 @@ export function resolveGenerationModeForConversation(options: {
     return bucket.lastGenerationMode;
   }
 
+  if (bucket?.schemaHistory.some((record) => record.generationMode === "cloudmap")) {
+    return "cloudmap";
+  }
+
   const latestVersion = bucket?.schemaHistory[bucket.schemaHistory.length - 1];
   if (latestVersion?.generationMode) {
     return latestVersion.generationMode;

@@ -23,7 +23,7 @@ export const CLOUDMAP_STEP_GUIDE: readonly CloudMapStepGuideItem[] = [
   {
     id: "events",
     label: "事件",
-    hint: "拉取知识库中的事件清单，作为后续分析的入口。",
+    hint: "三种入口：事件清单、全部轨迹或基础设施。问出列表后在地图/结果图点选一条即完成本步。",
     question: "有哪些事件",
     requiresCitation: false,
   },

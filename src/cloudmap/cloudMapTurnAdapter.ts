@@ -129,7 +129,15 @@ function parseNumberedAnomalyItems(text: string): CloudMapNumberedAnomalyItem[] 
   }
   return chunks.map((chunk, index) => {
     const trimmed = chunk.trim();
-    const title = trimmed.match(/^\d+\.\s+\*\*([^*]+)\*\*/)?.[1]?.trim() ?? `异常 ${index + 1}`;
+    const nameField = trimmed.match(/\*\*名称\*\*\s*[：:]\s*([^\n]+)/)?.[1]?.trim();
+    const callsignField = trimmed.match(/\*\*呼号(?:\(callsign\))?\*\*\s*[：:]\s*([^\n]+)/i)?.[1]?.trim();
+    const icaoField = trimmed.match(/\*\*识别码(?:\(icao24\))?\*\*\s*[：:]\s*([^\n]+)/i)?.[1]?.trim();
+    const title =
+      callsignField
+      ?? nameField
+      ?? icaoField
+      ?? trimmed.match(/^\d+\.\s+\*\*([^*]+)\*\*/)?.[1]?.trim()
+      ?? `异常 ${index + 1}`;
     const anomalyPoint = trimmed.match(/\*\*异常点\*\*[：:]\s*([^\n]+)/)?.[1]?.trim() ?? null;
     return {
       localId: `anomaly_${index + 1}`,
@@ -321,18 +329,50 @@ function parseEvents(text: string): CloudMapEventRecord[] {
 
 /**
  * 从原文提取已经写出的经纬度。没有成对数字时返回空数组。
+ * 支持 lat/lon 标签、**坐标**：纬度, 经度（基础设施列表常见形态）。
  *
  * @param text - 回答或单条记录
  */
 export function readCoordinatePairs(text: string): Array<{ latitude: number; longitude: number }> {
   const pairs: Array<{ latitude: number; longitude: number }> = [];
-  const pattern = /(?:lat(?:itude)?|纬度)\s*[:："]*\s*(-?\d+(?:\.\d+)?)[\s\S]{0,80}?(?:lon(?:gitude)?|经度)\s*[:："]*\s*(-?\d+(?:\.\d+)?)/gi;
-  for (const match of text.matchAll(pattern)) {
-    const latitude = Number(match[1]);
-    const longitude = Number(match[2]);
-    if (latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180) {
-      pairs.push({ latitude, longitude });
+  const seen = new Set<string>();
+
+  /**
+   * @param latitude - 纬度
+   * @param longitude - 经度
+   */
+  const pushPair = (latitude: number, longitude: number): void => {
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      return;
     }
+    if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      return;
+    }
+    const key = `${latitude.toFixed(6)},${longitude.toFixed(6)}`;
+    if (seen.has(key)) {
+      return;
+    }
+    seen.add(key);
+    pairs.push({ latitude, longitude });
+  };
+
+  const labeledLatLon =
+    /(?:lat(?:itude)?|纬度)\s*[:："]*\s*(-?\d+(?:\.\d+)?)[\s\S]{0,80}?(?:lon(?:gitude)?|经度)\s*[:："]*\s*(-?\d+(?:\.\d+)?)/gi;
+  for (const match of text.matchAll(labeledLatLon)) {
+    pushPair(Number(match[1]), Number(match[2]));
   }
+
+  const chineseCoord =
+    /(?:\*\*)?坐标(?:\*\*)?\s*[：:]\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/gi;
+  for (const match of text.matchAll(chineseCoord)) {
+    pushPair(Number(match[1]), Number(match[2]));
+  }
+
+  const positionField =
+    /(?:\*\*)?位置经纬度(?:\(position\))?(?:\*\*)?\s*[：:]\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/gi;
+  for (const match of text.matchAll(positionField)) {
+    pushPair(Number(match[1]), Number(match[2]));
+  }
+
   return pairs;
 }

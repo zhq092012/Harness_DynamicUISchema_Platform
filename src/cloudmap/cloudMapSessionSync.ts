@@ -1,6 +1,7 @@
 /**
  * 云图问答写入本地 Schema 版本与问答记录；点选会话时以 Harness messages 为准全量同步。
  */
+import { extractRuntimeTurnsFromMessages } from "@/agent/harnessConversationRuntimeLog";
 import type { HarnessConversationMessage } from "@/agent/tryExtractSchemaFromMessage";
 import type { GenerationMode } from "@/agent/generationMode";
 import {
@@ -54,11 +55,18 @@ export function conversationLooksLikeCloudMap(
   messages: readonly HarnessConversationMessage[],
   title?: string,
   lastGenerationMode?: GenerationMode,
+  hasCloudMapSchemaHistory?: boolean,
 ): boolean {
   if (lastGenerationMode === "cloudmap") {
     return true;
   }
+  if (hasCloudMapSchemaHistory) {
+    return true;
+  }
   if (title && title.includes("云图")) {
+    return true;
+  }
+  if (title && /有哪些.*(?:基础设施|轨迹|事件)/.test(title)) {
     return true;
   }
   return messages.some(
@@ -269,6 +277,9 @@ export function syncCloudMapQaFromHarnessMessages(
   messages: readonly HarnessConversationMessage[],
 ): number {
   const pairs = collectCloudMapQaPairs(messages);
+  if (pairs.length === 0) {
+    return 0;
+  }
   const bucket = ensureConversationState(store, conversationId, title ?? "云图分析");
   bucket.schemaHistory = bucket.schemaHistory.filter((record) => record.generationMode !== "cloudmap");
   bucket.turnLog = [];
@@ -325,6 +336,21 @@ export function backfillCloudMapTurnsFromHarnessMessages(
  * @param messages - Harness messages
  */
 function collectCloudMapQaPairs(messages: readonly HarnessConversationMessage[]): CloudMapHarnessQaPair[] {
+  const fromWalk = collectCloudMapQaPairsFromMessageWalk(messages);
+  if (fromWalk.length > 0) {
+    return fromWalk;
+  }
+  return collectCloudMapQaPairsFromRuntimeTurns(messages);
+}
+
+/**
+ * 按 user → 下一条 assistant 配对（中间可有非 assistant 消息）。
+ *
+ * @param messages - Harness messages
+ */
+function collectCloudMapQaPairsFromMessageWalk(
+  messages: readonly HarnessConversationMessage[],
+): CloudMapHarnessQaPair[] {
   const pairs: CloudMapHarnessQaPair[] = [];
   for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index];
@@ -335,8 +361,21 @@ function collectCloudMapQaPairs(messages: readonly HarnessConversationMessage[])
     if (!parsed) {
       continue;
     }
-    const assistant = messages[index + 1];
-    if (!assistant || assistant.role !== "assistant") {
+    let assistant: HarnessConversationMessage | undefined;
+    for (let probe = index + 1; probe < messages.length; probe += 1) {
+      const candidate = messages[probe];
+      if (!candidate) {
+        continue;
+      }
+      if (candidate.role === "user") {
+        break;
+      }
+      if (candidate.role === "assistant") {
+        assistant = candidate;
+        break;
+      }
+    }
+    if (!assistant) {
       continue;
     }
     const answer = readCloudMapHarnessAssistantAnswer(assistant);
@@ -350,6 +389,48 @@ function collectCloudMapQaPairs(messages: readonly HarnessConversationMessage[])
       answer,
       assistantId,
       createdAt: typeof assistant.created_at === "string" ? assistant.created_at : new Date().toISOString(),
+      selectedContext,
+    });
+  }
+  return pairs;
+}
+
+/**
+ * 与运行日志相同的 assistant 轮次配对，兜底 content 在 trace 而 message.content 为空。
+ *
+ * @param messages - Harness messages
+ */
+function collectCloudMapQaPairsFromRuntimeTurns(
+  messages: readonly HarnessConversationMessage[],
+): CloudMapHarnessQaPair[] {
+  const pairs: CloudMapHarnessQaPair[] = [];
+  for (const turn of extractRuntimeTurnsFromMessages([...messages])) {
+    const userContent = turn.fullUserGoal?.trim() ?? "";
+    if (!userContent) {
+      continue;
+    }
+    const parsed = parseCloudMapUserQuestion(userContent);
+    if (!parsed) {
+      continue;
+    }
+    const assistantMessage: HarnessConversationMessage = {
+      role: "assistant",
+      content: turn.fullContent,
+      id: turn.messageId,
+      created_at: turn.created_at,
+      meta: turn.meta,
+    };
+    const answer = readCloudMapHarnessAssistantAnswer(assistantMessage);
+    if (!answer) {
+      continue;
+    }
+    const assistantId = turn.messageId ?? `runtime_${pairs.length + 1}`;
+    const selectedContext = resolveCitationContext(parsed.citation, pairs, answer);
+    pairs.push({
+      question: parsed.question,
+      answer,
+      assistantId,
+      createdAt: turn.created_at ?? new Date().toISOString(),
       selectedContext,
     });
   }

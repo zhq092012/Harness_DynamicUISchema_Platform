@@ -3,6 +3,10 @@
  * 节点只反映已经发出的问题和返回状态，不调用 MCP。
  */
 import type { CloudMapGraphNodeStatus } from "@/cloudmap/cloudMapWorkflowGraph";
+import {
+  isCloudMapKnowledgeEntryQuestion,
+  type CloudMapStepUiContext,
+} from "@/cloudmap/cloudMapKnowledgeEntry";
 
 /** 问答步骤。 */
 export type CloudMapChatStageId = "events" | "anomaly" | "intent" | "blue" | "red" | "assessment";
@@ -126,8 +130,21 @@ export function isCloudMapStageSucceeded(
 /**
  * @param turns - 当前会话已发生的轮次
  */
-export function buildCloudMapChatGraph(turns: readonly CloudMapChatTurn[]): CloudMapChatGraphNode[] {
+export function buildCloudMapChatGraph(
+  turns: readonly CloudMapChatTurn[],
+  ui?: CloudMapStepUiContext,
+): CloudMapChatGraphNode[] {
   const raw = STEPS.map((step) => {
+    if (step.id === "events") {
+      const resolved = resolveEventsStepState(turns, ui);
+      return {
+        id: step.id,
+        label: step.label,
+        paintStage: step.paintStage,
+        status: resolved.status,
+        turnId: resolved.turnId,
+      };
+    }
     const matched = [...turns].reverse().find((turn) => matchesCloudMapChatStage(step.id, turn.userMessage));
     return {
       id: step.id,
@@ -138,6 +155,61 @@ export function buildCloudMapChatGraph(turns: readonly CloudMapChatTurn[]): Clou
     };
   });
   return applySequentialStepGate(raw);
+}
+
+/**
+ * 「事件」步：经典事件清单轮次成功，或知识库入口轮次成功且已选点引用。
+ *
+ * @param turns - 轮次
+ * @param ui - 界面选点状态
+ */
+function resolveEventsStepState(
+  turns: readonly CloudMapChatTurn[],
+  ui?: CloudMapStepUiContext,
+): { status: CloudMapGraphNodeStatus; turnId: string | null } {
+  const eventsTurn = [...turns]
+    .reverse()
+    .find((turn) => matchesCloudMapChatStage("events", turn.userMessage));
+  if (eventsTurn) {
+    return { status: statusOf(eventsTurn), turnId: eventsTurn.turnId };
+  }
+  const entryTurn = [...turns]
+    .reverse()
+    .find((turn) => turn.status === "success" && isCloudMapKnowledgeEntryQuestion(turn.userMessage));
+  if (entryTurn) {
+    if (isKnowledgeEntryEventsStepComplete(turns, ui)) {
+      return { status: "SUCCEEDED", turnId: entryTurn.turnId };
+    }
+    return { status: "RUNNING", turnId: entryTurn.turnId };
+  }
+  return { status: "PENDING", turnId: null };
+}
+
+/**
+ * 知识库入口「事件」步是否已结束：已选入口引用，或后续任一步骤已成功执行。
+ *
+ * @param turns - 轮次
+ * @param ui - 当前选点状态
+ */
+function isKnowledgeEntryEventsStepComplete(
+  turns: readonly CloudMapChatTurn[],
+  ui?: CloudMapStepUiContext,
+): boolean {
+  if (ui?.entrySelectionActive) {
+    return true;
+  }
+  for (const stageId of CLOUDMAP_CHAT_STAGE_ORDER) {
+    if (stageId === "events") {
+      continue;
+    }
+    const done = turns.some(
+      (turn) => turn.status === "success" && matchesCloudMapChatStage(stageId, turn.userMessage),
+    );
+    if (done) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -174,8 +246,9 @@ function applySequentialStepGate(nodes: readonly CloudMapChatGraphNode[]): Cloud
 export function canExecuteCloudMapStage(
   stageId: CloudMapChatStageId,
   turns: readonly CloudMapChatTurn[],
+  ui?: CloudMapStepUiContext,
 ): { ok: boolean; reason?: string } {
-  const graph = buildCloudMapChatGraph(turns);
+  const graph = buildCloudMapChatGraph(turns, ui);
   const index = graph.findIndex((node) => node.id === stageId);
   if (index < 0) {
     return { ok: false, reason: "未知步骤" };

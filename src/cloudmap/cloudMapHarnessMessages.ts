@@ -80,6 +80,15 @@ export function parseCloudMapUserQuestion(userContent: string): CloudMapParsedUs
   if (inferCloudMapChatStageId(normalized)) {
     return { question: normalized, citation: null };
   }
+  const withoutCite = normalized.split(/\n\n用户选中的上一轮内容：/)[0]?.trim() ?? normalized;
+  const bareQuestion = withoutCite.replace(/^用户问题[：:]\s*\n?/, "").trim();
+  if (/^有哪些(全部|所有)/.test(bareQuestion)) {
+    const citeMatch = normalized.match(/\n\n用户选中的上一轮内容：\n([\s\S]+)$/);
+    return {
+      question: bareQuestion,
+      citation: citeMatch?.[1]?.trim() || null,
+    };
+  }
   return null;
 }
 

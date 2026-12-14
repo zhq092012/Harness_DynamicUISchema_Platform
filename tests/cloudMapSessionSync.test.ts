@@ -39,6 +39,47 @@ test("云图轮次写入后出现在 schemaHistory 与 turnLog", () => {
   assert.equal(bucket?.schemaHistory.length, 1);
 });
 
+test("知识库问法（有哪些全部的基础设施）与中间 system 消息仍可同步", () => {
+  const store: SessionSchemaStore = { activeConversationId: null, conversations: {} };
+  const count = syncCloudMapQaFromHarnessMessages(store, "conv_kb", "有哪些全部的基础设施", [
+    { id: "u1", role: "user", content: "用户问题：\n有哪些全部的基础设施" },
+    { id: "sys", role: "system", content: "internal" },
+    {
+      id: "a1",
+      role: "assistant",
+      content: "",
+      meta: {
+        trace: [{ type: "model", answer: "1. **名称**: Base\n   **坐标**: 1.0, 2.0" }],
+      },
+    },
+    { id: "u2", role: "user", content: "用户问题：\n有哪些全部的轨迹" },
+    { id: "a2", role: "assistant", content: "2. **呼号**: XX\n   **位置经纬度(position)**: 3.0, 4.0" },
+  ]);
+  assert.equal(count, 2);
+  assert.equal(store.conversations.conv_kb?.schemaHistory.length, 2);
+});
+
+test("Harness 无识别问答时不覆盖已有云图 schemaHistory", () => {
+  const store: SessionSchemaStore = { activeConversationId: null, conversations: {} };
+  persistCloudMapTurn(store, "conv_keep", "云图", {
+    turnId: "local_1",
+    userMessage: "有哪些全部的基础设施",
+    selectedContext: null,
+    assistantMessage: "本地保留",
+    rawResponse: null,
+    status: "success",
+    error: null,
+    createdAt: "",
+  });
+  const count = syncCloudMapQaFromHarnessMessages(store, "conv_keep", "云图", [
+    { id: "u1", role: "user", content: "无法识别的普通聊天" },
+    { id: "a1", role: "assistant", content: "回复" },
+  ]);
+  assert.equal(count, 0);
+  assert.equal(store.conversations.conv_keep?.schemaHistory.length, 1);
+  assert.equal(store.conversations.conv_keep?.schemaHistory[0]?.uiSchemaText, "本地保留");
+});
+
 test("点会话时从 Harness messages 全量同步两轮云图问答", () => {
   const store: SessionSchemaStore = { activeConversationId: null, conversations: {} };
   persistCloudMapTurn(store, "conv_h", "云图分析", {

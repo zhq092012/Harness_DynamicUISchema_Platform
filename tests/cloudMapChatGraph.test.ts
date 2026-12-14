@@ -51,6 +51,43 @@ test("重跑异常分析时去掉异常及之后各轮", () => {
   assert.equal(kept[0]?.turnId, "t1");
 });
 
+test("异常分析完成后事件步保持 SUCCEEDED，切换引用到异常节点不回退", () => {
+  const turns = [
+    {
+      turnId: "t_kb",
+      userMessage: "有哪些全部的基础设施",
+      assistantMessage: "列表",
+      status: "success" as const,
+    },
+    {
+      turnId: "t_an",
+      userMessage: "分析当前事件有哪些异常？",
+      assistantMessage: "异常",
+      status: "success" as const,
+    },
+  ];
+  const graph = buildCloudMapChatGraph(turns, { entrySelectionActive: false });
+  assert.equal(graph.find((node) => node.id === "events")?.status, "SUCCEEDED");
+  assert.equal(graph.find((node) => node.id === "anomaly")?.status, "SUCCEEDED");
+});
+
+test("知识库入口未选点时事件步为 RUNNING，选点引用后可进异常分析", () => {
+  const turns = [
+    {
+      turnId: "t_kb",
+      userMessage: "有哪些全部的基础设施",
+      assistantMessage: "列表",
+      status: "success" as const,
+    },
+  ];
+  const before = buildCloudMapChatGraph(turns);
+  assert.equal(before.find((node) => node.id === "events")?.status, "RUNNING");
+  const after = buildCloudMapChatGraph(turns, { entrySelectionActive: true });
+  assert.equal(after.find((node) => node.id === "events")?.status, "SUCCEEDED");
+  const gate = canExecuteCloudMapStage("anomaly", turns, { entrySelectionActive: true });
+  assert.equal(gate.ok, true);
+});
+
 test("执行中步骤后一步不可进入", () => {
   const turns = [
     { turnId: "t1", userMessage: "有哪些事件", assistantMessage: "e", status: "success" as const },

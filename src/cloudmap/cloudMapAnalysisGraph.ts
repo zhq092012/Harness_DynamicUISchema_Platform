@@ -5,10 +5,100 @@
 import type { CloudMapSelectedContext } from "@/agent/types";
 import { adaptCloudMapAnswer } from "@/cloudmap/cloudMapTurnAdapter";
 import type { CloudMapAgentTurn } from "@/cloudmap/cloudMapAgentSession";
-import { inferCloudMapChatStageId } from "@/cloudmap/cloudMapChatGraph";
+import { inferCloudMapChatStageId, type CloudMapChatStageId } from "@/cloudmap/cloudMapChatGraph";
 
-/** 结果图上的节点类型。 */
-export type CloudMapAnalysisNodeKind = "event" | "candidate" | "markdown" | "threat" | "anomaly" | "assessment";
+/** 结果图节点在六步链路中的展示类型（与顶部步骤语义一致）。 */
+export type CloudMapAnalysisNodeKind =
+  /** 事件清单条目 */
+  | "event"
+  /** 知识库轨迹入口条目 */
+  | "trajectory"
+  /** 知识库基础设施入口条目 */
+  | "infrastructure"
+  /** 异常分析条目共用 */
+  | "anomaly"
+  /** 意图分析 item */
+  | "intent"
+  /** 蓝方 COA item */
+  | "blue"
+  /** 红方 COA item */
+  | "red"
+  /** 评估 item 或报告 */
+  | "assessment"
+  /** 未匹配到步骤时的 item 兜底 */
+  | "candidate"
+  /** 威胁判断节点 */
+  | "threat"
+  /** 非 item 的 Markdown 轮次 */
+  | "markdown";
+
+/**
+ * 结果图节点角标文案（卡片左上角）。
+ *
+ * @param kind - 节点类型
+ */
+export function cloudMapAnalysisNodeKindLabel(kind: CloudMapAnalysisNodeKind): string {
+  switch (kind) {
+    case "event":
+      return "事件";
+    case "trajectory":
+      return "轨迹";
+    case "infrastructure":
+      return "基础设施";
+    case "anomaly":
+      return "异常";
+    case "intent":
+      return "意图";
+    case "blue":
+      return "蓝方方案";
+    case "red":
+      return "红方方案";
+    case "assessment":
+      return "评估";
+    case "threat":
+      return "威胁";
+    case "candidate":
+      return "候选";
+    case "markdown":
+      return "分析";
+    default: {
+      const _exhaustive: never = kind;
+      return _exhaustive;
+    }
+  }
+}
+
+/**
+ * @param userMessage - 本轮用户问题
+ */
+function nodeKindForAnomalyItemList(userMessage: string): CloudMapAnalysisNodeKind {
+  const text = userMessage.trim();
+  if (/有哪些(全部|所有).*轨迹/.test(text)) {
+    return "trajectory";
+  }
+  if (/有哪些(全部|所有).*基础设施/.test(text)) {
+    return "infrastructure";
+  }
+  return "anomaly";
+}
+
+/**
+ * @param chatStageId - 本轮所属六步
+ */
+function nodeKindForCandidateList(chatStageId: CloudMapChatStageId | null): CloudMapAnalysisNodeKind {
+  switch (chatStageId) {
+    case "assessment":
+      return "assessment";
+    case "intent":
+      return "intent";
+    case "blue":
+      return "blue";
+    case "red":
+      return "red";
+    default:
+      return "candidate";
+  }
+}
 
 /** 图右侧说明区展示的章节。 */
 export interface CloudMapAnalysisPanelSection {
@@ -111,13 +201,14 @@ export function buildCloudMapAnalysisGraph(turns: readonly CloudMapAgentTurn[]):
           }));
         }
       } else if (block.type === "candidate-list") {
+        const listKind = nodeKindForCandidateList(chatStageId);
+        const isAssessment = listKind === "assessment";
         for (const item of block.items) {
-          const isAssessment = chatStageId === "assessment";
           const confidenceLabel = item.confidence !== null ? `置信度 ${item.confidence}` : "";
           created.push(makeNode({
             turnId: turn.turnId,
             blockId: item.localId,
-            kind: isAssessment ? "assessment" : "candidate",
+            kind: listKind,
             title: item.summary || item.localId,
             subtitle: isAssessment
               ? [confidenceLabel, fieldFromItemRaw(item.raw, "riskLevel")].filter(Boolean).join(" · ")
@@ -130,11 +221,12 @@ export function buildCloudMapAnalysisGraph(turns: readonly CloudMapAgentTurn[]):
           }));
         }
       } else if (block.type === "anomaly-item-list") {
+        const listKind = nodeKindForAnomalyItemList(turn.userMessage);
         for (const item of block.items) {
           created.push(makeNode({
             turnId: turn.turnId,
             blockId: item.localId,
-            kind: "anomaly",
+            kind: listKind,
             title: item.title,
             subtitle: item.anomalyPoint ?? item.raw.slice(0, 80),
             citeContent: item.raw,

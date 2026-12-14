@@ -100,6 +100,46 @@ test("编号异常列表为每条生成一个异常节点", () => {
   assert.match(nodes[0]?.subtitle ?? "", /政治结构异常/);
 });
 
+test("item 节点角标随六步显示意图、蓝方、红方而非统一候选", () => {
+  const item = [
+    "--- item 1 ---",
+    "summary: 意图 A",
+    "confidence: 80",
+    "details:",
+    "内容",
+    "pruned: false",
+  ].join("\n");
+  const baseTurn = {
+    selectedContext: null,
+    assistantMessage: item,
+    rawResponse: null,
+    status: "success" as const,
+    error: null,
+    createdAt: "",
+  };
+  const intent = buildCloudMapAnalysisGraph([{ ...baseTurn, turnId: "t_i", userMessage: "分析意图" }]);
+  assert.equal(intent.nodes[0]?.kind, "intent");
+  const blue = buildCloudMapAnalysisGraph([{ ...baseTurn, turnId: "t_b", userMessage: "生成蓝方方案" }]);
+  assert.equal(blue.nodes[0]?.kind, "blue");
+  const red = buildCloudMapAnalysisGraph([{ ...baseTurn, turnId: "t_r", userMessage: "生成红方1方案" }]);
+  assert.equal(red.nodes[0]?.kind, "red");
+});
+
+test("知识库轨迹与基础设施列表节点分别标记为轨迹、基础设施", () => {
+  const row = "1. **名称**: X\n   **坐标**: 1, 2";
+  const infra = buildCloudMapAnalysisGraph([{
+    turnId: "t1",
+    userMessage: "有哪些全部的基础设施",
+    selectedContext: null,
+    assistantMessage: row,
+    rawResponse: null,
+    status: "success",
+    error: null,
+    createdAt: "",
+  }]);
+  assert.equal(infra.nodes[0]?.kind, "infrastructure");
+});
+
 test("连线瞄点从源卡片右侧连到目标左侧", () => {
   const from = {
     id: "a",

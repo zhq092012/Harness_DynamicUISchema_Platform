@@ -87,7 +87,7 @@ async function send(): Promise<void> {
 }
 .cm-chat__notice {
   margin: 0;
-  color: #b45309;
+  color: var(--color-warning);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -98,13 +98,15 @@ async function send(): Promise<void> {
   flex-direction: column;
   gap: 8px;
   padding: 10px;
-  border: 1px solid #0891b2;
+  border: 1px solid var(--color-info);
   border-radius: 8px;
-  background: #ecfeff;
+  background: var(--color-info-surface);
+  color: var(--color-text-primary);
 }
 .cm-chat__preview.is-empty {
   border-color: var(--color-border);
   background: var(--color-surface-muted);
+  color: var(--color-text-secondary);
 }
 .cm-chat__preview-head {
   display: flex;
@@ -112,6 +114,26 @@ async function send(): Promise<void> {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+.cm-chat__preview-head strong {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+.cm-chat__preview-head button {
+  flex-shrink: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 1.3;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.cm-chat__preview-head button:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text-primary);
 }
 .cm-chat__preview pre {
   margin: 0;
@@ -121,9 +143,11 @@ async function send(): Promise<void> {
   white-space: pre-wrap;
   font-size: 12px;
   line-height: 1.5;
+  color: var(--color-text-primary);
+  font-family: inherit;
 }
 .cm-chat textarea,
-.cm-chat button {
+.cm-chat > button {
   border: 1px solid var(--color-border);
   border-radius: 6px;
   padding: 6px 8px;
@@ -132,5 +156,23 @@ async function send(): Promise<void> {
 .cm-chat textarea {
   width: 100%;
   box-sizing: border-box;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+}
+.cm-chat textarea::placeholder {
+  color: var(--color-text-muted);
+}
+.cm-chat > button {
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+  font-weight: 600;
+  cursor: pointer;
+}
+.cm-chat > button:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+.cm-chat > button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 </style>
