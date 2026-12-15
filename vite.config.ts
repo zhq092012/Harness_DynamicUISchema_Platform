@@ -12,6 +12,18 @@ export default defineConfig({
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        assetFileNames(asset) {
+          // Give the module worker a new URL with a widely served JavaScript extension.
+          return asset.names.includes("maplibre-gl-worker.mjs")
+            ? "assets/[name]-[hash].js"
+            : "assets/[name]-[hash][extname]";
+        },
+      },
+    },
+  },
   server: {
     port: 7108,
     /** 允许通过局域网 IP 访问前端（如 http://192.168.x.x:5173） */

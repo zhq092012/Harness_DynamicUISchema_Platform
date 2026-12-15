@@ -71,7 +71,7 @@ curl -fsS http://127.0.0.1:7104/health
 curl -fsS http://127.0.0.1:7104/api/data/status
 ```
 
-在浏览器打开 `http://服务器地址:7104/`。如果修改了 `HARNESS_HTTP_PORT`，同步替换以上端口。使用 MCP 时访问 `/api/data/tools` 确认工具可发现，再分别测试普通 Harness 问答和云图问答。挂载地图资源后，可访问 `/geo/world.geojson`，并在页面打开离线地图检查瓦片。
+在 Docker 宿主机的浏览器打开 `http://127.0.0.1:7104/`。从其他机器访问时，将 `127.0.0.1` 换成部署服务器的 IP 或域名。如果修改了 `HARNESS_HTTP_PORT`，同步替换以上端口。使用 MCP 时访问 `/api/data/tools` 确认工具可发现，再分别测试普通 Harness 问答和云图问答。挂载地图资源后，可访问 `/geo/world.geojson`，并在页面打开离线地图检查瓦片。
 
 ```bash
 docker compose logs --tail=100 api web
