@@ -217,6 +217,7 @@ const agentMapCollections = computed(() =>
 const showMapPane = computed(() =>
   analysisGraphShouldShowMapPane(analysisGraph.value.nodes),
 );
+const mapCollapsed = ref(false);
 
 /**
  * 计算可地理绑定但原文未写出坐标的节点数。
@@ -891,7 +892,7 @@ function edgeAnchorDots(
       </aside>
     </Teleport>
 
-    <div class="cm-main" :class="{ 'has-map': showMapPane }">
+    <div class="cm-main" :class="{ 'has-map': showMapPane, 'map-collapsed': showMapPane && mapCollapsed }">
       <div class="cm-graph-row">
       <div class="cm-graph-pane">
         <div class="bench__zoom">
@@ -1113,6 +1114,7 @@ function edgeAnchorDots(
       </div>
       <div v-if="showMapPane" class="cm-map-pane">
         <CloudMapMapView
+          v-model:collapsed="mapCollapsed"
           :points="points"
           :tracks="tracks"
           :selected-ids="cloudMapFocusedResultNodeId ? points.features.filter((f) => f.properties?.resultNodeId === cloudMapFocusedResultNodeId).map((f) => String(f.properties?.id)) : []"
@@ -1340,6 +1342,9 @@ function edgeAnchorDots(
   grid-template-rows: minmax(0, 1fr);
   grid-template-areas: "workflow map";
   gap: 0;
+}
+.cm-main.has-map.map-collapsed {
+  grid-template-columns: minmax(0, 1fr) 44px;
 }
 .cm-graph-row {
   flex: 1;
@@ -1737,9 +1742,6 @@ function edgeAnchorDots(
   border-top: none;
   border-left: 1px solid var(--color-border);
   overflow: hidden;
-}
-.cm-map-pane :deep(.cloudmap-map) {
-  height: 100%;
 }
 .bench__zoom {
   position: absolute;

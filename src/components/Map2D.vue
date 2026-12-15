@@ -979,14 +979,17 @@ watch(
       <p v-if="headerStatusText" class="map-2d__status" role="status">
         {{ headerStatusText }}
       </p>
-      <button
-        type="button"
-        class="map-2d__fullscreen-btn"
-        :aria-pressed="isFullscreen"
-        @click="toggleFullscreen"
-      >
-        {{ isFullscreen ? "退出全屏" : "全屏" }}
-      </button>
+      <div class="map-2d__actions">
+        <slot v-if="!isFullscreen" name="header-actions" />
+        <button
+          type="button"
+          class="map-2d__fullscreen-btn"
+          :aria-pressed="isFullscreen"
+          @click="toggleFullscreen"
+        >
+          {{ isFullscreen ? "退出全屏" : "全屏" }}
+        </button>
+      </div>
     </header>
     <div
       ref="mapRoot"
@@ -1072,8 +1075,14 @@ watch(
   margin-bottom: 8px;
 }
 
-.map-2d__fullscreen-btn {
+.map-2d__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-left: auto;
+}
+
+.map-2d__fullscreen-btn {
   font-size: 12px;
   line-height: 20px;
   height: 24px;
