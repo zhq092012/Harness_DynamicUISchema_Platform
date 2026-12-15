@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+.npmrc
+node_modules
+dist
+release
+data
+src/assets
+*.tsbuildinfo

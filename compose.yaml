@@ -1,0 +1,35 @@
+services:
+  api:
+    image: ${HARNESS_API_IMAGE:-harness-component-demo-api:local}
+    restart: unless-stopped
+    env_file:
+      - path: ./.env.docker
+        format: raw
+    environment:
+      HARNESS_API_HOST: 0.0.0.0
+      HARNESS_API_PORT: "3001"
+    volumes:
+      - workflow-data:/app/data
+      - ./src/assets:/app/src/assets:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  web:
+    image: ${HARNESS_WEB_IMAGE:-harness-component-demo-web:local}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${HARNESS_HTTP_PORT:-7104}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  workflow-data:

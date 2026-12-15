@@ -1,5 +1,95 @@
 # Harness Component Demo
 
+动态 UI Schema 渲染、数据绑定、Harness Agent 代理与业务报告（ReportDocument）演示项目。
+
+## Docker 发布与部署
+
+构建机需要 Docker，部署机需要 Docker Engine 和 Docker Compose 2.30 或更新版本。Windows 上使用 Docker Desktop 的 Linux 容器模式。应用默认通过宿主机的 `7104` 端口访问，Nginx 在同一地址提供前端，并将 `/api/`、`/geo/`、`/offline_tiles/` 和 `/health` 转发给 Compose 网络中的 Node API。
+
+### 1. 构建并推送镜像
+
+在项目根目录执行以下命令。将 `registry.example.com/team` 替换成实际的镜像仓库和命名空间。示例使用 `1.0.0` 标签，每次发布用新的版本标签，并确保镜像平台与部署机一致。
+
+```bash
+docker build --platform linux/amd64 --target api -t registry.example.com/team/harness-component-demo-api:1.0.0 .
+docker build --platform linux/amd64 --target web -t registry.example.com/team/harness-component-demo-web:1.0.0 .
+docker login registry.example.com
+docker push registry.example.com/team/harness-component-demo-api:1.0.0
+docker push registry.example.com/team/harness-component-demo-web:1.0.0
+```
+
+ARM64 部署机将两条构建命令的 `--platform` 改为 `linux/arm64`。前端默认使用 HTTP 模式和同源接口 `/api/harness/agent/chat`。如需修改，构建时传入 `--build-arg VITE_HARNESS_AGENT_MODE=...` 或 `--build-arg VITE_HARNESS_AGENT_ENDPOINT=...`，并重新发布前端镜像。上游地址、令牌和 Agent ID 在部署时填写。
+
+在构建机本地试跑时，可以用 `harness-component-demo-api:local` 和 `harness-component-demo-web:local` 作为构建标签，准备 `.env.docker` 后，直接在项目根目录执行 `docker compose up -d --wait`。
+
+### 2. 准备服务器配置和地图资源
+
+在服务器上创建专用部署目录，将仓库中的 `compose.yaml` 和 `.env.example` 复制进去。以下命令以 Linux shell 为例，在该目录运行。
+
+```bash
+cp .env.example .env.docker
+mkdir -p src/assets
+```
+
+在部署目录新建 `.env`，填写镜像地址和对外端口。
+
+```dotenv
+HARNESS_API_IMAGE=registry.example.com/team/harness-component-demo-api:1.0.0
+HARNESS_WEB_IMAGE=registry.example.com/team/harness-component-demo-web:1.0.0
+HARNESS_HTTP_PORT=7104
+```
+
+编辑 `.env.docker` 以替换模板值。以下示例通过 Streamable HTTP 连接 MCP。值直接写在等号后，带空格的 `HARNESS_AUTHORIZATION` 也无需加引号。
+
+```dotenv
+HARNESS_BASE_URL=https://harness.example.com
+HARNESS_AGENT_ID=agent_ui_id
+CLOUDMAP_HARNESS_AGENT_ID=agent_cloudmap_id
+# HARNESS_AUTHORIZATION=Bearer 实际令牌
+
+DATA_PROVIDER=mcp
+MCP_TRANSPORT=streamable-http
+MCP_SERVER_URL=https://mcp.example.com/mcp
+# MCP_HTTP_BEARER_TOKEN=实际令牌
+MCP_FALLBACK_TO_MOCK=0
+AGENT_MCP_MODE=harness
+```
+
+确保 Harness 和 MCP 地址可以从 API 容器访问，容器里的 `127.0.0.1` 指向容器本身。使用 `AGENT_MCP_MODE=harness` 时，在 Harness 平台配置 Agent 的 MCP Connector。只验证页面和数据接口时，可在 `.env.docker` 中设置 `DATA_PROVIDER=mock`。若使用 STDIO，MCP 程序和依赖也需要在 API 容器内可用。
+
+如需地图，将已有的 `world.geojson` 和 `offline_tiles/` 复制到部署目录的 `src/assets/`，并确保容器可以读取文件。Compose 会将该目录以只读方式挂载到 API，镜像可在没有这些本地地图文件时构建。
+
+### 3. 拉取、启动和验证
+
+私有仓库先在部署机执行 `docker login registry.example.com`。在部署目录执行以下命令。
+
+```bash
+docker compose pull
+docker compose up -d --wait
+docker compose ps
+curl -fsS http://127.0.0.1:7104/health
+curl -fsS http://127.0.0.1:7104/api/data/status
+```
+
+在浏览器打开 `http://服务器地址:7104/`。如果修改了 `HARNESS_HTTP_PORT`，同步替换以上端口。使用 MCP 时访问 `/api/data/tools` 确认工具可发现，再分别测试普通 Harness 问答和云图问答。挂载地图资源后，可访问 `/geo/world.geojson`，并在页面打开离线地图检查瓦片。
+
+```bash
+docker compose logs --tail=100 api web
+```
+
+### 4. 配置更新、版本回滚和数据备份
+
+- 修改 `.env.docker` 后运行 `docker compose up -d --wait` 以应用新配置。更新版本时替换 `.env` 中的两个镜像标签，再执行 `docker compose pull` 和 `docker compose up -d --wait`。回滚时填回上一版标签并执行同样的命令。
+- 云图工作流记录保存在 `workflow-data` 命名卷的 `/app/data/cloudmap-workflow.json`。保持部署目录和 Compose 项目名一致，重建容器时会继续使用同一个卷。`docker compose down -v` 会删除该卷。
+- 已生成工作流记录时，可运行 `docker compose cp api:/app/data/cloudmap-workflow.json ./cloudmap-workflow.backup.json` 导出备份。
+- 从 Windows 部署迁移时，先将原部署的 `data/cloudmap-workflow.json` 复制到 Docker 部署目录根目录。如果目标库已有记录，先按上一步备份，然后用以下命令导入。回滚镜像版本时若需要恢复数据，也可用同样的方法导入对应备份。
+
+```bash
+docker compose stop web api
+docker compose run --rm --no-deps -T api sh -c 'cat > /app/data/cloudmap-workflow.json.tmp && mv /app/data/cloudmap-workflow.json.tmp /app/data/cloudmap-workflow.json' < ./cloudmap-workflow.json
+docker compose up -d --wait
+```
+
 ## Windows 打包与部署
 
 下面以 Windows、PowerShell 和 Nginx 为例。前端与 Node 后端部署在同一台机器，Nginx 监听 7104，后端监听 3001。执行构建前先确认目标端口可用，部署机需要安装兼容的 Node.js 和 npm。
@@ -119,8 +209,6 @@ if ($LASTEXITCODE -eq 0) { .\nginx.exe -s reload }
 2. 访问 `http://localhost:7104/` 和 `http://localhost:7104/api/data/status`，确认前端与代理可用。
 3. 访问 `http://localhost:7104/api/data/tools`，确认 MCP 工具能发现。检查 `http://localhost:7104/geo/world.geojson` 和页面中的离线地图，确认地图资源可访问。
 4. 分别测试普通 Harness 问答和云图问答，并检查已有云图记录。使用 Harness 平台调用 MCP 时，在平台 Trace 中核对新连接是否生效。
-
-动态 UI Schema 渲染、数据绑定、Harness Agent 代理与业务报告（ReportDocument）演示项目。
 
 ## 多数据源架构
 
