@@ -143,6 +143,12 @@ export function cloudMapGraphNodeStatusLabel(status: CloudMapGraphNodeStatus): s
       return "待执行";
     case "FAILED":
       return "失败";
+    case "WAITING_SELECTION":
+      return "等待选择";
+    case "CANCELLED":
+      return "已取消";
+    case "SUPERSEDED":
+      return "已替代";
     default: {
       const _exhaustive: never = status;
       return _exhaustive;

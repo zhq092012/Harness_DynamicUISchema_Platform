@@ -13,7 +13,7 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
+    port: 7108,
     /** 允许通过局域网 IP 访问前端（如 http://192.168.x.x:5173） */
     host: true,
     proxy: {

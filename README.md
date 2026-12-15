@@ -1,5 +1,125 @@
 # Harness Component Demo
 
+## Windows 打包与部署
+
+下面以 Windows、PowerShell 和 Nginx 为例。前端与 Node 后端部署在同一台机器，Nginx 监听 7104，后端监听 3001。执行构建前先确认目标端口可用，部署机需要安装兼容的 Node.js 和 npm。
+
+### 1. 构建前后端
+
+在项目根目录创建或编辑 `.env.production.local`，配置前端的构建参数：
+
+```dotenv
+VITE_HARNESS_AGENT_MODE=http
+VITE_HARNESS_AGENT_ENDPOINT=/api/harness/agent/chat
+```
+
+在项目根目录的 PowerShell 中依次执行。每条命令成功后再执行下一条：
+
+```powershell
+npm ci
+npm exec -- vue-tsc --noEmit -p tsconfig.json
+npm exec -- vite build --configLoader runner --outDir release/dist
+npm exec -- vite build --configLoader runner --ssr server/index.ts --outDir release/server
+Copy-Item package.json,package-lock.json,.env.example -Destination release
+```
+
+`release/dist` 是前端静态文件，`release/server/index.js` 是后端入口。更新前端代码或 `VITE_*` 构建参数后需重新构建前端；更新后端代码需重新构建后端。构建可能清空对应的输出目录，请勿在这些目录中保存其他数据。
+
+### 2. 复制地图和工作流数据
+
+在项目根目录执行，将地图资源放到后端预期的路径：
+
+```powershell
+New-Item -ItemType Directory -Force release/src/assets | Out-Null
+Copy-Item src/assets/world.geojson -Destination release/src/assets
+Copy-Item src/assets/offline_tiles -Destination release/src/assets -Recurse -Force
+```
+
+上述地图文件由本地提供，不包含在 Git 仓库中。换机器构建时，需要先将它们放入原项目的 `src/assets` 对应位置。
+
+如需迁移现有云图工作流记录，停止目标后端并备份目标数据后，在项目根目录执行：
+
+```powershell
+New-Item -ItemType Directory -Force release/data | Out-Null
+Copy-Item -LiteralPath data/cloudmap-workflow.json -Destination release/data/cloudmap-workflow.json
+```
+
+后端按启动时的工作目录读取和写入 `data/cloudmap-workflow.json`。部署机上的 `release/data` 需要有写入权限。升级时保留部署机已有的 `data`，避免用旧快照覆盖新记录。
+
+### 3. 配置部署环境
+
+将整个 `release` 目录复制到部署机。在部署机的 `release` 目录中，根据 `.env.example` 创建 `.env`，填写实际地址和 Agent ID：
+
+```dotenv
+HARNESS_API_HOST=127.0.0.1
+HARNESS_API_PORT=3001
+HARNESS_BASE_URL=https://harness.example.com
+HARNESS_AGENT_ID=agent_ui_id
+CLOUDMAP_HARNESS_AGENT_ID=agent_cloudmap_id
+# HARNESS_AUTHORIZATION=Bearer 实际令牌
+
+DATA_PROVIDER=mcp
+MCP_TRANSPORT=streamable-http
+MCP_SERVER_URL=https://mcp.example.com/mcp
+# MCP_HTTP_BEARER_TOKEN=实际令牌
+MCP_FALLBACK_TO_MOCK=0
+AGENT_MCP_MODE=harness
+```
+
+保留实际环境需要的 `MCP_TOOL_*` 工具名映射及其他配置。`MCP_SERVER_URL` 是完整的 Streamable HTTP 端点，优先于 `MCP_HTTP_HOST`、`MCP_HTTP_PORT` 和 `MCP_HTTP_PATH`。示例的 `AGENT_MCP_MODE=harness` 表示 Agent 在 Harness 平台调用授权 MCP，此时还需在 Harness 平台更新对应 MCP 连接。由 Node 预取 Agent 所需 MCP 数据时使用 `code`。`DATA_PROVIDER` 单独控制页面业务数据来源。
+
+Harness 或 MCP 地址变化后，修改部署目录的 `.env` 并重启后端。`VITE_*` 会在构建时写入前端，修改这些值需要重新构建。将真实凭据保存在部署环境的 `.env`，不要放入前端构建参数或提交到仓库。
+
+在部署机进入 `release` 目录安装运行依赖并启动后端：
+
+```powershell
+cd C:\Users\11690\Desktop\components\harness-component-demo\release
+npm ci --omit=dev
+node .\server\index.js
+```
+
+路径需替换为部署机的实际路径。每次启动都应以 `release` 为当前工作目录，确保 `.env` 和 `data` 解析到正确位置。
+
+### 4. 配置 Nginx
+
+在 `nginx.conf` 的 `http { ... }` 内添加独立的 `server` 块。下面的路径是本机示例，换机器时将 `root` 改为该机器上 `release/dist` 的绝对路径。确保 7104 未被占用；如后端端口改变，同步修改 `proxy_pass`。
+
+```nginx
+server {
+    listen 7104;
+    server_name localhost;
+
+    root "C:/Users/11690/Desktop/components/harness-component-demo/release/dist";
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    location ~ ^/(api|offline_tiles|geo)/ {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_http_version 1.1;
+        proxy_read_timeout 300s;
+    }
+}
+```
+
+`proxy_pass` 的端口后不加 `/`，以保留原始请求路径。Windows 的 Nginx 配置路径使用正斜杠。在 Nginx 安装目录检查并重载：
+
+```powershell
+.\nginx.exe -t
+if ($LASTEXITCODE -eq 0) { .\nginx.exe -s reload }
+```
+
+如果 Nginx 尚未启动，配置检查通过后执行 `Start-Process .\nginx.exe`。
+
+### 5. 验证部署
+
+1. 访问 `http://127.0.0.1:3001/health`，确认后端启动。
+2. 访问 `http://localhost:7104/` 和 `http://localhost:7104/api/data/status`，确认前端与代理可用。
+3. 访问 `http://localhost:7104/api/data/tools`，确认 MCP 工具能发现。检查 `http://localhost:7104/geo/world.geojson` 和页面中的离线地图，确认地图资源可访问。
+4. 分别测试普通 Harness 问答和云图问答，并检查已有云图记录。使用 Harness 平台调用 MCP 时，在平台 Trace 中核对新连接是否生效。
+
 动态 UI Schema 渲染、数据绑定、Harness Agent 代理与业务报告（ReportDocument）演示项目。
 
 ## 多数据源架构
