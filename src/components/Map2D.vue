@@ -200,6 +200,14 @@ const canvasHeightPx = computed(() => {
 
 /** MapLibre 实例（避免深层响应式） */
 const mapInstance = shallowRef<Map | null>(null);
+defineExpose({
+  fitBounds(bounds: [[number, number], [number, number]]) {
+    const map = mapInstance.value;
+    if (!map) return;
+    map.resize();
+    map.fitBounds(bounds, { padding: 24, maxZoom: props.maxZoom, duration: 0 });
+  },
+});
 
 /** 用户可见状态/错误信息（未选中区域时展示） */
 const mapStatus = ref<string>("");

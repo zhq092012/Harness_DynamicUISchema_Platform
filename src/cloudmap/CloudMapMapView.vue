@@ -39,6 +39,14 @@ const collapsed = defineModel<boolean>("collapsed", { required: true });
 const contentId = useId();
 const expandButton = ref<HTMLButtonElement | null>(null);
 const collapseButton = ref<HTMLButtonElement | null>(null);
+const map = ref<InstanceType<typeof Map2D> | null>(null);
+defineExpose({
+  async fitBounds(bounds: [[number, number], [number, number]]) {
+    if (collapsed.value) collapsed.value = false;
+    await nextTick();
+    map.value?.fitBounds(bounds);
+  },
+});
 
 async function setCollapsed(value: boolean): Promise<void> {
   collapsed.value = value;
@@ -85,6 +93,7 @@ function onFeatureClick(payload: { id: string }): void {
     </button>
     <div v-show="!collapsed" :id="contentId" class="cloudmap-map__content">
       <Map2D
+        ref="map"
         title="云图地图"
         fill
         :center="center"

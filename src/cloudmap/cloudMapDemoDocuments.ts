@@ -1,5 +1,6 @@
 import { reportDocumentSchema, type ReportDocument } from "@/schema/reportSchema";
 import { demoEvidence, demoRootIds, demoStages, type DemoArtifact } from "@/cloudmap/cloudMapDemo";
+import type { DemoQuerySnapshot } from "@/cloudmap/cloudMapDemoPreparation";
 
 type DossierContext = {
   artifact: DemoArtifact;
@@ -17,8 +18,10 @@ type ChapterBody = {
 };
 
 function chapter(title: string, summary: string, section: string, detail: string, rows: string[][]): ChapterBody {
-  return { title, summary, sections: [section], paragraphs: [{ h: section, t: detail }],
-    tables: [{ headers: ["字段", "演示记录", "来源或核验状态"], rows }] };
+  return {
+    title, summary, sections: [section], paragraphs: [{ h: section, t: detail }],
+    tables: [{ headers: ["字段", "演示记录", "来源或核验状态"], rows }]
+  };
 }
 
 function planChapters({ artifact, blue, red, evidence, lineage }: DossierContext): ChapterBody[] {
@@ -90,14 +93,14 @@ function planChapters({ artifact, blue, red, evidence, lineage }: DossierContext
 function appendices({ artifact, blue, red, evidence, lineage }: DossierContext): ChapterBody[] {
   return [
     chapter("术语与缩略语", "解释页面和文书共同使用的编号。", "术语表", "编号中的版本后缀可用于定位具体产物。",
-      [["AN", "异常观测", "分析篮"], ["TG / CG", "判性分组 / 通道摘要", "关系图"], ["@版本", "产物修订号", "运行历史"]]),
+      [["AN", "异常观测", "分析栏"], ["TG / CG", "判性分组 / 通道摘要", "关系图"], ["@版本", "产物修订号", "运行历史"]]),
     chapter("想定假定与限制", "记录适用范围和待确认前提。", "限制记录", "案例中的地理、时间和对象标识均为教学演示口径。",
       [["资料边界", "内置演示案例", artifact.source], ["未决事项", artifact.gap, "待确认"]]),
     chapter("校验记录", "保留七步结果的版本链。", "依赖检查", "检查父项是否为同一分支已取得的产物。",
       lineage.map((item) => [demoStages[item.stage].label, item.ref, item.sourceRefs.join("、")])),
     chapter("数据字典", "记录对象、上游与证据字段。", "字段说明", "同一引用在分析关系图与 DOCX 中使用相同的编号。",
       [["id", "业务对象编号", "保持稳定"], ["sourceRefs", "直接上游产物版本", "保存快照"], ["anomaly", "原始观测 ID", "可多条"]]),
-    chapter("样例数据包", "列出本分支引用的异常。", "样例材料", "对照分析篮中的摘要和时间窗口可复核本分支的输入。",
+    chapter("样例数据包", "列出本分支引用的异常。", "样例材料", "对照分析栏中的摘要和时间窗口可复核本分支的输入。",
       evidence.map((item) => [item.id, item.name, item.source])),
     chapter("轨迹与区域索引", "提供图层对象编号及轨迹类型。", "空间索引", "回放依据离散样本，缺测保留边界。",
       evidence.map((item) => [item.regionId, item.id, item.segments ? "插值样本" : "静态几何"])),
@@ -123,7 +126,7 @@ function assessment({ artifact, blue, red, evidence, lineage }: DossierContext):
   ];
 }
 
-export function buildDemoDocument(artifact: DemoArtifact, artifacts: DemoArtifact[]): ReportDocument {
+export function buildDemoDocument(artifact: DemoArtifact, artifacts: DemoArtifact[], query?: DemoQuerySnapshot): ReportDocument {
   const byRef = new Map(artifacts.map((item) => [item.ref, item]));
   const ordered = new Set<DemoArtifact>();
   function visit(item: DemoArtifact) {
@@ -143,11 +146,25 @@ export function buildDemoDocument(artifact: DemoArtifact, artifacts: DemoArtifac
   const context = { artifact, blue, red, evidence, lineage };
   const isAssessment = artifact.stage === 6;
   const chapters = isAssessment ? assessment(context) : [...planChapters(context), ...appendices(context)];
+  if (query) {
+    chapters[0].sections.push("战场与主题查询");
+    chapters[0].tables.push({
+      headers: ["字段", "查询快照"],
+      rows: [
+        ["战场", query.battlefield.name], ["主题", query.topic.name],
+        ["有效时间（UTC）", `${query.window.start} 至 ${query.window.end}`],
+        ["查询快照编号", query.id], ["数据集版本", query.datasetVersion],
+      ],
+    });
+  }
   const title = isAssessment ? "综合评估报告" : artifact.stage === 4 ? "蓝方方案草案" : "红方应对方案草案";
   return reportDocumentSchema.parse({
     version: "1.0", type: "business-report",
-    metadata: { id: artifact.ref, title, subtitle: "北大西洋观测复核｜内置演示", reportNo: artifact.ref,
-      author: "云图分析", subject: lineage.find((item) => item.stage === 3)?.name },
+    metadata: {
+      id: query ? `${artifact.ref}-${query.id}` : artifact.ref,
+      title, subtitle: query ? `${query.battlefield.name}｜${query.topic.name}` : "北大西洋观测复核｜内置演示", reportNo: artifact.ref,
+      author: "云图分析", subject: lineage.find((item) => item.stage === 3)?.name
+    },
     summary: { title: "摘要", content: artifact.summary, keyFindings: [artifact.gap], conclusion: "待人工确认" },
     sections: chapters.map((item, index) => {
       const appendix = index >= 19;

@@ -32,15 +32,15 @@ const node = z.strictObject({
 });
 const revision = node.extend({
   stage: z.number().int().min(0).max(6), version: z.number().int().positive(),
-  ref: z.string(), sourceRefs: z.array(z.string()).min(1), stale: z.boolean(),
+  ref: z.string(), sourceRefs: z.array(z.string()).min(1), stale: z.boolean(), querySnapshotId: z.string().optional(),
 });
-const sessionSchema = z.strictObject({
+export const demoSessionSchema = z.strictObject({
   schemaVersion: z.literal(1), run: z.number().int().positive(), serial: z.number().int().nonnegative(),
   batch: z.array(z.string()), selected: z.array(z.string()), artifacts: z.array(revision),
 });
 
 export type DemoArtifact = z.infer<typeof revision>;
-export type DemoSession = z.infer<typeof sessionSchema>;
+export type DemoSession = z.infer<typeof demoSessionSchema>;
 type DemoNode = z.infer<typeof node>;
 
 const startTime = Date.UTC(2026, 1, 28, 8, 0);
@@ -134,13 +134,13 @@ const upstreamIds = (item: DemoNode) => item.fromGroups ?? item.fromCorridors ??
 export const demoEvidence = (ids: string[]) => demoAnomalies.filter((item) => ids.includes(item.id));
 export const demoRootIds = (item: DemoNode) => item.anomaly.split(",").filter(Boolean);
 
-export function createDemoSession(): DemoSession {
-  return { schemaVersion: 1, run: 1, serial: 0, batch: demoAnomalies.map((item) => item.id), selected: [], artifacts: [] };
+export function createDemoSession(run = 1, batch = demoAnomalies.map((item) => item.id)): DemoSession {
+  return { schemaVersion: 1, run, serial: 0, batch, selected: [], artifacts: [] };
 }
 
 export function restoreDemoSession(value: string | null): DemoSession {
   try {
-    const result = sessionSchema.safeParse(JSON.parse(value ?? "null"));
+    const result = demoSessionSchema.safeParse(JSON.parse(value ?? "null"));
     if (result.success) {
       const session = result.data;
       const roots = new Set(demoAnomalies.map((item) => item.id));
@@ -177,8 +177,12 @@ function invalidate(session: DemoSession, removed: string[]) {
 }
 
 export function setDemoBatch(session: DemoSession, id: string, included: boolean) {
-  if (included) session.batch = [...new Set([...session.batch, id])];
-  else {
+  if (included) {
+    if (session.batch.includes(id)) return;
+    session.batch.push(id);
+    const groups = new Set(targetGroups.filter((group) => demoRootIds(group).includes(id)).map((group) => group.id));
+    invalidate(session, activeArtifacts(session, 0).filter((item) => groups.has(item.id)).map((item) => item.ref));
+  } else {
     session.batch = session.batch.filter((value) => value !== id);
     invalidate(session, [id]);
   }
@@ -194,7 +198,7 @@ export function selectDemoArtifact(session: DemoSession, item: DemoArtifact, che
   if (checked && !session.selected.includes(item.ref)) session.selected.push(item.ref);
 }
 
-export function runDemoStage(session: DemoSession, stage: number): DemoArtifact[] {
+export function runDemoStage(session: DemoSession, stage: number, querySnapshotId?: string): DemoArtifact[] {
   const inputs = stageInputs(session, stage);
   if (!demoStages[stage] || (stage === 0 ? !session.batch.length : !inputs.length)) return [];
   const fixtures = [targetGroups, corridors, plans, intents][stage];
@@ -215,6 +219,7 @@ export function runDemoStage(session: DemoSession, stage: number): DemoArtifact[
     const version = ++session.serial;
     return [revision.parse({ ...candidate, stage, version, ref: `${candidate.id}@${version}`,
       sourceRefs: parents.map((item) => item.ref), stale: false,
+      querySnapshotId: stage === 0 ? querySnapshotId : undefined,
       anomaly: [...new Set(parents.flatMap((item) => item.anomaly.split(",")))].join(","),
     })];
   });

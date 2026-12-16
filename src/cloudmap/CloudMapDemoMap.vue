@@ -3,31 +3,52 @@ import { computed, onUnmounted, ref, watch } from "vue";
 import type { Feature, FeatureCollection } from "geojson";
 import CloudMapMapView from "@/cloudmap/CloudMapMapView.vue";
 import SimulationTimeline from "@/components/SimulationTimeline.vue";
-import { demoAnomalies } from "@/cloudmap/cloudMapDemo";
+import { demoAnomalies, demoEvidence } from "@/cloudmap/cloudMapDemo";
+import type { DemoBounds } from "@/cloudmap/cloudMapDemoPreparation";
 
-const props = defineProps<{ selectedIds: string[]; regionId: string | null }>();
+const props = defineProps<{
+  selectedIds: string[];
+  regionId: string | null;
+  anomalyIds?: string[];
+  area?: { id: string; name: string; bounds: DemoBounds };
+}>();
 const collapsed = defineModel<boolean>("collapsed", { required: true });
 const emit = defineEmits<{ anomaly: [id: string]; region: [id: string] }>();
 
 export type DemoRegion = { id: string; name: string; ring: [number, number][] };
-const regionDefinitions: DemoRegion[] = [
+const staticRegions: DemoRegion[] = [
   { id: "AREA-A", name: "A 区 · 浮标样本区", ring: [[-33.42, 29.38], [-32.16, 29.38], [-32.16, 29.92], [-33.42, 29.92], [-33.42, 29.38]] },
   { id: "AREA-B", name: "B 区 · 测绘样本区", ring: [[-33.12, 29.97], [-32.08, 29.97], [-32.08, 30.43], [-33.12, 30.43], [-33.12, 29.97]] },
 ];
-const regions: FeatureCollection = { type: "FeatureCollection", features: regionDefinitions.map(({ id, name, ring }) => ({
+const anomalies = computed(() => props.anomalyIds ? demoEvidence(props.anomalyIds) : demoAnomalies);
+const regionDefinitions = computed<DemoRegion[]>(() => {
+  const visible = staticRegions.filter((region) => anomalies.value.some((item) => item.regionId === region.id));
+  if (!props.area) return visible;
+  const { id, name, bounds: { west, south, east, north } } = props.area;
+  return [{ id, name, ring: [[west, south], [east, south], [east, north], [west, north], [west, south]] }, ...visible];
+});
+const map = ref<InstanceType<typeof CloudMapMapView> | null>(null);
+defineExpose({
+  fitArea() {
+    const bounds = props.area?.bounds;
+    if (bounds) void map.value?.fitBounds([[bounds.west, bounds.south], [bounds.east, bounds.north]]);
+  },
+});
+
+const regions = computed<FeatureCollection>(() => ({ type: "FeatureCollection", features: regionDefinitions.value.map(({ id, name, ring }) => ({
   type: "Feature", properties: { id, name, areaType: "monitoring" }, geometry: { type: "Polygon", coordinates: [ring] },
-})) };
-const tracks: FeatureCollection = { type: "FeatureCollection", features: demoAnomalies.flatMap((item): Feature[] => {
+})) }));
+const tracks = computed<FeatureCollection>(() => ({ type: "FeatureCollection", features: anomalies.value.flatMap((item): Feature[] => {
   const segments = item.segments?.map((segment) => segment.map((point) => point.coordinate)) ?? (item.track ? [item.track] : []);
   return segments.map((coordinates, index) => ({
     type: "Feature", id: `${item.id}-${index}`, properties: { id: item.id, name: item.name, kind: "track" },
     geometry: { type: "LineString", coordinates },
   }));
-}) };
-const timeSamples = demoAnomalies.flatMap((item) => item.segments?.flat() ?? []);
-const start = Math.min(...timeSamples.map((item) => item.time));
-const end = Math.max(...timeSamples.map((item) => item.time));
-const time = ref(start);
+}) }));
+const timeSamples = computed(() => anomalies.value.flatMap((item) => item.segments?.flat() ?? []));
+const start = computed(() => timeSamples.value.length ? Math.min(...timeSamples.value.map((item) => item.time)) : 0);
+const end = computed(() => timeSamples.value.length ? Math.max(...timeSamples.value.map((item) => item.time)) : 0);
+const time = ref(start.value);
 const speed = ref(1);
 const playing = ref(false);
 let frame = 0;
@@ -35,14 +56,14 @@ let previous = 0;
 
 function tick(now: number) {
   if (!playing.value) return;
-  if (previous) time.value = Math.min(end, time.value + (now - previous) * 120 * speed.value);
+  if (previous) time.value = Math.min(end.value, time.value + (now - previous) * 120 * speed.value);
   previous = now;
-  if (time.value < end) frame = requestAnimationFrame(tick);
+  if (time.value < end.value) frame = requestAnimationFrame(tick);
   else pause();
 }
 function play() {
   if (playing.value) return;
-  if (time.value >= end) time.value = start;
+  if (time.value >= end.value) time.value = start.value;
   playing.value = true;
   previous = 0;
   frame = requestAnimationFrame(tick);
@@ -53,21 +74,23 @@ function pause() {
 }
 function reset() {
   pause();
-  time.value = start;
+  time.value = start.value;
 }
 watch(collapsed, (value) => { if (value) pause(); });
+watch(() => anomalies.value.map((item) => item.id).join(","), reset);
 onUnmounted(pause);
 
 const center = computed<[number, number]>(() => {
-  const region = regionDefinitions.find((item) => item.id === props.regionId);
+  const region = regionDefinitions.value.find((item) => item.id === props.regionId);
   if (region) return [(region.ring[0][0] + region.ring[2][0]) / 2, (region.ring[0][1] + region.ring[2][1]) / 2];
   const item = demoAnomalies.find((entry) => entry.id === props.selectedIds[0]);
-  return item?.coordinate ?? [-32.72, 29.9];
+  const bounds = props.area?.bounds;
+  return item?.coordinate ?? (bounds ? [(bounds.west + bounds.east) / 2, (bounds.south + bounds.north) / 2] : [-32.72, 29.9]);
 });
 
 const points = computed<FeatureCollection>(() => ({
   type: "FeatureCollection",
-  features: demoAnomalies.flatMap((item): Feature[] => {
+  features: anomalies.value.flatMap((item): Feature[] => {
     let coordinate = item.coordinate;
     if (item.segments) {
       const segment = item.segments.find((samples) => time.value >= samples[0].time && time.value <= samples[samples.length - 1].time);
@@ -84,14 +107,14 @@ const points = computed<FeatureCollection>(() => ({
   }),
 }));
 const observationTime = computed(() => new Date(time.value).toISOString().slice(11, 19) + " UTC");
-const inGap = computed(() => demoAnomalies.some((item) => item.segments)
-  && !demoAnomalies.some((item) => item.segments?.some((segment) =>
+const inGap = computed(() => timeSamples.value.length > 0
+  && !anomalies.value.some((item) => item.segments?.some((segment) =>
     time.value >= segment[0].time && time.value <= segment[segment.length - 1].time)));
 const displayName = (id: string) => demoAnomalies.find((item) => item.id === id)?.name ?? id;
 </script>
 
 <template>
-  <CloudMapMapView v-model:collapsed="collapsed" :points="points" :tracks="tracks" :regions="regions"
+  <CloudMapMapView ref="map" v-model:collapsed="collapsed" :points="points" :tracks="tracks" :regions="regions"
     :selected-region-id="regionId" :selected-ids="selectedIds" :focus-center="center" :unmapped-count="0"
     :anomalies="[]" :focused-id="null" @select-anomaly="emit('anomaly', $event)" @select-region="emit('region', $event)">
     <template #popup="{ id }"><strong>{{ displayName(id) }}</strong></template>
@@ -101,7 +124,8 @@ const displayName = (id: string) => demoAnomalies.find((item) => item.id === id)
         @seek="time = $event.time" @speed-change="speed = $event.speed" />
     </template>
     <template #note>
-      {{ observationTime }} · {{ inGap ? "观测缺口" : "演示样本" }} · 2 个区域，2 条轨迹
+      <template v-if="start < end">{{ observationTime }} · {{ inGap ? "观测缺口" : "演示样本" }} · </template>
+      {{ regions.features.length }} 个区域，{{ anomalies.filter((item) => item.segments || item.track).length }} 条轨迹
     </template>
   </CloudMapMapView>
 </template>
