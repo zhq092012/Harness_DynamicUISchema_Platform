@@ -139,6 +139,17 @@ function metricStatusClass(status?: string): string {
             </li>
           </component>
 
+          <div v-else-if="block.type === 'table'" class="report-renderer__table-wrap">
+            <table class="report-renderer__table">
+              <caption>{{ block.caption }}</caption>
+              <thead><tr><th v-for="(header, i) in block.headers" :key="i" scope="col">{{ header }}</th></tr></thead>
+              <tbody>
+                <tr v-for="(row, i) in block.rows" :key="i">
+                  <td v-for="(cell, column) in row" :key="column">{{ cell }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           <aside v-else-if="block.type === 'callout'" class="report-renderer__callout" :class="calloutClass(block)"
             role="note">
             <h3 v-if="block.title" class="report-renderer__callout-title">
@@ -186,6 +197,17 @@ function metricStatusClass(status?: string): string {
 </template>
 
 <style scoped>
+.report-renderer__table-wrap { overflow-x: auto; }
+.report-renderer__table { width: 100%; border-collapse: collapse; font-size: 0.92em; }
+.report-renderer__table caption { text-align: left; font-weight: 650; padding: 0.5rem 0; }
+.report-renderer__table :is(th, td) {
+  border: 1px solid var(--color-border);
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.report-renderer__table th { background: var(--color-surface-muted); }
 .report-renderer {
   max-width: 1080px;
   margin: 0 auto;

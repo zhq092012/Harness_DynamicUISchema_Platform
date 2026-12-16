@@ -116,6 +116,16 @@ const reportDividerBlockSchema = z.object({
   type: z.literal("divider"),
 });
 
+const reportTableBlockSchema = z.object({
+  id: z.string().min(1),
+  type: z.literal("table"),
+  caption: z.string().min(1),
+  headers: z.array(z.string().min(1)).min(1),
+  rows: z.array(z.array(z.string())).min(1),
+}).refine((table) => table.rows.every((row) => row.length === table.headers.length), {
+  path: ["rows"], message: "表格行与表头的列数不一致",
+});
+
 /**
  * 报告内容块 discriminated union（第一版）。
  */
@@ -126,6 +136,7 @@ export const reportBlockSchema = z.discriminatedUnion("type", [
   reportMetricGroupBlockSchema,
   reportComponentBlockSchema,
   reportDividerBlockSchema,
+  reportTableBlockSchema,
 ]);
 
 /** 报告章节 */

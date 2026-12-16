@@ -47,7 +47,7 @@ import {
 import { shouldUseBaselineForAgentSchemaCommit } from "@/agent/uiSchemaGoalMode";
 import CloudMapWorkspace from "@/cloudmap/CloudMapWorkspace.vue";
 import { cloudMapGuideHintAnchorKey } from "@/cloudmap/cloudMapGuideHintAnchor";
-import CloudMapAgentPane from "@/cloudmap/CloudMapAgentPane.vue";
+import CloudMapChatBoard from "@/cloudmap/CloudMapChatBoard.vue";
 import {
   cloudMapActiveTurnId,
   cloudMapCitation,
@@ -590,6 +590,8 @@ watch(generationMode, (mode, previous) => {
  * 作用：云图下刷新后也保持收起，展开按钮不再生效。
  */
 const railsExpandLocked = computed(() => false);
+const showLegacyCloudMap = ref(false);
+const isCloudMapDemo = computed(() => generationMode.value === "cloudmap" && !showLegacyCloudMap.value);
 /** 右侧当前面板 */
 const activeRightPanel = ref<RightWorkspacePanelId>("schema");
 
@@ -1669,7 +1671,10 @@ watch(
   { deep: true },
 );
 
-onMounted(async () => {
+let workspaceInitialized = false;
+async function initializeStandardWorkspace(): Promise<void> {
+  if (isCloudMapDemo.value || workspaceInitialized) return;
+  workspaceInitialized = true;
   /** 刷新会话列表 */
   await refreshConversationList();
   /** 加载数据源状态 */
@@ -1693,6 +1698,11 @@ onMounted(async () => {
     /** 应用 Schema */
     applySchemaFromText(true);
   }
+}
+
+onMounted(initializeStandardWorkspace);
+watch(isCloudMapDemo, (demo) => {
+  if (!demo) void initializeStandardWorkspace();
 });
 
 /**
@@ -1816,12 +1826,17 @@ const componentTypes = computed(() => {
               {{ generationModeLabel(mode) }}
             </option>
           </select>
+          <button v-if="generationMode === 'cloudmap'" type="button" class="app__btn"
+            @click="showLegacyCloudMap = !showLegacyCloudMap">
+            {{ showLegacyCloudMap ? "七步演示" : "旧版记录" }}
+          </button>
           <ThemePreferenceControl />
         </div>
       </div>
     </header>
 
-    <div class="app__workspace">
+    <CloudMapWorkspace v-if="isCloudMapDemo" />
+    <div v-else class="app__workspace">
       <!-- 左侧工作区 -->
       <AppWorkspaceLeftRail v-model:expanded="leftRailExpanded" :expand-locked="railsExpandLocked">
         <div class="app__session-compact">
@@ -1844,7 +1859,6 @@ const componentTypes = computed(() => {
             Schema 版本与 JSON 在右侧「Schema」Tab；本地示例、Mock 与日志在其它 Tab 切换。
           </p>
         </div>
-        <CloudMapAgentPane v-if="generationMode === 'cloudmap'" :conversation-id="harnessConversationId" />
         <label v-if="generationMode !== 'cloudmap'" class="app__nl-label" for="nl-input">自然语言需求</label>
         <textarea v-if="generationMode !== 'cloudmap'" id="nl-input" v-model="naturalLanguageInput" class="app__nl-textarea app__nl-textarea--tall" rows="8"
           placeholder="例如：在现有页面增加一张异常卫星指标卡…" />
@@ -1879,7 +1893,7 @@ const componentTypes = computed(() => {
         </div>
         <!-- 预览内容区：Preview Shell 统一容器，内部分支仅切换渲染器 -->
         <div class="app__preview-body">
-          <CloudMapWorkspace v-if="generationMode === 'cloudmap'" />
+          <CloudMapChatBoard v-if="generationMode === 'cloudmap'" />
           <template v-else>
           <!-- 预览内容区：Preview Shell 统一容器，内部分支仅切换渲染器 -->
           <PreviewShell>
@@ -2358,7 +2372,7 @@ const componentTypes = computed(() => {
     </div>
 
     <!-- 状态栏 -->
-    <footer class="app__status" aria-live="polite">
+    <footer v-if="!isCloudMapDemo" class="app__status" aria-live="polite">
       <div class="app__status-item">
         <!-- Agent 状态标签 -->
         <span class="app__status-label">Agent</span>

@@ -15,6 +15,8 @@ const props = defineProps<{
   points: FeatureCollection;
   /** 轨迹线。 */
   tracks: FeatureCollection;
+  regions?: FeatureCollection;
+  selectedRegionId?: string | null;
   /** 已选 anomalyId，用于高亮。 */
   selectedIds: readonly string[];
   /** 有真实坐标时的相机中心。没有时地图用默认视口。 */
@@ -30,6 +32,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 点击地图上的异常。 */
   "select-anomaly": [anomalyId: string];
+  "select-region": [regionId: string];
 }>();
 
 const collapsed = defineModel<boolean>("collapsed", { required: true });
@@ -90,12 +93,16 @@ function onFeatureClick(payload: { id: string }): void {
         :max-zoom="12"
         :geojson="props.points"
         :tracks="props.tracks"
+        :regions="props.regions"
+        :show-regions="Boolean(props.regions?.features.length)"
+        :selected-region-id="props.selectedRegionId"
         :selected-feature-ids="[...props.selectedIds]"
         enable-business-feature-click
         show-business-points
         show-point-labels
         show-satellite-tracks
         @feature-click="onFeatureClick"
+        @region-click="emit('select-region', $event.regionId)"
       >
         <template #header-actions>
           <button
@@ -111,15 +118,19 @@ function onFeatureClick(payload: { id: string }): void {
           </button>
         </template>
         <template #popup="{ id }">
-          <CloudMapClickPopup :anomaly="popupAnomaly(id)" :anomaly-id="id" />
+          <slot name="popup" :id="id">
+            <CloudMapClickPopup :anomaly="popupAnomaly(id)" :anomaly-id="id" />
+          </slot>
         </template>
       </Map2D>
       <div v-if="$slots.timeline" class="cloudmap-map__timeline">
         <slot name="timeline" />
       </div>
       <p class="cloudmap-map__note">
-        地图 {{ props.points.features.length }} 个点位，{{ props.tracks.features.length }} 条轨迹。
-        <span v-if="props.unmappedCount">另有 {{ props.unmappedCount }} 条未写出坐标，仅显示在结果图中。</span>
+        <slot name="note">
+          地图 {{ props.points.features.length }} 个点位，{{ props.tracks.features.length }} 条轨迹。
+          <span v-if="props.unmappedCount">另有 {{ props.unmappedCount }} 条未写出坐标，仅显示在结果图中。</span>
+        </slot>
       </p>
     </div>
   </section>
