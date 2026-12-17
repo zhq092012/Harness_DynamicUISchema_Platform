@@ -15,6 +15,7 @@ export const THEME_PREFERENCE_OPTIONS: ReadonlyArray<{
 }> = [
   { value: "light", label: "浅色" },
   { value: "dark", label: "深色" },
+  { value: "dark-navy", label: "深蓝态势" },
   { value: "system", label: "跟随系统" },
 ];
 
@@ -93,7 +94,7 @@ export function useTheme(): {
   /**
    * 设置用户主题偏好并持久化；不改变 Schema、Agent 或 Preview 业务状态。
    *
-   * @param preference - light / dark / system
+   * @param preference - 目标主题偏好
    */
   function setTheme(preference: ThemePreference): void {
     if (themePreference.value === preference) {
@@ -108,7 +109,7 @@ export function useTheme(): {
 
   /** 在 light 与 dark 之间切换（不经过 system，便于快捷操作） */
   function toggleLightDark(): void {
-    const next: ThemePreference = resolvedTheme.value === "dark" ? "light" : "dark";
+    const next: ThemePreference = resolvedTheme.value === "light" ? "dark" : "light";
     setTheme(next);
   }
 

@@ -187,3 +187,116 @@
   --color-debug-bg: #000000;
   --color-debug-text: #f1f5f9;
 }
+
+[data-theme="dark-navy"] {
+  color-scheme: dark;
+
+  --color-page: #0b0e18;
+  --color-surface: #1b2433;
+  --color-surface-raised: #1a2332;
+  --color-surface-muted: #111727;
+  --color-surface-inset: #131c29;
+  --color-surface-elevated: #1f2c3c;
+  --color-surface-overlay: #1b2433;
+  --color-surface-hover: #243247;
+  --color-surface-active: #1e3252;
+
+  --color-text-title: #f1f5f9;
+  --color-text-primary: #e2e8f0;
+  --color-text-secondary: #cbd5e1;
+  --color-text-muted: #94a3b8;
+  --color-text-disabled: #475569;
+  --color-text-inverse: #0b0e18;
+
+  --color-border: #2d3b4e;
+  --color-border-subtle: #263244;
+  --color-border-strong: #3a4a60;
+  --color-border-selected: #315a8c;
+  --color-border-focus: #3b82f6;
+
+  --color-primary: #3b82f6;
+  --color-primary-hover: #60a5fa;
+  --color-primary-active: #2563eb;
+  --color-primary-subtle: #1e3252;
+  --color-link: #38bdf8;
+  --color-focus-ring: #60a5fa;
+  --color-accent: #22b8cf;
+
+  --color-success: #10b981;
+  --color-success-surface: #102c2c;
+  --color-warning: #f59e0b;
+  --color-warning-surface: #382b19;
+  --color-danger: #ef4444;
+  --color-danger-surface: #37212b;
+  --color-info: var(--color-accent);
+  --color-info-surface: #12313e;
+  --color-processing: #14b8a6;
+  --color-processing-surface: #123333;
+  --color-analysis: #8b5cf6;
+  --color-analysis-surface: #282440;
+
+  --shadow-sm: 0 1px 2px #0003;
+  --shadow-md: 0 2px 10px #0004;
+  --shadow-lg: 0 8px 24px #0006;
+
+  --chart-color-1: #3b82f6;
+  --chart-color-2: #22b8cf;
+  --chart-color-3: #10b981;
+  --chart-color-4: #8b5cf6;
+  --chart-color-5: #f59e0b;
+  --chart-color-6: #ef4444;
+  --chart-color-7: #f97316;
+  --chart-color-8: #64748b;
+  --chart-grid: #263244;
+  --chart-axis: #2d3b4e;
+  --chart-axis-label: #94a3b8;
+  --chart-title: #f1f5f9;
+  --chart-tooltip-bg: #1a2332;
+  --chart-tooltip-text: #e2e8f0;
+  --chart-tooltip-border: #2d3b4e;
+  --chart-legend-text: #94a3b8;
+  --chart-bar-selected: #f59e0b;
+  --chart-bar-dim: #64748b;
+
+  --el-color-primary: var(--color-primary);
+  --el-color-success: var(--color-success);
+  --el-color-warning: var(--color-warning);
+  --el-color-danger: var(--color-danger);
+  --el-color-info: var(--color-info);
+  --el-bg-color: var(--color-surface-raised);
+  --el-bg-color-page: var(--color-page);
+  --el-bg-color-overlay: var(--color-surface-overlay);
+  --el-fill-color: var(--color-surface-elevated);
+  --el-fill-color-light: var(--color-surface-hover);
+  --el-fill-color-lighter: var(--color-surface-inset);
+  --el-fill-color-blank: var(--color-surface-muted);
+  --el-text-color-primary: var(--color-text-primary);
+  --el-text-color-regular: var(--color-text-secondary);
+  --el-text-color-secondary: var(--color-text-muted);
+  --el-text-color-placeholder: var(--color-text-muted);
+  --el-text-color-disabled: var(--color-text-disabled);
+  --el-border-color: var(--color-border);
+  --el-border-color-light: var(--color-border-subtle);
+  --el-border-color-lighter: var(--color-border-subtle);
+  --el-border-color-dark: var(--color-border-strong);
+
+  --map-world-boundary: #94a3b8;
+  --map-world-fill: #3b82f6;
+  --map-canvas-bg: #0b0e18;
+
+  --graph-canvas-bg: var(--color-page);
+  --graph-node-label: var(--color-text-secondary);
+  --graph-node-stroke: var(--color-border);
+  --graph-edge-stroke: #64748b;
+  --graph-edge-label: var(--color-text-muted);
+  --graph-edge-label-bg: var(--color-surface-raised);
+  --graph-selected-stroke: var(--color-primary);
+  --graph-inactive-edge-stroke-opacity: 0.35;
+  --graph-inactive-edge-label-opacity: 0.92;
+  --graph-inactive-node-label-opacity: 0.78;
+
+  --color-code-bg: #131c29;
+  --color-code-text: #e2e8f0;
+  --color-debug-bg: #0b0e18;
+  --color-debug-text: #f1f5f9;
+}

@@ -2448,6 +2448,14 @@ code {
   margin-bottom: 12px;
 }
 
+[data-theme="dark-navy"] .app__top {
+  padding: 8px 12px 2px;
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--color-text-title);
+}
+
 .app__nl {
   background: var(--color-surface);
   border-radius: var(--radius-xl);
@@ -2838,6 +2846,15 @@ code {
   align-items: center;
   gap: 10px;
   margin-left: auto;
+}
+
+[data-theme="dark-navy"] .app__top-tools {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+[data-theme="dark-navy"] .app__top-tools :is(.app__mode-label, .app__btn) {
+  white-space: nowrap;
 }
 
 .app__mode-label {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import {
   THEME_PREFERENCE_OPTIONS,
   useTheme,
@@ -6,6 +7,9 @@ import {
 import type { ThemePreference } from "@/theme/themeState";
 
 const { themePreference, resolvedTheme, setTheme } = useTheme();
+const activeLabel = computed(() =>
+  THEME_PREFERENCE_OPTIONS.find((opt) => opt.value === resolvedTheme.value)?.label,
+);
 
 /**
  * 切换主题偏好。
@@ -29,7 +33,7 @@ function onSelect(value: ThemePreference): void {
         class="theme-pref__btn"
         :class="{ 'theme-pref__btn--active': themePreference === opt.value }"
         :aria-pressed="themePreference === opt.value"
-        :title="`当前生效：${resolvedTheme === 'dark' ? '深色' : '浅色'}`"
+        :title="`当前生效：${activeLabel}`"
         @click="onSelect(opt.value)"
       >
         {{ opt.label }}

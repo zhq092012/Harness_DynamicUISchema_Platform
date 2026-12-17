@@ -162,4 +162,7 @@ input:not([type="checkbox"]), select, textarea { min-width: 0; font: inherit; pa
 .prep button[aria-pressed="true"] { color: var(--color-primary); border-color: var(--color-primary); }
 .prep button.prep-primary { color: #fff; background: var(--color-primary); border-color: var(--color-primary); }
 .prep-error { color: var(--color-danger); }
+
+[data-theme="dark-navy"] .prep button.prep-primary { color: var(--color-text-inverse); }
+[data-theme="dark-navy"] .prep button.prep-primary:hover:not(:disabled) { background: var(--color-primary-hover); }
 </style>

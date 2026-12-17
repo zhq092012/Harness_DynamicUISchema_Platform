@@ -1,4 +1,4 @@
-import type { ResolvedTheme } from "@/theme/themeState";
+import { parseStoredThemePreference, resolveTheme, type ResolvedTheme } from "@/theme/themeState";
 
 /** ECharts 配色所需的语义 Token 快照（与 theme.css 中 --chart-* 对应） */
 export interface ChartThemeTokens {
@@ -27,7 +27,7 @@ export interface ChartThemeTokens {
   /** 饼图扇区描边（与表面色一致） */
   pieSliceBorder: string;
   /** 折线/饼图系列色板 */
-  seriesPalette: [string, string, string, string, string];
+  seriesPalette: string[];
 }
 
 /** Light 主题下图表 Token 默认值（与 theme.css 保持同步，供 Node 单测与首屏回退） */
@@ -64,6 +64,28 @@ export const DARK_CHART_TOKENS: ChartThemeTokens = {
   seriesPalette: ["#60a5fa", "#34d399", "#fbbf24", "#a78bfa", "#f472b6"],
 };
 
+const DARK_NAVY_CHART_TOKENS: ChartThemeTokens = {
+  axisLabel: "#94a3b8",
+  axisLine: "#2d3b4e",
+  gridLine: "#263244",
+  title: "#f1f5f9",
+  legendText: "#94a3b8",
+  tooltipBg: "#1a2332",
+  tooltipText: "#e2e8f0",
+  tooltipBorder: "#2d3b4e",
+  seriesPrimary: "#3b82f6",
+  barSelected: "#f59e0b",
+  barDim: "#64748b",
+  pieSliceBorder: "#1b2433",
+  seriesPalette: ["#3b82f6", "#22b8cf", "#10b981", "#8b5cf6", "#f59e0b", "#ef4444", "#f97316", "#64748b"],
+};
+
+const CHART_TOKENS_BY_THEME: Record<ResolvedTheme, ChartThemeTokens> = {
+  light: LIGHT_CHART_TOKENS,
+  dark: DARK_CHART_TOKENS,
+  "dark-navy": DARK_NAVY_CHART_TOKENS,
+};
+
 const TOKEN_CSS_MAP: Record<keyof ChartThemeTokens, string | null> = {
   axisLabel: "--chart-axis-label",
   axisLine: "--chart-axis",
@@ -83,21 +105,20 @@ const TOKEN_CSS_MAP: Record<keyof ChartThemeTokens, string | null> = {
 /**
  * 按解析主题返回静态图表 Token 快照。
  *
- * @param resolved - light 或 dark
+ * @param resolved - 当前生效的主题
  */
 export function chartTokensForResolvedTheme(resolved: ResolvedTheme): ChartThemeTokens {
-  return resolved === "dark" ? DARK_CHART_TOKENS : LIGHT_CHART_TOKENS;
+  return CHART_TOKENS_BY_THEME[resolved];
 }
 
 /**
- * 从文档根上的 CSS 变量读取图表 Token；缺失时回退到 Light 默认值。
+ * 从文档根读取图表 Token，缺失时使用当前主题的默认值。
  *
  * @param doc - 浏览器 document
  */
 export function readChartTokensFromDocument(doc: Document): ChartThemeTokens {
-  const base = chartTokensForResolvedTheme(
-    doc.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light",
-  );
+  const theme = parseStoredThemePreference(doc.documentElement.getAttribute("data-theme"));
+  const base = chartTokensForResolvedTheme(resolveTheme(theme, false));
   if (typeof doc.defaultView === "undefined" || doc.defaultView === null) {
     return base;
   }
@@ -107,13 +128,9 @@ export function readChartTokensFromDocument(doc: Document): ChartThemeTokens {
     return value.length > 0 ? value : fallback;
   };
 
-  const palette: ChartThemeTokens["seriesPalette"] = [
-    readVar("--chart-color-1", base.seriesPalette[0]),
-    readVar("--chart-color-2", base.seriesPalette[1]),
-    readVar("--chart-color-3", base.seriesPalette[2]),
-    readVar("--chart-color-4", base.seriesPalette[3]),
-    readVar("--chart-color-5", base.seriesPalette[4]),
-  ];
+  const palette = base.seriesPalette.map((fallback, index) =>
+    readVar(`--chart-color-${index + 1}`, fallback),
+  );
 
   return {
     axisLabel: readVar(TOKEN_CSS_MAP.axisLabel!, base.axisLabel),

@@ -1,8 +1,8 @@
 /** 用户可选择的主题偏好 */
-export type ThemePreference = "light" | "dark" | "system";
+export type ThemePreference = ResolvedTheme | "system";
 
 /** 实际作用于 CSS `data-theme` 的解析结果 */
-export type ResolvedTheme = "light" | "dark";
+export type ResolvedTheme = "light" | "dark" | "dark-navy";
 
 /** localStorage 中持久化主题偏好的键名 */
 export const THEME_PREFERENCE_STORAGE_KEY = "harness-theme-preference";
@@ -11,6 +11,7 @@ export const THEME_PREFERENCE_STORAGE_KEY = "harness-theme-preference";
 export const THEME_PREFERENCE_VALUES: readonly ThemePreference[] = [
   "light",
   "dark",
+  "dark-navy",
   "system",
 ] as const;
 
@@ -21,7 +22,7 @@ export const THEME_PREFERENCE_VALUES: readonly ThemePreference[] = [
  * @returns 合法偏好；无效值时返回 system
  */
 export function parseStoredThemePreference(raw: string | null): ThemePreference {
-  if (raw === "light" || raw === "dark" || raw === "system") {
+  if (raw === "light" || raw === "dark" || raw === "dark-navy" || raw === "system") {
     return raw;
   }
   return "system";
@@ -37,11 +38,8 @@ export function resolveTheme(
   preference: ThemePreference,
   systemPrefersDark: boolean,
 ): ResolvedTheme {
-  if (preference === "dark") {
-    return "dark";
-  }
-  if (preference === "light") {
-    return "light";
+  if (preference !== "system") {
+    return preference;
   }
   return systemPrefersDark ? "dark" : "light";
 }

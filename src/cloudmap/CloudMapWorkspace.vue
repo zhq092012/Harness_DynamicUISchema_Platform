@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import CloudMapDemoMap from "@/cloudmap/CloudMapDemoMap.vue";
 import CloudMapDemoPreparation from "@/cloudmap/CloudMapDemoPreparation.vue";
+import CloudMapTimeRange from "@/cloudmap/CloudMapTimeRange.vue";
 import ReportRenderer from "@/runtime/ReportRenderer.vue";
 import type { ReportDocument } from "@/schema/reportSchema";
 import {
@@ -325,7 +326,8 @@ async function exportReport() {
     </nav>
     <nav class="demo-steps" aria-label="分析步骤">
       <button v-for="(item, index) in demoStages" :key="item.id" type="button" :class="{ active: analysisReady && stage === index }"
-        :aria-current="analysisReady && stage === index ? 'step' : undefined" :disabled="!analysisReady" @click="changeStage(index)">
+        :data-kind="item.id" :aria-current="analysisReady && stage === index ? 'step' : undefined"
+        :disabled="!analysisReady" @click="changeStage(index)">
         <span>{{ index + 1 }}</span><strong>{{ item.label }}</strong><small>{{ stepSummary(index) }}</small>
       </button>
     </nav>
@@ -333,23 +335,27 @@ async function exportReport() {
     <div class="demo-workbench" :class="{ 'map-collapsed': collapsed }">
       <aside class="demo-panel demo-basket" aria-label="分析栏">
         <h3>分析栏</h3>
-        <label class="demo-context-label">战场
-          <select :value="preparation.current ?? 'legacy'" @change="selectBattlefield(($event.target as HTMLSelectElement).value === 'legacy' ? null : ($event.target as HTMLSelectElement).value)">
+        <section class="demo-context-card demo-context-card--battlefield" aria-labelledby="demo-battlefield-label">
+          <h4 id="demo-battlefield-label"><label for="demo-battlefield-select">战场</label></h4>
+          <select id="demo-battlefield-select" :title="battlefield?.name"
+            :value="preparation.current ?? 'legacy'" @change="selectBattlefield(($event.target as HTMLSelectElement).value === 'legacy' ? null : ($event.target as HTMLSelectElement).value)">
             <option v-for="area in preparation.battlefields" :key="area.id" :value="area.id">{{ area.name || '未命名战场' }} · {{ area.locked ? '已锁定' : '草稿' }}</option>
             <option v-if="preparation.legacy" value="legacy">旧版演示记录</option>
           </select>
-        </label>
-        <div v-if="battlefield" class="demo-context-card">
-          <button class="demo-text-btn" type="button" @click="inspectContext">{{ battlefield.name || '未命名战场' }} · 条件</button>
-          <small v-if="battlefield.locked">{{ battlefield.locked.window.start }} 至 {{ battlefield.locked.window.end }}</small>
-          <small v-else>条件尚未提交</small>
-          <h4>主题</h4>
-          <button v-for="item in battlefield.topics" :key="item.id" type="button" class="demo-text-btn"
+          <button v-if="battlefield" class="demo-text-btn" type="button" aria-label="查看战场条件"
+            @click="inspectContext">查看条件</button>
+          <CloudMapTimeRange v-if="battlefield?.locked" :start="battlefield.locked.window.start" :end="battlefield.locked.window.end" />
+          <small v-else-if="battlefield">条件尚未提交</small>
+        </section>
+        <section v-if="battlefield" class="demo-context-card demo-context-card--topic" aria-labelledby="demo-topic-label">
+          <h4 id="demo-topic-label">主题</h4>
+          <button v-for="item in battlefield.topics" :key="item.id" type="button" class="demo-text-btn demo-topic-button"
             :aria-pressed="item.id === battlefield.selectedTopicId" @click="selectTopic(item.id)">
-            {{ item.name || '未命名主题' }} · {{ topicStatus(item.id) }}
+            <span>{{ item.name || '未命名主题' }}</span>
+            <small>{{ topicStatus(item.id) }}</small>
           </button>
           <small v-if="!battlefield.topics.length">尚未添加主题</small>
-        </div>
+        </section>
         <div class="demo-tabs">
           <button v-for="[value, label, count] in [
             ['current', '本次', session.batch.length], ['pending', '待分析', candidates.length - session.batch.length],
@@ -360,14 +366,14 @@ async function exportReport() {
         <div v-if="basketTab === 'history'" class="demo-stack">
           <p v-if="!history.length" class="demo-muted">暂无历史版本</p>
           <button v-for="item in history" :key="item.ref" type="button" class="demo-basket-card"
-            :class="{ active: focused === item.ref }" @click="focus(item.ref)">
+            data-kind="history" :class="{ active: focused === item.ref }" @click="focus(item.ref)">
             <strong>{{ item.name }}</strong><small>{{ item.ref }} · 历史</small>
           </button>
         </div>
         <div v-else class="demo-stack">
           <p v-if="!basketItems.length" class="demo-muted">暂无{{ basketTab === 'current' ? '本次' : '待分析' }}异常</p>
           <div v-for="item in basketItems" :key="item.id" class="demo-basket-card"
-            :class="{ active: focused === item.id }">
+            data-kind="anomaly" :class="{ active: focused === item.id }">
             <button type="button" @click="focus(item.id)">
               <strong>{{ item.name }}</strong><small>{{ item.id }} · {{ item.type }}</small>
             </button>
@@ -406,6 +412,7 @@ async function exportReport() {
             </svg>
             <button v-for="entry in graph.nodes" :key="entry.id" type="button" class="demo-graph-card"
               :class="{ active: focused === entry.id, related: graphRelated.has(entry.id) }"
+              :data-kind="demoStages[entry.column - 1]?.id ?? 'anomaly'"
               :style="{ left: entry.x + 'px', top: entry.y + 'px', width: cardWidth + 'px' }"
               :aria-pressed="focused === entry.id" @click="focus(entry.id, false)">
               <small>{{ 'level' in entry.item ? entry.item.level : entry.item.type }}</small>
@@ -417,11 +424,11 @@ async function exportReport() {
       </section>
 
       <aside class="demo-panel demo-inspector" aria-label="右侧检查器">
-        <div class="demo-tabs">
+        <div class="demo-tabs demo-inspector-switch" role="group" aria-label="检查器视图">
           <button v-for="[value, label] in [['step', '步骤'], ['object', '对象'], ['source', '知识溯源']] as const" :key="value"
-            type="button" :aria-pressed="pane === value" @click="pane = value">{{ label }}</button>
+            type="button" :data-pane="value" :aria-pressed="pane === value" @click="pane = value">{{ label }}</button>
         </div>
-        <section v-if="pane === 'step'" class="demo-stack">
+        <section v-if="pane === 'step'" class="demo-stack demo-inspector-pane" data-pane="step">
           <template v-if="!analysisReady">
             <h3>{{ preparing ? '准备本次运行' : '异常查询' }}</h3>
             <p>保存战场和主题后提交查询，再从分析栏勾选返回的异常开始目标判性。</p>
@@ -441,11 +448,11 @@ async function exportReport() {
           </ul>
           <button class="demo-primary" type="button" :disabled="!canRun" @click="execute">{{ outputs.length ? '重新执行' :
             active.action }}</button>
-          <button v-for="item in outputs" :key="item.ref" type="button" class="demo-text-btn"
-            @click="focus(item.ref)">{{ item.name }} →</button>
+          <button v-for="item in outputs" :key="item.ref" type="button" class="demo-text-btn demo-output"
+            :data-kind="demoStages[item.stage]?.id" @click="focus(item.ref)">{{ item.name }} →</button>
           </template>
         </section>
-        <section v-else-if="pane === 'object'" class="demo-stack">
+        <section v-else-if="pane === 'object'" class="demo-stack demo-inspector-pane" data-pane="object">
           <template v-if="contextFocused && battlefield">
             <h3>{{ battlefield.name || '未命名战场' }}</h3>
             <dl>
@@ -467,7 +474,9 @@ async function exportReport() {
             </template>
           </template>
           <template v-else-if="object">
-            <small class="demo-muted">{{ object.ref }} · {{ object.stale ? '历史版本' : object.status }}</small>
+            <small class="demo-muted demo-kind" :data-kind="object.stale ? 'history' : demoStages[object.stage]?.id">
+              {{ object.ref }} · {{ object.stale ? '历史版本' : object.status }}
+            </small>
             <h3>{{ object.name }}</h3>
             <p>{{ object.summary }}</p>
             <dl>
@@ -495,7 +504,7 @@ async function exportReport() {
             </details>
           </template>
           <template v-else-if="anomaly">
-            <small class="demo-muted">{{ anomaly.id }} · {{ anomaly.type }}</small>
+            <small class="demo-muted demo-kind" data-kind="anomaly">{{ anomaly.id }} · {{ anomaly.type }}</small>
             <h3>{{ anomaly.name }}</h3>
             <p>{{ anomaly.summary }}</p>
             <dl>
@@ -515,14 +524,14 @@ async function exportReport() {
           </template>
           <p v-else class="demo-muted">请选择一个异常或步骤产物</p>
         </section>
-        <section v-else class="demo-stack">
+        <section v-else class="demo-stack demo-inspector-pane" data-pane="source">
           <h3>知识溯源</h3>
           <dl v-if="snapshot">
             <dt>查询快照</dt><dd>{{ snapshot.id }}</dd>
             <dt>战场／主题</dt><dd>{{ snapshot.battlefield.name }}／{{ snapshot.topic.name }}</dd>
             <dt>数据集</dt><dd>{{ snapshot.datasetVersion }}</dd>
             <dt>查询时间</dt><dd>{{ snapshot.submittedAt }}</dd>
-            <dt>有效时段</dt><dd>{{ snapshot.window.start }} 至 {{ snapshot.window.end }}</dd>
+            <dt>有效时段</dt><dd><CloudMapTimeRange :start="snapshot.window.start" :end="snapshot.window.end" /></dd>
             <dt>战场条件</dt><dd>{{ [...snapshot.battlefield.focusAreas, ...snapshot.battlefield.keywords].join('、') || '全部' }}</dd>
             <dt>主题条件</dt><dd>{{ [...snapshot.topic.focusAreas, ...snapshot.topic.keywords].join('、') || '全部' }}</dd>
           </dl>
@@ -585,11 +594,13 @@ async function exportReport() {
 .cloudmap-workspace { overflow: hidden; }
 .demo-preparation-bar { display: flex; align-items: center; gap: 8px; flex: none; }
 .demo-preparation-bar > span { color: var(--color-text-secondary); }
-.demo-context-card, .demo-context-label, .demo-query-state { display: grid; align-content: start; gap: 7px; }
-.demo-context-label select { min-width: 0; width: 100%; color: var(--color-text-primary); background: var(--color-surface-muted); border: 1px solid var(--color-border); padding: 5px; }
+.demo-context-card, .demo-query-state { display: grid; align-content: start; gap: 7px; }
+.demo-context-card select { min-width: 0; width: 100%; color: var(--color-text-primary); background: var(--color-surface-muted); border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 5px; text-overflow: ellipsis; }
 .demo-context-card { padding-block-end: 8px; border-bottom: 1px solid var(--color-border); overflow-wrap: anywhere; }
 .demo-context-card small { color: var(--color-text-secondary); }
 .demo-context-card button[aria-pressed="true"] { border-color: var(--color-primary); }
+.demo-topic-button { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 6px; }
+.demo-topic-button small { white-space: nowrap; }
 .demo-query-state { padding: 14px; }
 .demo-query-state button { justify-self: start; }
 .cloudmap-demo {
@@ -950,6 +961,198 @@ button.demo-basket-card {
 
 .demo-dialog::backdrop {
   background: #0b132785;
+}
+
+[data-theme="dark-navy"] .cloudmap-demo {
+  --demo-kind-color: var(--color-accent);
+  color: var(--color-text-primary);
+  accent-color: var(--color-primary);
+}
+
+[data-theme="dark-navy"] .cloudmap-demo [data-kind="anomaly"] {
+  --demo-kind-color: var(--color-warning);
+}
+
+[data-theme="dark-navy"] .cloudmap-demo [data-kind="history"] {
+  --demo-kind-color: var(--color-text-muted);
+}
+
+[data-theme="dark-navy"] .cloudmap-demo :is([data-kind="plan-analysis"], [data-kind="converge"]) {
+  --demo-kind-color: var(--color-analysis);
+}
+
+[data-theme="dark-navy"] .cloudmap-demo [data-kind="blue"] {
+  --demo-kind-color: var(--color-primary);
+}
+
+[data-theme="dark-navy"] .cloudmap-demo [data-kind="red"] {
+  --demo-kind-color: var(--color-danger);
+}
+
+[data-theme="dark-navy"] .cloudmap-demo [data-kind="assessment"] {
+  --demo-kind-color: var(--color-success);
+}
+
+[data-theme="dark-navy"] .demo-header h2,
+[data-theme="dark-navy"] .demo-panel h3 {
+  color: var(--color-text-title);
+}
+
+[data-theme="dark-navy"] .demo-basket {
+  background: var(--color-surface-muted);
+}
+
+[data-theme="dark-navy"] .demo-context-card--battlefield {
+  --demo-context-color: var(--color-primary);
+}
+
+[data-theme="dark-navy"] .demo-context-card--topic {
+  --demo-context-color: var(--color-analysis);
+}
+
+[data-theme="dark-navy"] .demo-context-card {
+  flex-shrink: 0;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--demo-context-color) 45%, var(--color-border));
+  border-inline-start: 3px solid var(--demo-context-color);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--demo-context-color) 9%, var(--color-surface-inset));
+}
+
+[data-theme="dark-navy"] .demo-context-card h4 {
+  color: color-mix(in srgb, var(--demo-context-color) 55%, var(--color-text-title));
+}
+
+[data-theme="dark-navy"] .cloudmap-demo .demo-context-card .demo-text-btn {
+  padding: 5px 6px;
+  font-size: 12px;
+}
+
+[data-theme="dark-navy"] .cloudmap-demo .demo-context-card .demo-topic-button[aria-pressed="true"] {
+  border-color: var(--demo-context-color);
+  background: color-mix(in srgb, var(--demo-context-color) 23%, var(--color-surface-inset));
+}
+
+[data-theme="dark-navy"] .demo-context-card .demo-topic-button[aria-pressed="true"] small {
+  color: color-mix(in srgb, var(--demo-context-color) 40%, var(--color-text-title));
+}
+
+[data-theme="dark-navy"] .demo-inspector,
+[data-theme="dark-navy"] .demo-graph-head,
+[data-theme="dark-navy"] .demo-graph-card {
+  background: var(--color-surface-raised);
+}
+
+[data-theme="dark-navy"] .demo-graph-scroll {
+  background-color: var(--graph-canvas-bg);
+  background-image: radial-gradient(var(--color-border-subtle) 0.75px, transparent 0.75px);
+}
+
+[data-theme="dark-navy"] .demo-column-label {
+  color: var(--color-accent);
+}
+
+[data-theme="dark-navy"] .demo-edges path {
+  stroke: var(--graph-edge-stroke);
+}
+
+[data-theme="dark-navy"] .demo-edges path.related {
+  stroke: var(--color-accent);
+}
+
+[data-theme="dark-navy"] .cloudmap-demo button:not(.demo-primary):is(.active, [aria-pressed="true"]),
+[data-theme="dark-navy"] .demo-basket-card.active {
+  background: var(--color-surface-active);
+  border-color: var(--color-primary);
+  color: var(--color-text-primary);
+}
+
+[data-theme="dark-navy"] .demo-basket-card:not(.active) {
+  background: var(--color-surface-inset);
+}
+
+[data-theme="dark-navy"] .demo-inspector [data-pane="step"] {
+  --demo-pane-color: var(--color-primary);
+}
+
+[data-theme="dark-navy"] .demo-inspector [data-pane="object"] {
+  --demo-pane-color: var(--color-accent);
+}
+
+[data-theme="dark-navy"] .demo-inspector [data-pane="source"] {
+  --demo-pane-color: var(--color-analysis);
+}
+
+[data-theme="dark-navy"] .demo-inspector-switch {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+[data-theme="dark-navy"] .demo-inspector-switch button {
+  min-height: 36px;
+  min-width: 0;
+  padding: 6px 2px;
+  background: color-mix(in srgb, var(--demo-pane-color) 13%, var(--color-surface-inset));
+  border-color: color-mix(in srgb, var(--demo-pane-color) 42%, var(--color-border));
+  box-shadow: inset 0 2px var(--demo-pane-color);
+  color: color-mix(in srgb, var(--demo-pane-color) 55%, var(--color-text-primary));
+  font-weight: 650;
+}
+
+[data-theme="dark-navy"] .cloudmap-demo .demo-inspector-switch button:is(:hover, [aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--demo-pane-color) 29%, var(--color-surface-inset));
+  border-color: var(--demo-pane-color);
+  color: var(--color-text-title);
+}
+
+[data-theme="dark-navy"] .demo-inspector-pane {
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--demo-pane-color) 48%, var(--color-border));
+  border-inline-start: 3px solid var(--demo-pane-color);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--demo-pane-color) 7%, var(--color-surface-inset));
+}
+
+[data-theme="dark-navy"] .cloudmap-demo :is(.demo-graph-card, .demo-basket-card, .demo-output) {
+  border-inline-start-width: 1px;
+  box-shadow: inset 3px 0 var(--demo-kind-color);
+}
+
+[data-theme="dark-navy"] .cloudmap-demo :is(.demo-graph-card, .demo-basket-card, .demo-output):not(.active):hover {
+  background: var(--color-surface-hover);
+}
+
+[data-theme="dark-navy"] .cloudmap-demo :is(.demo-graph-card, .demo-basket-card) small,
+[data-theme="dark-navy"] .cloudmap-demo .demo-kind {
+  color: color-mix(in srgb, var(--demo-kind-color) 75%, var(--color-text-primary));
+}
+
+[data-theme="dark-navy"] .demo-steps button:not(:disabled) span {
+  border-color: var(--demo-kind-color);
+  color: color-mix(in srgb, var(--demo-kind-color) 75%, var(--color-text-primary));
+}
+
+[data-theme="dark-navy"] .cloudmap-demo .demo-primary,
+[data-theme="dark-navy"] .demo-steps button.active span {
+  color: var(--color-text-inverse);
+}
+
+[data-theme="dark-navy"] .demo-steps button.active span {
+  background: var(--demo-kind-color);
+  border-color: var(--demo-kind-color);
+}
+
+[data-theme="dark-navy"] .cloudmap-demo .demo-primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+[data-theme="dark-navy"] .cloudmap-demo :is(button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+}
+
+[data-theme="dark-navy"] .demo-dialog {
+  background: var(--color-surface-overlay);
+  border-color: var(--color-border-strong);
 }
 
 .demo-dialog header {
