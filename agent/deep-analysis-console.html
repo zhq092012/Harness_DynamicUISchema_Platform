@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>深度分析 · 新前端联调控制台</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --panel2: #1c2330; --line: #2b3444;
+    --fg: #e6edf3; --muted: #8b98a9; --accent: #4aa8ff; --ok: #3fb950;
+    --warn: #d29922; --err: #f85149; --purple: #a371f7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 13px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  header { padding: 14px 20px; border-bottom: 1px solid var(--line);
+           background: var(--panel); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line);
+         padding: 2px 8px; border-radius: 10px; }
+  .grow { flex: 1; }
+  input, select, button { font: inherit; color: var(--fg); background: var(--panel2);
+         border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; outline: none; }
+  input:focus, select:focus { border-color: var(--accent); }
+  button { cursor: pointer; transition: .15s; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: #1b4d80; border-color: #2f6fb5; }
+  button.danger { border-color: #7a3535; }
+  .wrap { display: grid; grid-template-columns: 330px 1fr; gap: 14px; padding: 14px; height: calc(100vh - 60px); }
+  .col { min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+          padding: 12px; overflow: auto; }
+  .card h2 { font-size: 12px; color: var(--muted); font-weight: 600; margin: 0 0 10px;
+             letter-spacing: .5px; text-transform: uppercase; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row > input { flex: 1; min-width: 120px; }
+  .hint { color: var(--muted); font-size: 11px; margin-top: 8px; line-height: 1.7; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 10px;
+           background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
+  .badge.ok { color: var(--ok); border-color: #2a5a35; }
+  .badge.err { color: var(--err); border-color: #6b3030; }
+  .badge.run { color: var(--accent); border-color: #2b5a86; }
+  .steps { display: flex; flex-direction: column; gap: 3px; }
+  .step { display: flex; align-items: center; gap: 8px; padding: 5px 8px;
+          border-radius: 5px; border: 1px solid transparent; font-size: 12px; }
+  .step .n { color: var(--muted); width: 20px; text-align: right; font-variant-numeric: tabular-nums; }
+  .step .nm { flex: 1; }
+  .step .meta { color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+  .step .dot { width: 7px; height: 7px; border-radius: 50%; background: #3a4557; flex: none; }
+  .step.done .dot { background: var(--ok); }
+  .step.partial .dot { background: var(--warn); }
+  .step.running .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .step.cur { border-color: var(--line); background: var(--panel2); }
+  .progress { height: 4px; background: var(--panel2); border-radius: 3px; overflow: hidden; margin: 10px 0; }
+  .progress > i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+  .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+  .tabs button { padding: 4px 12px; font-size: 12px; }
+  .tabs button.on { background: #1b4d80; border-color: #2f6fb5; }
+  .pane { display: none; flex: 1; min-height: 0; }
+  .pane.on { display: flex; flex-direction: column; min-height: 0; }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 11px/1.6 "Consolas", "Courier New", monospace; }
+  .log { flex: 1; overflow: auto; font: 11px/1.55 "Consolas", "Courier New", monospace; }
+  .log div { padding: 2px 0; border-bottom: 1px solid #1c2330; }
+  .log .t { color: var(--purple); display: inline-block; min-width: 100px; }
+  .log .k { color: var(--muted); }
+  .log .e { color: var(--err); }
+  .call { border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-bottom: 8px; }
+  .call .hd { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+  .call .key { color: var(--accent); font-family: Consolas, monospace; font-size: 11px; }
+  .call pre { max-height: 220px; overflow: auto; color: #c9d5e2; }
+  .deliv { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .deliv .card { max-height: 260px; }
+  .deliv h3 { font-size: 12px; margin: 0 0 8px; color: var(--accent); }
+  .kv { color: var(--muted); font-size: 11px; }
+  .scroll { overflow: auto; flex: 1; min-height: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>深度分析 · 新前端联调控制台</h1>
+  <span class="tag">仅换前端页面 · 后端框架与能力不变</span>
+  <span class="grow"></span>
+  <label class="kv">后端地址</label>
+  <input id="baseUrl" style="width:230px" placeholder="http://127.0.0.1:18080" />
+  <button id="btnConnect">连接自检</button>
+  <span id="connBadge" class="badge">未连接</span>
+</header>
+
+<div class="wrap">
+  <div class="col">
+    <div class="card">
+      <h2>批次</h2>
+      <div class="row">
+        <select id="presetSel" style="flex:1"><option value="">预设案例...</option></select>
+        <button id="btnPreset" title="用预设异常创建批次">建批次</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <select id="runSel" style="flex:1"><option value="">历史批次...</option></select>
+        <button id="btnLoad" title="载入已有批次状态">载入</button>
+      </div>
+      <div class="hint">
+        联调握手：连接自检会调用 <code>GET /api/deep-analysis/bootstrap</code>，
+        一次拿到预设、15 步定义、历史批次与协议契约。
+      </div>
+    </div>
+
+    <div class="card" style="flex:1">
+      <h2>步骤条（15 步 / 97 调用）</h2>
+      <div id="runInfo" class="kv">尚未创建批次</div>
+      <div class="progress"><i id="bar"></i></div>
+      <div id="stepRail" class="steps"></div>
+    </div>
+
+    <div class="card">
+      <h2>控制</h2>
+      <div class="row">
+        <button id="btnNext" class="primary" disabled>下一步</button>
+        <button id="btnAuto" disabled>自动跑完全流程</button>
+        <button id="btnStop" class="danger" disabled>停止自动</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnRetry" disabled>重试当前步</button>
+        <button id="btnResult" disabled>取结果</button>
+        <button id="btnOutputs" disabled>取产出</button>
+      </div>
+      <div class="hint">
+        手动 = 每次只推进 1 步并等你确认；自动 = 按 15 步顺序跑完。<br />
+        两者可混用，共用同一 run_id、同一份落库产出，支持断点续跑。
+      </div>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="card" style="flex:1; display:flex; flex-direction:column; min-height:0">
+      <div class="tabs">
+        <button class="on" data-pane="pEvents">事件流</button>
+        <button data-pane="pCalls">Agent 产出</button>
+        <button data-pane="pResult">结果 JSON</button>
+      </div>
+
+      <div id="pEvents" class="pane on">
+        <div class="row" style="margin:8px 0">
+          <span id="evtCount" class="kv">0 条事件</span>
+          <span class="grow"></span>
+          <button id="btnClear">清空</button>
+        </div>
+        <div id="log" class="log"></div>
+      </div>
+
+      <div id="pCalls" class="pane">
+        <div class="scroll" id="calls" style="padding-top:8px"></div>
+      </div>
+
+      <div id="pResult" class="pane">
+        <div class="scroll" style="padding-top:8px"><pre id="resultJson">（点击「取结果」查看）</pre></div>
+      </div>
+    </div>
+
+    <div class="deliv">
+      <div class="card"><h3>蓝方方案</h3><pre id="blue">—</pre></div>
+      <div class="card"><h3>红方方案</h3><pre id="red">—</pre></div>
+      <div class="card"><h3>评估方案</h3><pre id="assess">—</pre></div>
+    </div>
+  </div>
+</div>
+
+<!-- 同源时直接引用；跨域新页面由 ensureSDK() 按配置的后端地址动态加载 -->
+<script src="/deep-analysis-sdk.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const LS_KEY = 'deep_analysis_base_url';
+
+let client = null;
+let vm = null;
+let RUN_ID = '';
+let STEPS = [];
+let BUSY = false;
+let AUTO = false;
+
+function setBadge(text, cls) {
+  const b = $('connBadge');
+  b.textContent = text;
+  b.className = 'badge' + (cls ? ' ' + cls : '');
+}
+function log(ev) {
+  const box = $('log');
+  const d = document.createElement('div');
+  const extra = ev.key || ev.step_id || ev.run_id || ev.error || '';
+  d.innerHTML = '<span class="t">' + esc(ev.type || 'event') + '</span>' +
+                '<span class="' + (ev.type === 'step_error' ? 'e' : 'k') + '">' + esc(String(extra).slice(0, 160)) + '</span>';
+  box.appendChild(d);
+  box.scrollTop = box.scrollHeight;
+  $('evtCount').textContent = vm.state.events.length + ' 条事件';
+}
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function short(t, n) { t = String(t || ''); return t.length > n ? t.slice(0, n) + ' …' : t; }
+
+function renderSteps() {
+  const rail = $('stepRail');
+  const list = vm ? vm.state.steps : STEPS;
+  rail.innerHTML = '';
+  list.forEach((s, i) => {
+    const d = document.createElement('div');
+    d.className = 'step ' + (s.status || 'pending') + (s.step_id === (vm && vm.state.currentStep) && s.status !== 'done' ? ' cur' : '');
+    d.innerHTML = '<span class="dot"></span><span class="n">' + (i + 1) + '</span>' +
+      '<span class="nm">' + esc(s.name || s.step_id) + '</span>' +
+      '<span class="meta">' + (s.calls || 0) + '调' + (s.parallel > 1 ? ' ∥' + s.parallel : '') + '</span>';
+    rail.appendChild(d);
+  });
+  const st = vm.state;
+  $('bar').style.width = (st.progress * 100).toFixed(1) + '%';
+  $('runInfo').textContent = RUN_ID
+    ? RUN_ID + ' · ' + st.status + ' · ' + st.doneCalls + '/' + st.totalCalls + ' 调用 · 当前 ' + (st.currentStep || '—')
+    : '尚未创建批次';
+}
+
+function renderCalls() {
+  const box = $('calls');
+  const keys = Object.keys(vm.state.calls);
+  if (!keys.length) { box.innerHTML = '<div class="kv">暂无 agent 产出</div>'; return; }
+  box.innerHTML = '';
+  keys.slice().reverse().forEach(k => {
+    const c = vm.state.calls[k];
+    const d = document.createElement('div');
+    d.className = 'call';
+    d.innerHTML = '<div class="hd"><span class="key">' + esc(k) + '</span>' +
+      '<span class="badge ' + (c.status === 'done' ? 'ok' : (c.status === 'running' ? 'run' : 'err')) + '">' + esc(c.status || '') + '</span>' +
+      '<span class="kv">' + esc(c.code || '') + '</span><span class="grow"></span>' +
+      '<span class="kv">' + (c.elapsed ? Number(c.elapsed).toFixed(1) + 's' : '') + '</span></div>' +
+      '<pre>' + esc(short(c.answer || c.error || '', 1400)) + '</pre>';
+    box.appendChild(d);
+  });
+}
+
+function syncButtons() {
+  const has = !!RUN_ID;
+  $('btnNext').disabled = !has || BUSY || AUTO;
+  $('btnAuto').disabled = !has || BUSY;
+  $('btnStop').disabled = !has || !AUTO;
+  $('btnRetry').disabled = !has || BUSY;
+  $('btnResult').disabled = !has;
+  $('btnOutputs').disabled = !has;
+  $('btnAuto').textContent = AUTO ? '自动运行中…' : '自动跑完全流程';
+  if (has && vm.state.currentStep) {
+    const idx = STEPS.findIndex(s => s.step_id === vm.state.currentStep);
+    $('btnNext').textContent = '下一步 ' + (idx + 1) + '/15 · ' + (STEPS[idx] ? STEPS[idx].name : vm.state.currentStep);
+  } else { $('btnNext').textContent = '下一步'; }
+}
+
+/** 跨域新页面：同源 script 加载不到 SDK 时，按配置的后端地址动态补载 */
+async function ensureSDK() {
+  if (globalThis.DeepAnalysisSDK) return;
+  const base = ($('baseUrl').value.trim() || location.origin).replace(/\/+$/, '');
+  await new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = base + '/deep-analysis-sdk.js';
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('SDK 加载失败: ' + s.src));
+    document.head.appendChild(s);
+  });
+}
+
+async function connect() {
+  setBadge('握手中…', '');
+  try {
+    await ensureSDK();
+    const base = $('baseUrl').value.trim() || location.origin;
+    localStorage.setItem(LS_KEY, base);
+    // 所有请求统一走配置的 baseUrl；SDK 只是协议适配层，不含后端能力
+    client = DeepAnalysisSDK.createClient({ baseUrl: base, onEvent: log });
+    const boot = await client.bootstrap();
+    STEPS = boot.steps || [];
+    vm = DeepAnalysisSDK.createViewModel({
+      steps: STEPS,
+      totalCalls: (boot.contract && boot.contract.total_calls) || 97
+    });
+    vm.subscribe(() => { renderSteps(); renderCalls(); syncButtons(); });
+    const ps = boot.presets || [];
+    $('presetSel').innerHTML = '<option value="">预设案例…</option>' +
+      ps.map(p => '<option value="' + esc(p.id) + '">' + esc(p.case_name) + '（' + p.count + '条）</option>').join('');
+    const rs = boot.runs || [];
+    $('runSel').innerHTML = '<option value="">历史批次…</option>' +
+      rs.map(r => '<option value="' + esc(r.run_id) + '">' + esc(r.case_name) + ' · ' + r.done_calls + '/' + r.total_calls + '</option>').join('');
+    const llm = boot.health && boot.health.llm_connected;
+    setBadge('已连接 · ' + (boot.health && boot.health.model) + (llm && llm.ok ? ' · 模型可用' : ' · 模型待查'), 'ok');
+    renderSteps(); syncButtons();
+  } catch (e) {
+    setBadge('连接失败', 'err');
+    const box = $('log');
+    const d = document.createElement('div');
+    d.innerHTML = '<span class="t">connect_error</span><span class="e">' + esc(e.message) + '</span>';
+    box.appendChild(d);
+  }
+}
+
+async function refresh() {
+  if (!RUN_ID) return;
+  const st = await client.getRun(RUN_ID);
+  vm.hydrate(st);
+}
+
+async function createFromPreset() {
+  const id = $('presetSel').value;
+  if (!id) { alert('请先选择预设案例'); return; }
+  try {
+    const run = await client.createRunFromPreset(id);
+    RUN_ID = run.run_id;
+    vm.reset(); vm.state.runId = RUN_ID; vm.hydrate(run);
+    $('runSel').innerHTML += '<option value="' + esc(RUN_ID) + '">' + esc(run.case_name) + '（新建）</option>';
+    $('runSel').value = RUN_ID;
+    syncButtons();
+  } catch (e) { log({ type: 'create_error', error: e.message }); }
+}
+
+async function loadRun() {
+  const id = $('runSel').value;
+  if (!id) return;
+  RUN_ID = id;
+  vm.reset(); vm.state.runId = id;
+  await refresh();
+  try {
+    const r = await client.getResult(id);
+    vm.hydrateResult(r);
+    showResult(r);
+  } catch (e) { /* 结果可能尚未生成 */ }
+  syncButtons();
+}
+
+async function nextStep() {
+  if (!RUN_ID || BUSY) return;
+  BUSY = true; syncButtons();
+  try {
+    const r = await client.nextStep(RUN_ID, { viewModel: vm });
+    await refresh();
+    if (r.step_status === 'partial') {
+      log({ type: 'hint', error: '该步部分失败，可点击「重试当前步」只补跑失败 key' });
+    }
+  } catch (e) { log({ type: 'step_error', error: e.message }); }
+  finally { BUSY = false; syncButtons(); }
+}
+
+async function retryStep() {
+  if (!RUN_ID || BUSY) return;
+  const sid = vm.state.currentStep;
+  if (!sid) return;
+  BUSY = true; syncButtons();
+  try { await client.retryStep(RUN_ID, sid, { viewModel: vm }); await refresh(); }
+  catch (e) { log({ type: 'step_error', error: e.message }); }
+  finally { BUSY = false; syncButtons(); }
+}
+
+async function runAuto() {
+  if (!RUN_ID || BUSY) return;
+  BUSY = true; AUTO = true; syncButtons();
+  try {
+    await client.runAll(RUN_ID, { viewModel: vm });
+    await refresh();
+    await showResult(await client.getResult(RUN_ID));
+  } catch (e) { log({ type: 'step_error', error: e.message }); }
+  finally { AUTO = false; BUSY = false; syncButtons(); }
+}
+
+async function stopAuto() {
+  if (!RUN_ID) return;
+  try { await client.cancel(RUN_ID); log({ type: 'cancel_requested', run_id: RUN_ID }); }
+  catch (e) { log({ type: 'step_error', error: e.message }); }
+}
+
+function showResult(r) {
+  $('resultJson').textContent = JSON.stringify(r, null, 2);
+  const d = r.deliverables || {};
+  $('blue').textContent = short(d.blue_plan, 3000) || '—';
+  $('red').textContent = short(d.red_plan, 3000) || '—';
+  $('assess').textContent = d.assessment
+    ? short(JSON.stringify(d.assessment, null, 2), 3000) : '—';
+}
+
+async function takeResult() {
+  try { const r = await client.getResult(RUN_ID); vm.hydrateResult(r); showResult(r); }
+  catch (e) { log({ type: 'step_error', error: e.message }); }
+}
+async function takeOutputs() {
+  try {
+    const o = await client.getOutputs(RUN_ID, '');
+    Object.keys(o.outputs || {}).forEach(k => {
+      vm.state.outputs[k] = o.outputs[k];
+      if (!vm.state.calls[k]) { vm.state.calls[k] = { key: k, status: 'done', answer: o.outputs[k] }; }
+    });
+    renderCalls();
+    log({ type: 'outputs', run_id: RUN_ID, error: (o.count || 0) + ' 个产出 key' });
+  } catch (e) { log({ type: 'step_error', error: e.message }); }
+}
+
+$('baseUrl').value = localStorage.getItem(LS_KEY) || location.origin;
+$('btnConnect').onclick = connect;
+$('btnPreset').onclick = createFromPreset;
+$('btnLoad').onclick = loadRun;
+$('btnNext').onclick = nextStep;
+$('btnAuto').onclick = runAuto;
+$('btnStop').onclick = stopAuto;
+$('btnRetry').onclick = retryStep;
+$('btnResult').onclick = takeResult;
+$('btnOutputs').onclick = takeOutputs;
+$('btnClear').onclick = () => { $('log').innerHTML = ''; if (vm) vm.state.events = []; $('evtCount').textContent = '0 条事件'; };
+document.querySelectorAll('.tabs button').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('.tabs button').forEach(x => x.classList.remove('on'));
+    document.querySelectorAll('.pane').forEach(x => x.classList.remove('on'));
+    b.classList.add('on'); $(b.dataset.pane).classList.add('on');
+  };
+});
+
+// 页面启动只做握手自检，不触发任何真实流程
+connect();
+</script>
+</body>
+</html>

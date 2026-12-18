@@ -3,8 +3,10 @@ import test from "node:test";
 import { setDemoBatch, runDemoStage, selectDemoArtifact } from "../src/cloudmap/cloudMapDemo";
 import { buildDemoDocument } from "../src/cloudmap/cloudMapDemoDocuments";
 import { packCloudMapDemoDocx } from "../src/cloudmap/exportCloudMapDemoDocx";
+import { floodInputIds, useCloudMapFloodRuns } from "../src/cloudmap/cloudMapFloodRun";
 import {
-  addDemoTopic, executeDemoQuery, loadDemoBattlefield, prepareDemoQuery, restoreDemoPreparation, splitDemoTags, validDemoBounds,
+  addDemoTopic, executeDemoQuery, loadDemoBattlefield, loadFloodBattlefield, prepareDemoQuery, restoreDemoPreparation,
+  splitDemoTags, validDemoBounds,
 } from "../src/cloudmap/cloudMapDemoPreparation";
 
 function example() {
@@ -13,6 +15,65 @@ function example() {
   loadDemoBattlefield(area);
   return { store, area, buoy: area.topics[0], survey: area.topics[1] };
 }
+
+test("洪涝主题独立运行，暂停在阶段边界，刷新恢复后可重试并完成报告", async () => {
+  const store = restoreDemoPreparation(null, null);
+  const area = store.battlefields[0];
+  loadFloodBattlefield(area);
+  const noMatch = addDemoTopic(area)!;
+  Object.assign(noMatch, { name: "无数据", purpose: "验证空结果", keywords: ["不匹配"] });
+  const snapshots = area.topics.map((topic) => prepareDemoQuery(store, area, topic.id).run.snapshot);
+  const [road, shelter, empty] = snapshots;
+  await Promise.all(snapshots.map((snapshot) => executeDemoQuery(snapshot)));
+  assert.deepEqual(road.anomalyIds, ["FLOOD-ROAD-01"]);
+  assert.deepEqual(shelter.anomalyIds, ["FLOOD-SHELTER-01"]);
+  assert.equal(empty.status, "empty");
+  assert.deepEqual(floodInputIds(road, shelter.anomalyIds), []);
+
+  let saved: string | null = null;
+  let finishStage!: () => void;
+  const save = (value: string) => { saved = value; };
+  const controller = useCloudMapFloodRuns(saved, save, () => new Promise<void>((resolve) => { finishStage = resolve; }));
+  assert.equal(controller.start(empty, road.anomalyIds, false), undefined);
+  assert.equal(controller.start(road, [], false), undefined);
+  const selected = [...road.anomalyIds];
+  const run = controller.start(road, selected, true)!;
+  selected.pop();
+  assert.deepEqual(run.observationIds, road.anomalyIds);
+  assert.equal(controller.start(road, road.anomalyIds, false)?.id, run.id);
+
+  const advancing = controller.advance(run.id, "auto");
+  await controller.advance(run.id, "manual");
+  const other = controller.start(shelter, shelter.anomalyIds, false)!;
+  assert.notEqual(other.id, run.id);
+  assert.equal(controller.current(shelter)?.id, other.id);
+  controller.stop(run.id);
+  assert.equal(controller.playback[run.id]?.mode, "stopping");
+  assert.equal(run.outputs.length, 0);
+  finishStage();
+  await advancing;
+  assert.deepEqual(run.outputs.map(({ stage }) => stage), ["impact"]);
+  assert.equal(run.events.at(-1)?.type, "run_paused");
+  assert.equal(other.outputs.length, 0);
+
+  const resumed = useCloudMapFloodRuns(saved, save, () => Promise.resolve());
+  const restored = resumed.current(road)!;
+  assert.equal(restored.id, run.id);
+  assert.equal(restored.querySnapshotId, road.id);
+  assert.deepEqual(restored.observationIds, road.anomalyIds);
+  assert.equal(resumed.current(shelter)?.id, other.id);
+  assert.equal(resumed.playback[run.id], undefined);
+  await resumed.advance(run.id, "manual");
+  assert.equal(restored.failure?.stage, "resources");
+  assert.deepEqual(restored.outputs, run.outputs);
+  assert.equal(restored.events.some(({ type }) => type === "run_done"), false);
+  await resumed.advance(run.id, "manual");
+  assert.equal(restored.failure, null);
+  await resumed.advance(run.id, "auto");
+  assert.deepEqual(restored.outputs.map(({ stage }) => stage), ["impact", "resources", "review"]);
+  assert.equal(restored.events.at(-1)?.type, "run_done");
+  assert.ok(restored.outputs.every(({ entries }) => entries[0].observationId === road.anomalyIds[0]));
+});
 
 test("主题共享锁定的战场时间，但各自查询、勾选、执行和恢复", async () => {
   const { store, area, buoy, survey } = example();

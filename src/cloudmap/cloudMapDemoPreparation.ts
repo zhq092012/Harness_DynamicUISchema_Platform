@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { createDemoSession, demoAnomalies, demoSessionSchema, restoreDemoSession } from "@/cloudmap/cloudMapDemo";
+import { floodBounds, floodDatasetVersion, floodObservations, floodWindow } from "@/cloudmap/cloudMapFloodFixtures";
 
 export const defaultFocusAreas = ["态势变化", "异常征候", "设施与装备动态", "通航与港口动态", "情报汇总"];
 export const topicTypes = ["例行观察", "异常复核", "专题汇总", "其他"] as const;
@@ -23,6 +24,7 @@ const topic = z.strictObject({
 });
 const battlefield = z.strictObject({
   id: z.string(), name: z.string(), bounds: bbox, focusAreas: tags, keywords: tags,
+  scenario: z.literal("flood").optional(),
   timeRange: z.strictObject({ mode: z.enum(["absolute", "recent"]), start: z.string(), end: z.string(), recent: draftDuration }),
   topics: z.array(topic), selectedTopicId: z.string().nullable(),
   locked: z.strictObject({ at: z.iso.datetime(), window: interval }).nullable(),
@@ -79,6 +81,7 @@ export function addDemoTopic(area: DemoBattlefield): DemoTopic | undefined {
 
 export function loadDemoBattlefield(area: DemoBattlefield) {
   if (area.locked) return;
+  delete area.scenario;
   const example = createBattlefield();
   Object.assign(area, example, { id: area.id, name: "北大西洋历史观测演示",
     bounds: { west: -33.5, south: 29.3, east: -32, north: 30.5 },
@@ -89,6 +92,19 @@ export function loadDemoBattlefield(area: DemoBattlefield) {
     type: "异常复核", focusAreas: ["异常征候"], keywords: ["浮标"] });
   Object.assign(addDemoTopic(area)!, { name: "外海测绘复核", purpose: "核验例行活动和登记记录",
     type: "专题汇总", focusAreas: ["通航与港口动态"], keywords: ["测绘"] });
+  area.selectedTopicId = area.topics[0].id;
+}
+
+export function loadFloodBattlefield(area: DemoBattlefield) {
+  if (area.locked) return;
+  const example = createBattlefield();
+  Object.assign(area, example, {
+    id: area.id, scenario: "flood", name: "青溪镇 · 虚构洪涝应急演练", bounds: { ...floodBounds },
+    timeRange: { ...example.timeRange, mode: "absolute", start: localInput(new Date(floodWindow.start)),
+      end: localInput(new Date(floodWindow.end)) },
+  });
+  Object.assign(addDemoTopic(area)!, { name: "道路积水复核", purpose: "复核模拟道路通行记录", keywords: ["道路"] });
+  Object.assign(addDemoTopic(area)!, { name: "安置点登记复核", purpose: "复核模拟安置容量", keywords: ["安置"] });
   area.selectedTopicId = area.topics[0].id;
 }
 
@@ -146,7 +162,8 @@ export function prepareDemoQuery(store: DemoPreparation, area: DemoBattlefield, 
     id: newId(), battlefieldId: area.id, topicId, submittedAt,
     battlefield: { ...area, selectedTopicId: topicId, locked },
     topic: selected, window: { start: new Date(observationStart).toISOString(), end: window.end },
-    question: anomalyQuestion, datasetVersion, status: "loading", anomalyIds: [], error: "", attempt: 1,
+    question: anomalyQuestion, datasetVersion: area.scenario === "flood" ? floodDatasetVersion : datasetVersion,
+    status: "loading", anomalyIds: [], error: "", attempt: 1,
   });
   area.locked = locked;
   area.selectedTopicId = topicId;
@@ -167,6 +184,15 @@ const matches = (filters: string[], values: string[]) => !filters.length
 export function matchDemoAnomalies(snapshot: DemoQuerySnapshot): string[] {
   const { battlefield: area, topic: theme, window } = snapshot;
   const bounds = areaSchema.parse(area.bounds);
+  if (snapshot.datasetVersion === floodDatasetVersion) {
+    return floodObservations.filter((item) => {
+      const [lon, lat] = item.coordinate;
+      return lon >= bounds.west && lon <= bounds.east && lat >= bounds.south && lat <= bounds.north
+        && item.observedAt.start <= window.end && item.observedAt.end >= window.start
+        && matches(area.focusAreas, [item.category]) && matches(theme.focusAreas, [item.category])
+        && matches(area.keywords, item.keywords) && matches(theme.keywords, item.keywords);
+    }).map((item) => item.id);
+  }
   return demoAnomalies.filter((item, index) => {
     const [lon, lat] = item.coordinate;
     const fixture = fixtureEdits[index];

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, watch } from "vue";
 import CloudMapDemoMap from "@/cloudmap/CloudMapDemoMap.vue";
 import CloudMapDemoPreparation from "@/cloudmap/CloudMapDemoPreparation.vue";
+import CloudMapFloodRunPanel from "@/cloudmap/CloudMapFloodRunPanel.vue";
 import CloudMapTimeRange from "@/cloudmap/CloudMapTimeRange.vue";
 import ReportRenderer from "@/runtime/ReportRenderer.vue";
 import type { ReportDocument } from "@/schema/reportSchema";
@@ -10,10 +11,12 @@ import {
   runDemoStage, selectDemoArtifact, setDemoBatch, stageInputs, type DemoArtifact,
 } from "@/cloudmap/cloudMapDemo";
 import { buildDemoDocument } from "@/cloudmap/cloudMapDemoDocuments";
+import { floodInputIds, floodRunContract, floodRunStorageKey, useCloudMapFloodRuns } from "@/cloudmap/cloudMapFloodRun";
 import {
   createBattlefield, executeDemoQuery, prepareDemoQuery, restoreDemoPreparation, validDemoBounds, windowUnits,
 } from "@/cloudmap/cloudMapDemoPreparation";
 
+const CloudMapSdkCheck = defineAsyncComponent(() => import("@/cloudmap/CloudMapSdkCheck.vue"));
 const storageKey = "harness-component-demo:cloudmap-demo-v2";
 function readSavedSession(key: string) {
   try {
@@ -32,10 +35,16 @@ const legacy = computed(() => preparation.value.current === null ? preparation.v
 const emptySession = createDemoSession(0, []);
 const session = computed(() => currentRun.value?.analysis ?? legacy.value ?? emptySession);
 const snapshot = computed(() => currentRun.value?.snapshot);
+const isFlood = computed(() => battlefield.value?.scenario === "flood");
+const floodRuns = useCloudMapFloodRuns(readSavedSession(floodRunStorageKey),
+  (value) => localStorage.setItem(floodRunStorageKey, value));
+onUnmounted(floodRuns.dispose);
+const floodRun = computed(() => floodRuns.current(snapshot.value));
+const floodPlayback = computed(() => floodRun.value && floodRuns.playback[floodRun.value.id]);
 const candidateIds = computed(() => snapshot.value?.anomalyIds ?? (legacy.value ? demoAnomalies.map((item) => item.id) : []));
 const candidates = computed(() => demoEvidence(candidateIds.value));
 const stage = ref(0);
-const pane = ref<"step" | "object" | "source">("step");
+const pane = ref<"step" | "object" | "source" | "run" | "sdk">("step");
 const basketTab = ref<"current" | "pending" | "history">("current");
 const focused = ref("");
 const selectedRegion = ref<string | null>(null);
@@ -60,6 +69,7 @@ const mapArea = computed(() => {
 });
 const preparing = computed(() => Boolean(battlefield.value && (showPreparation.value || !currentRun.value)));
 const analysisReady = computed(() => Boolean((snapshot.value?.status === "success" || legacy.value) && !preparing.value));
+const floodInput = computed(() => floodInputIds(preparing.value ? undefined : snapshot.value, session.value.batch));
 
 watch(preparation, (value) => {
   try {
@@ -73,6 +83,7 @@ watch(preparation, (value) => {
 watch(session, (value) => {
   const index = demoStages.findIndex((_, step) => !activeArtifacts(value, step).length);
   changeStage(index < 0 ? 6 : index);
+  if (isFlood.value) pane.value = "run";
   focused.value = "";
   selectedRegion.value = null;
   contextFocused.value = false;
@@ -87,7 +98,7 @@ const highlightedIds = computed(() => [...new Set([...session.value.batch, ...ev
 const active = computed(() => demoStages[stage.value]);
 const inputs = computed(() => stageInputs(session.value, stage.value));
 const outputs = computed(() => activeArtifacts(session.value, stage.value));
-const canRun = computed(() => analysisReady.value && (stage.value === 0 ? session.value.batch.length > 0 : inputs.value.length > 0));
+const canRun = computed(() => !isFlood.value && analysisReady.value && (stage.value === 0 ? session.value.batch.length > 0 : inputs.value.length > 0));
 const history = computed(() => session.value.artifacts.filter((item) => item.stale).slice().reverse());
 const basketItems = computed(() => candidates.value.filter((item) => basketTab.value === "current"
   ? session.value.batch.includes(item.id) : !session.value.batch.includes(item.id)));
@@ -105,7 +116,7 @@ const rowHeight = 124;
 const graph = computed(() => {
   const batches = [
     candidates.value.filter((item) => session.value.batch.includes(item.id)),
-    ...demoStages.map((_, index) => activeArtifacts(session.value, index)),
+    ...(isFlood.value ? [] : demoStages.map((_, index) => activeArtifacts(session.value, index))),
   ];
   const nodes = batches.flatMap((items, column) => items.map((item, row) => ({
     id: "ref" in item ? item.ref : item.id,
@@ -127,7 +138,7 @@ const graph = computed(() => {
       }];
     });
   });
-  const visibleColumns = Math.max(stage.value + 2, ...nodes.map((item) => item.column + 1));
+  const visibleColumns = isFlood.value ? 1 : Math.max(stage.value + 2, ...nodes.map((item) => item.column + 1));
   return {
     nodes, edges, visibleColumns, width: visibleColumns * columnWidth,
     height: Math.max(1, ...batches.map((items) => items.length)) * rowHeight + 52
@@ -206,6 +217,7 @@ function selectBattlefield(id: string | null) {
   focused.value = "";
   selectedRegion.value = null;
   changeStage(stage.value);
+  if (isFlood.value) pane.value = "run";
 }
 
 function selectTopic(id: string) {
@@ -213,7 +225,8 @@ function selectTopic(id: string) {
   battlefield.value.selectedTopicId = id;
   showPreparation.value = false;
   preparationError.value = "";
-  void nextTick(inspectContext);
+  if (isFlood.value) pane.value = "run";
+  else void nextTick(inspectContext);
 }
 
 const topicStatus = (id: string) => {
@@ -221,6 +234,13 @@ const topicStatus = (id: string) => {
   if (match?.snapshot.status === "loading") return "查询中";
   if (match?.snapshot.status === "error") return "查询失败";
   if (match?.snapshot.status === "empty") return "无异常";
+  if (match?.snapshot.battlefield.scenario === "flood") {
+    const run = floodRuns.current(match.snapshot);
+    if (!run) return "待演示";
+    if (run.outputs.length === floodRunContract.stages.length) return "已完成";
+    if (run.failure) return "待重试";
+    return floodRuns.playback[run.id] ? "运行中" : "可继续";
+  }
   if (match && activeArtifacts(match.analysis, 6).length) return "已完成";
   return match ? "分析中" : "待分析";
 };
@@ -258,6 +278,18 @@ async function retryQuery() {
   prior.status = "loading";
   prior.error = "";
   await executeDemoQuery(prior);
+}
+
+function startFloodRun(simulateFailure: boolean) {
+  if (snapshot.value && floodInput.value.length) floodRuns.start(snapshot.value, floodInput.value, simulateFailure);
+}
+
+function advanceFloodRun(mode: "manual" | "auto") {
+  if (floodRun.value) void floodRuns.advance(floodRun.value.id, mode);
+}
+
+function stopFloodRun() {
+  if (floodRun.value) floodRuns.stop(floodRun.value.id);
 }
 
 function toggleInput(id: string, event: Event) {
@@ -311,7 +343,7 @@ async function exportReport() {
 </script>
 
 <template>
-  <main class="cloudmap-workspace cloudmap-demo" aria-label="云图七步演示">
+  <main class="cloudmap-workspace cloudmap-demo" :aria-label="isFlood ? '云图洪涝应急演示' : '云图七步演示'">
     <header class="demo-header">
       <div>
         <h2>云图分析</h2>
@@ -324,7 +356,7 @@ async function exportReport() {
       <span v-if="topic">{{ topic.name || '未命名主题' }} · {{ topicStatus(topic.id) }}</span>
       <button v-if="currentRun && showPreparation" type="button" @click="showPreparation = false">返回分析</button>
     </nav>
-    <nav class="demo-steps" aria-label="分析步骤">
+    <nav v-if="!isFlood" class="demo-steps" aria-label="分析步骤">
       <button v-for="(item, index) in demoStages" :key="item.id" type="button" :class="{ active: analysisReady && stage === index }"
         :data-kind="item.id" :aria-current="analysisReady && stage === index ? 'step' : undefined"
         :disabled="!analysisReady" @click="changeStage(index)">
@@ -425,10 +457,17 @@ async function exportReport() {
 
       <aside class="demo-panel demo-inspector" aria-label="右侧检查器">
         <div class="demo-tabs demo-inspector-switch" role="group" aria-label="检查器视图">
-          <button v-for="[value, label] in [['step', '步骤'], ['object', '对象'], ['source', '知识溯源']] as const" :key="value"
-            type="button" :data-pane="value" :aria-pressed="pane === value" @click="pane = value">{{ label }}</button>
+          <template v-for="[value, label] in [['step', '步骤'], ['object', '对象'], ['source', '知识溯源'], ['run', '运行'], ['sdk', 'SDK 自检']] as const" :key="value">
+            <button v-if="value !== 'step' || !isFlood" type="button" :data-pane="value" :aria-pressed="pane === value"
+              @click="pane = value">{{ label }}</button>
+          </template>
         </div>
-        <section v-if="pane === 'step'" class="demo-stack demo-inspector-pane" data-pane="step">
+        <CloudMapSdkCheck v-if="pane === 'sdk'" class="demo-stack demo-inspector-pane" data-pane="sdk" />
+        <CloudMapFloodRunPanel v-else-if="pane === 'run'" :key="topic?.id" class="demo-inspector-pane" data-pane="run"
+          :eligible="isFlood" :query-status="snapshot?.status" :input-count="floodInput.length" :run="floodRun"
+          :playback="floodPlayback" :storage-error="floodRuns.storageError.value" @start="startFloodRun"
+          @advance="advanceFloodRun" @stop="stopFloodRun" @evidence="focus" />
+        <section v-else-if="pane === 'step'" class="demo-stack demo-inspector-pane" data-pane="step">
           <template v-if="!analysisReady">
             <h3>{{ preparing ? '准备本次运行' : '异常查询' }}</h3>
             <p>保存战场和主题后提交查询，再从分析栏勾选返回的异常开始目标判性。</p>
@@ -468,7 +507,9 @@ async function exportReport() {
                 <dt>主题类型</dt><dd>{{ topic.type }}</dd>
                 <dt>主题关注</dt><dd>{{ topic.focusAreas.join('、') || '全部' }}</dd>
                 <dt>主题关键词</dt><dd>{{ topic.keywords.join('、') || '全部' }}</dd>
-                <dt>参与方</dt><dd>红方 {{ topic.participants.red.join('、') || '待明确' }} · 蓝方 {{ topic.participants.blue.join('、') || '待明确' }}</dd>
+                <template v-if="!isFlood">
+                  <dt>参与方</dt><dd>红方 {{ topic.participants.red.join('、') || '待明确' }} · 蓝方 {{ topic.participants.blue.join('、') || '待明确' }}</dd>
+                </template>
                 <dt>窗口</dt><dd>{{ topic.observationWindow.amount ?? '待填写' }} {{ windowUnits[topic.observationWindow.unit] }}</dd>
               </dl>
             </template>
@@ -512,7 +553,7 @@ async function exportReport() {
               <dd>{{ anomaly.regionId }}</dd>
               <dt>时段</dt>
               <dd>{{ anomaly.window }}</dd>
-              <dt>装备</dt>
+              <dt>{{ isFlood ? '记录设备' : '装备' }}</dt>
               <dd>{{ anomaly.equipment.join('、') }}</dd>
               <dt>来源</dt>
               <dd>{{ anomaly.source }}</dd>
@@ -551,7 +592,7 @@ async function exportReport() {
           </div>
           <p v-if="!evidence.length" class="demo-muted">请选择对象以查看它引用的观测</p>
         </section>
-        <section v-if="analysisReady" class="demo-qa demo-stack">
+        <section v-if="analysisReady && !isFlood && pane !== 'run' && pane !== 'sdk'" class="demo-qa demo-stack">
           <h4>本地问答</h4>
           <button type="button" class="demo-text-btn" @click="localQuestion">{{ active.question }}</button>
           <p v-if="question" role="status">{{ answer }}</p>

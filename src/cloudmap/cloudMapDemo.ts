@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { floodObservations } from "@/cloudmap/cloudMapFloodFixtures";
 
 export const demoStages = [
   { id: "target-profile", label: "目标判性", question: "本次分组依据和反证是什么？", action: "执行目标判性" },
@@ -41,6 +42,7 @@ export const demoSessionSchema = z.strictObject({
 
 export type DemoArtifact = z.infer<typeof revision>;
 export type DemoSession = z.infer<typeof demoSessionSchema>;
+export type DemoObservation = z.infer<typeof anomaly>;
 type DemoNode = z.infer<typeof node>;
 
 const startTime = Date.UTC(2026, 1, 28, 8, 0);
@@ -131,7 +133,7 @@ const intents = plans.map((plan, index) => ({
 }));
 
 const upstreamIds = (item: DemoNode) => item.fromGroups ?? item.fromCorridors ?? item.fromPlans ?? item.anomaly.split(",");
-export const demoEvidence = (ids: string[]) => demoAnomalies.filter((item) => ids.includes(item.id));
+export const demoEvidence = (ids: string[]) => [...demoAnomalies, ...floodObservations].filter((item) => ids.includes(item.id));
 export const demoRootIds = (item: DemoNode) => item.anomaly.split(",").filter(Boolean);
 
 export function createDemoSession(run = 1, batch = demoAnomalies.map((item) => item.id)): DemoSession {

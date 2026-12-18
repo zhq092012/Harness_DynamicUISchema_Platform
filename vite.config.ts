@@ -1,11 +1,11 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv, mergeConfig, type ProxyOptions } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { fileURLToPath, URL } from "node:url";
 
 /**
  * Vite 配置：Vue 3 + TypeScript 前端开发与预览。
  */
-export default defineConfig({
+const config = defineConfig({
   plugins: [vue()],
   resolve: {
     alias: {
@@ -75,4 +75,18 @@ export default defineConfig({
       },
     },
   },
+});
+
+export default defineConfig(({ mode }) => {
+  const { DEEP_ANALYSIS_PROXY_TARGET } = loadEnv(mode, process.cwd(), "DEEP_ANALYSIS_");
+  if (!DEEP_ANALYSIS_PROXY_TARGET) return config;
+
+  const bootstrapProxy: ProxyOptions = {
+    target: DEEP_ANALYSIS_PROXY_TARGET,
+    changeOrigin: true,
+    proxyTimeout: 5_000,
+    bypass: (request) => request.method === "GET" ? undefined : false,
+  };
+  const proxy = { "^/api/deep-analysis/bootstrap$": bootstrapProxy };
+  return mergeConfig(config, { server: { proxy }, preview: { proxy } });
 });

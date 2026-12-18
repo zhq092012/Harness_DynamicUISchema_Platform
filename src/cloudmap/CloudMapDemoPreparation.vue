@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import {
-  addDemoTopic, anomalyQuestion, defaultFocusAreas, loadDemoBattlefield, splitDemoTags, topicTypes,
+  addDemoTopic, anomalyQuestion, defaultFocusAreas, loadDemoBattlefield, loadFloodBattlefield, splitDemoTags, topicTypes,
   validateDemoBattlefield, windowUnits, type DemoBattlefield,
 } from "@/cloudmap/cloudMapDemoPreparation";
 
@@ -13,7 +13,10 @@ const additionalFocus = ref("");
 const topicFocus = ref("");
 const simulateFailure = ref(false);
 const chosen = computed(() => props.battlefield.topics.find((item) => item.id === props.battlefield.selectedTopicId));
-const focusOptions = computed(() => [...new Set([...defaultFocusAreas, ...props.battlefield.focusAreas, ...(chosen.value?.focusAreas ?? [])])]);
+const focusOptions = computed(() => [...new Set([
+  ...(props.battlefield.scenario === "flood" ? ["道路通行", "安置保障"] : defaultFocusAreas),
+  ...props.battlefield.focusAreas, ...(chosen.value?.focusAreas ?? []),
+])]);
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 watch(() => props.battlefield.id, () => {
   step.value = props.battlefield.locked ? "topic" : "area";
@@ -62,6 +65,7 @@ function removeTopic() {
       <div class="prep-row">
         <h3>定义战场</h3>
         <button v-if="!battlefield.locked" type="button" @click="loadDemoBattlefield(battlefield); validation = ''; emit('locate')">加载演示案例</button>
+        <button v-if="!battlefield.locked" type="button" @click="loadFloodBattlefield(battlefield); validation = ''; emit('locate')">加载洪涝应急案例</button>
       </div>
       <fieldset :disabled="!!battlefield.locked">
         <label>战场名称<input v-model="battlefield.name" maxlength="100" required /></label>
@@ -127,7 +131,7 @@ function removeTopic() {
           <button type="button" @click="addFocus(chosen.focusAreas, topicFocus); topicFocus = ''">添加</button>
         </div>
         <label>主题关键词<input :value="chosen.keywords.join('，')" @change="chosen.keywords = splitDemoTags(text($event))" /></label>
-        <div class="prep-grid">
+        <div v-if="battlefield.scenario !== 'flood'" class="prep-grid">
           <label>红方参与方<input :value="chosen.participants.red.join('，')" @change="chosen.participants.red = splitDemoTags(text($event))" /></label>
           <label>蓝方参与方<input :value="chosen.participants.blue.join('，')" @change="chosen.participants.blue = splitDemoTags(text($event))" /></label>
         </div>

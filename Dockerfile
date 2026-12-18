@@ -6,6 +6,7 @@ RUN npm ci
 FROM dependencies AS build
 COPY index.html tsconfig.json tsconfig.node.json vite.config.ts ./
 COPY src ./src
+COPY agent/deep-analysis-sdk.js ./agent/deep-analysis-sdk.js
 COPY server ./server
 COPY shared ./shared
 ARG VITE_HARNESS_AGENT_MODE=http

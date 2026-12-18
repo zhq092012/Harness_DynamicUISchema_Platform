@@ -1,0 +1,1588 @@
+{
+  "service": "agent-platform",
+  "api_prefix": "/api/deep-analysis",
+  "sdk_path": "/deep-analysis-sdk.js",
+  "reference_page": "/deep-analysis-console.html",
+  "health": {
+    "status": "ok",
+    "provider": "vllm",
+    "model": "qwen3-14b",
+    "llm_connected": {
+      "ok": true,
+      "models": [
+        "qwen3-14b"
+      ],
+      "error": ""
+    }
+  },
+  "presets": [
+    {
+      "id": "epic_roar",
+      "case_name": "史诗怒吼 EPIC ROAR（演习虚构）· 蓝方=美以 / 红方=伊朗（防御）",
+      "count": 12
+    },
+    {
+      "id": "japan_exercise",
+      "case_name": "铁穹-2026 IRON DOME（演习虚构）· 蓝方=日美 / 红方=朝鲜（防御）",
+      "count": 12
+    }
+  ],
+  "steps": [
+    {
+      "step_id": "s0",
+      "name": "S0 异常输入",
+      "note": "输入接入与快照 · 证据口径校验",
+      "stage": "S0",
+      "calls": 2,
+      "waves": 2,
+      "parallel": 1,
+      "requires": [],
+      "outputs": [
+        "S0.snapshot",
+        "S0.validate"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "EXE-01",
+              "key": "S0.snapshot",
+              "requires": []
+            }
+          ]
+        },
+        {
+          "wave": 2,
+          "tasks": [
+            {
+              "code": "VAL-01",
+              "key": "S0.validate",
+              "requires": [
+                "S0.snapshot"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "s1",
+      "name": "S1 目标判性",
+      "note": "领域参谋判断 → 判性结构化 + 知识库调取 → 三态分标校验",
+      "stage": "S1",
+      "calls": 7,
+      "waves": 4,
+      "parallel": 4,
+      "requires": [
+        "S0.snapshot"
+      ],
+      "outputs": [
+        "S1.rol_air",
+        "S1.rol_ground",
+        "S1.rol_rocket",
+        "S1.rol_ew",
+        "S1.characterize",
+        "S1.kb",
+        "S1.validate"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "ROL-01",
+              "key": "S1.rol_air",
+              "requires": [
+                "S0.snapshot"
+              ]
+            },
+            {
+              "code": "ROL-02",
+              "key": "S1.rol_ground",
+              "requires": [
+                "S0.snapshot"
+              ]
+            },
+            {
+              "code": "ROL-05",
+              "key": "S1.rol_rocket",
+              "requires": [
+                "S0.snapshot"
+              ]
+            },
+            {
+              "code": "ROL-06",
+              "key": "S1.rol_ew",
+              "requires": [
+                "S0.snapshot"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 2,
+          "tasks": [
+            {
+              "code": "EXE-02",
+              "key": "S1.characterize",
+              "requires": [
+                "S1.rol_air",
+                "S1.rol_ground",
+                "S1.rol_rocket",
+                "S1.rol_ew"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 3,
+          "tasks": [
+            {
+              "code": "EXE-10",
+              "key": "S1.kb",
+              "requires": [
+                "S1.characterize"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 4,
+          "tasks": [
+            {
+              "code": "VAL-01",
+              "key": "S1.validate",
+              "requires": [
+                "S1.characterize",
+                "S1.kb"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "s2",
+      "name": "S2 通道分析",
+      "note": "领域参谋判方向与威胁 → 通道与候选推算 + 知识库调取 → 可能性表达校验",
+      "stage": "S2",
+      "calls": 5,
+      "waves": 4,
+      "parallel": 2,
+      "requires": [
+        "S0.snapshot",
+        "S1.characterize",
+        "S1.rol_air"
+      ],
+      "outputs": [
+        "S2.rol_sea",
+        "S2.rol_cases",
+        "S2.corridor",
+        "S2.kb",
+        "S2.validate"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "ROL-03",
+              "key": "S2.rol_sea",
+              "requires": [
+                "S0.snapshot",
+                "S1.characterize"
+              ]
+            },
+            {
+              "code": "ROL-08",
+              "key": "S2.rol_cases",
+              "requires": [
+                "S0.snapshot",
+                "S1.characterize"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 2,
+          "tasks": [
+            {
+              "code": "EXE-03",
+              "key": "S2.corridor",
+              "requires": [
+                "S1.rol_air",
+                "S2.rol_sea",
+                "S2.rol_cases"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 3,
+          "tasks": [
+            {
+              "code": "EXE-10",
+              "key": "S2.kb",
+              "requires": [
+                "S2.corridor"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 4,
+          "tasks": [
+            {
+              "code": "VAL-01",
+              "key": "S2.validate",
+              "requires": [
+                "S2.corridor",
+                "S2.kb"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "s3a",
+      "name": "S3① 意图推断",
+      "note": "领域参谋给功能解释 → 任务意图生成 → 门槛与一致性校验",
+      "stage": "S3①",
+      "calls": 3,
+      "waves": 3,
+      "parallel": 1,
+      "requires": [
+        "S1.characterize",
+        "S2.corridor",
+        "S2.validate"
+      ],
+      "outputs": [
+        "S3a.rol_func",
+        "S3a.intent",
+        "S3a.validate"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "ROL-01",
+              "key": "S3a.rol_func",
+              "requires": [
+                "S1.characterize",
+                "S2.corridor",
+                "S2.validate"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 2,
+          "tasks": [
+            {
+              "code": "EXE-04",
+              "key": "S3a.intent",
+              "requires": [
+                "S3a.rol_func",
+                "S1.characterize",
+                "S2.corridor",
+                "S2.validate"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 3,
+          "tasks": [
+            {
+              "code": "VAL-02",
+              "key": "S3a.validate",
+              "requires": [
+                "S3a.intent"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "s3b",
+      "name": "S3② 弹目分析",
+      "note": "对地/火箭军参谋判适配与毁伤 → 弹目关联与载荷量计算 → 证据口径校验（区间）",
+      "stage": "S3②",
+      "calls": 4,
+      "waves": 3,
+      "parallel": 2,
+      "requires": [
+        "S1.rol_ground",
+        "S1.rol_rocket",
+        "S3a.intent"
+      ],
+      "outputs": [
+        "S3b.rol_fit",
+        "S3b.rol_rocket",
+        "S3b.weapon_target",
+        "S3b.validate"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "ROL-02",
+              "key": "S3b.rol_fit",
+              "requires": [
+                "S1.rol_ground",
+                "S1.rol_rocket",
+                "S3a.intent"
+              ]
+            },
+            {
+              "code": "ROL-05",
+              "key": "S3b.rol_rocket",
+              "requires": [
+                "S1.rol_ground",
+                "S1.rol_rocket",
+                "S3a.intent"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 2,
+          "tasks": [
+            {
+              "code": "EXE-05",
+              "key": "S3b.weapon_target",
+              "requires": [
+                "S3b.rol_fit",
+                "S3b.rol_rocket",
+                "S1.rol_ground",
+                "S1.rol_rocket",
+                "S3a.intent"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 3,
+          "tasks": [
+            {
+              "code": "VAL-01",
+              "key": "S3b.validate",
+              "requires": [
+                "S3b.weapon_target"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "s3c",
+      "name": "S3③ 保障分析",
+      "note": "制空/海军/电子战参谋判配合需求 → 保障路线推算与波次收口 + 知识库调取 → 证据口径校验",
+      "stage": "S3③",
+      "calls": 6,
+      "waves": 4,
+      "parallel": 3,
+      "requires": [
+        "S1.rol_air",
+        "S1.rol_ew",
+        "S2.rol_sea",
+        "S3b.weapon_target"
+      ],
+      "outputs": [
+        "S3c.rol_air_spt",
+        "S3c.rol_ew_spt",
+        "S3c.rol_sea_spt",
+        "S3c.support",
+        "S3c.kb",
+        "S3c.validate"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "ROL-01",
+              "key": "S3c.rol_air_spt",
+              "requires": [
+                "S1.rol_air",
+                "S1.rol_ew",
+                "S2.rol_sea",
+                "S3b.weapon_target"
+              ]
+            },
+            {
+              "code": "ROL-06",
+              "key": "S3c.rol_ew_spt",
+              "requires": [
+                "S1.rol_air",
+                "S1.rol_ew",
+                "S2.rol_sea",
+                "S3b.weapon_target"
+              ]
+            },
+            {
+              "code": "ROL-03",
+              "key": "S3c.rol_sea_spt",
+              "requires": [
+                "S1.rol_air",
+                "S1.rol_ew",
+                "S2.rol_sea",
+                "S3b.weapon_target"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 2,
+          "tasks": [
+            {
+              "code": "EXE-06",
+              "key": "S3c.support",
+              "requires": [
+                "S3c.rol_air_spt",
+                "S3c.rol_ew_spt",
+                "S3c.rol_sea_spt",
+                "S1.rol_air",
+                "S1.rol_ew",
+                "S2.rol_sea",
+                "S3b.weapon_target"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 3,
+          "tasks": [
+            {
+              "code": "EXE-10",
+              "key": "S3c.kb",
+              "requires": [
+                "S3b.weapon_target",
+                "S3c.support"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 4,
+          "tasks": [
+            {
+              "code": "VAL-01",
+              "key": "S3c.validate",
+              "requires": [
+                "S3c.support",
+                "S3c.kb"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "s4",
+      "name": "S4 意图汇聚",
+      "note": "关联汇聚与门槛 + 知识库调取 → 门槛与一致性校验",
+      "stage": "S4",
+      "calls": 3,
+      "waves": 3,
+      "parallel": 1,
+      "requires": [
+        "S3a.intent",
+        "S3b.weapon_target",
+        "S3c.support"
+      ],
+      "outputs": [
+        "S4.aggregate",
+        "S4.kb",
+        "S4.validate"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "EXE-07",
+              "key": "S4.aggregate",
+              "requires": [
+                "S3a.intent",
+                "S3b.weapon_target",
+                "S3c.support"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 2,
+          "tasks": [
+            {
+              "code": "EXE-10",
+              "key": "S4.kb",
+              "requires": [
+                "S4.aggregate"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 3,
+          "tasks": [
+            {
+              "code": "VAL-02",
+              "key": "S4.validate",
+              "requires": [
+                "S4.aggregate",
+                "S4.kb"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "s5_role",
+      "name": "S5 蓝方参谋章节",
+      "note": "领域参谋填蓝方方案文书的对地打击章节",
+      "stage": "S5",
+      "calls": 1,
+      "waves": 1,
+      "parallel": 1,
+      "requires": [
+        "S4.aggregate",
+        "S4.validate"
+      ],
+      "outputs": [
+        "S5.rol_chapter"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "ROL-02",
+              "key": "S5.rol_chapter",
+              "requires": [
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "blue_chapters",
+      "name": "蓝方方案·逐章成文",
+      "note": "19 正文章 + 8 附录逐章独立生成（同波次并发），完成后合成 S5.plan_doc",
+      "stage": "蓝方逐章",
+      "calls": 27,
+      "waves": 1,
+      "parallel": 27,
+      "requires": [
+        "S5.rol_chapter",
+        "S4.aggregate",
+        "S4.validate"
+      ],
+      "outputs": [
+        "BLUE.ch.0",
+        "BLUE.ch.1",
+        "BLUE.ch.2",
+        "BLUE.ch.3",
+        "BLUE.ch.4",
+        "BLUE.ch.5",
+        "BLUE.ch.6",
+        "BLUE.ch.7",
+        "BLUE.ch.8",
+        "BLUE.ch.9",
+        "BLUE.ch.10",
+        "BLUE.ch.11",
+        "BLUE.ch.12",
+        "BLUE.ch.13",
+        "BLUE.ch.14",
+        "BLUE.ch.15",
+        "BLUE.ch.16",
+        "BLUE.ch.17",
+        "BLUE.ch.18",
+        "BLUE.ch.A",
+        "BLUE.ch.B",
+        "BLUE.ch.C",
+        "BLUE.ch.D",
+        "BLUE.ch.E",
+        "BLUE.ch.F",
+        "BLUE.ch.G",
+        "BLUE.ch.H",
+        "S5.plan_doc"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.0",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.1",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.2",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.3",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.4",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.5",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.6",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.7",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.8",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.9",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.10",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.11",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.12",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.13",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.14",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.15",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.16",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.17",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.18",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.A",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.B",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.C",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.D",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.E",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.F",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.G",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            },
+            {
+              "code": "EXE-08",
+              "key": "BLUE.ch.H",
+              "requires": [
+                "S5.rol_chapter",
+                "S4.aggregate",
+                "S4.validate"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "s5_check",
+      "name": "S5 校验与重建",
+      "note": "知识库调取 + 正向重建 → 证据口径校验",
+      "stage": "S5",
+      "calls": 3,
+      "waves": 2,
+      "parallel": 2,
+      "requires": [
+        "S5.plan_doc",
+        "S0.snapshot"
+      ],
+      "outputs": [
+        "S5.kb",
+        "S5.rebuild",
+        "S5.validate"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "EXE-10",
+              "key": "S5.kb",
+              "requires": [
+                "S5.plan_doc"
+              ]
+            },
+            {
+              "code": "SIM-01",
+              "key": "S5.rebuild",
+              "requires": [
+                "S5.plan_doc",
+                "S0.snapshot"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 2,
+          "tasks": [
+            {
+              "code": "VAL-01",
+              "key": "S5.validate",
+              "requires": [
+                "S5.plan_doc",
+                "S5.kb"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "red_role",
+      "name": "红方·参谋判断",
+      "note": "防御/火箭军/电子战/海军参谋并行给出应对方向",
+      "stage": "红方",
+      "calls": 4,
+      "waves": 1,
+      "parallel": 4,
+      "requires": [
+        "S5.plan_doc",
+        "S4.aggregate",
+        "S5.rebuild"
+      ],
+      "outputs": [
+        "RED.rol_defense",
+        "RED.rol_rocket",
+        "RED.rol_ew",
+        "RED.rol_sea"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "ROL-04",
+              "key": "RED.rol_defense",
+              "requires": [
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "ROL-05",
+              "key": "RED.rol_rocket",
+              "requires": [
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "ROL-06",
+              "key": "RED.rol_ew",
+              "requires": [
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "ROL-03",
+              "key": "RED.rol_sea",
+              "requires": [
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "red_chapters",
+      "name": "红方方案·逐章成文",
+      "note": "19 正文章 + 8 附录逐章独立生成（同波次并发），完成后合成 RED.response_doc",
+      "stage": "红方逐章",
+      "calls": 27,
+      "waves": 1,
+      "parallel": 27,
+      "requires": [
+        "RED.rol_defense",
+        "RED.rol_rocket",
+        "RED.rol_ew",
+        "RED.rol_sea",
+        "S5.plan_doc",
+        "S4.aggregate",
+        "S5.rebuild"
+      ],
+      "outputs": [
+        "RED.ch.0",
+        "RED.ch.1",
+        "RED.ch.2",
+        "RED.ch.3",
+        "RED.ch.4",
+        "RED.ch.5",
+        "RED.ch.6",
+        "RED.ch.7",
+        "RED.ch.8",
+        "RED.ch.9",
+        "RED.ch.10",
+        "RED.ch.11",
+        "RED.ch.12",
+        "RED.ch.13",
+        "RED.ch.14",
+        "RED.ch.15",
+        "RED.ch.16",
+        "RED.ch.17",
+        "RED.ch.18",
+        "RED.ch.A",
+        "RED.ch.B",
+        "RED.ch.C",
+        "RED.ch.D",
+        "RED.ch.E",
+        "RED.ch.F",
+        "RED.ch.G",
+        "RED.ch.H",
+        "RED.response_doc"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.0",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.1",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.2",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.3",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.4",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.5",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.6",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.7",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.8",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.9",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.10",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.11",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.12",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.13",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.14",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.15",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.16",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.17",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.18",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.A",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.B",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.C",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.D",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.E",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.F",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.G",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            },
+            {
+              "code": "EXE-09",
+              "key": "RED.ch.H",
+              "requires": [
+                "RED.rol_defense",
+                "RED.rol_rocket",
+                "RED.rol_ew",
+                "RED.rol_sea",
+                "S5.plan_doc",
+                "S4.aggregate",
+                "S5.rebuild"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "red_check",
+      "name": "红方·校验",
+      "note": "应对口径校验 + 门槛与一致性校验",
+      "stage": "红方",
+      "calls": 2,
+      "waves": 1,
+      "parallel": 2,
+      "requires": [
+        "RED.response_doc"
+      ],
+      "outputs": [
+        "RED.validate",
+        "RED.consistency"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "VAL-03",
+              "key": "RED.validate",
+              "requires": [
+                "RED.response_doc"
+              ]
+            },
+            {
+              "code": "VAL-02",
+              "key": "RED.consistency",
+              "requires": [
+                "RED.response_doc"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "assess",
+      "name": "综合评估",
+      "note": "门槛与一致性 + 对抗推演（闭环吻合性，不代表胜率）",
+      "stage": "综合评估",
+      "calls": 2,
+      "waves": 1,
+      "parallel": 2,
+      "requires": [
+        "S5.rebuild",
+        "S0.snapshot",
+        "RED.response_doc",
+        "S4.validate",
+        "RED.validate"
+      ],
+      "outputs": [
+        "ASSESS.consistency",
+        "ASSESS.adversary"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "VAL-02",
+              "key": "ASSESS.consistency",
+              "requires": [
+                "S5.rebuild",
+                "S0.snapshot",
+                "RED.response_doc",
+                "S4.validate",
+                "RED.validate"
+              ]
+            },
+            {
+              "code": "SIM-02",
+              "key": "ASSESS.adversary",
+              "requires": [
+                "S5.rebuild",
+                "S0.snapshot",
+                "RED.response_doc",
+                "S4.validate",
+                "RED.validate"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "total",
+      "name": "总结果",
+      "note": "链路调度汇总全流程",
+      "stage": "总结果",
+      "calls": 1,
+      "waves": 1,
+      "parallel": 1,
+      "requires": [
+        "S0.snapshot",
+        "S1.characterize",
+        "S2.corridor",
+        "S3a.intent",
+        "S3b.weapon_target",
+        "S3c.support",
+        "S4.aggregate",
+        "S5.plan_doc",
+        "RED.response_doc",
+        "ASSESS.consistency"
+      ],
+      "outputs": [
+        "TOTAL.summary"
+      ],
+      "wave_list": [
+        {
+          "wave": 1,
+          "tasks": [
+            {
+              "code": "SCH-01",
+              "key": "TOTAL.summary",
+              "requires": [
+                "S0.snapshot",
+                "S1.characterize",
+                "S2.corridor",
+                "S3a.intent",
+                "S3b.weapon_target",
+                "S3c.support",
+                "S4.aggregate",
+                "S5.plan_doc",
+                "RED.response_doc",
+                "ASSESS.consistency"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "runs": [],
+  "contract": {
+    "total_steps": 15,
+    "total_calls": 97,
+    "step_ids": [
+      "s0",
+      "s1",
+      "s2",
+      "s3a",
+      "s3b",
+      "s3c",
+      "s4",
+      "s5_role",
+      "blue_chapters",
+      "s5_check",
+      "red_role",
+      "red_chapters",
+      "red_check",
+      "assess",
+      "total"
+    ],
+    "modes": [
+      "auto",
+      "manual"
+    ],
+    "protocols": [
+      "sse",
+      "json"
+    ],
+    "sse_events": [
+      "auto_start",
+      "step_start",
+      "wave_start",
+      "call_start",
+      "call_retry",
+      "call_done",
+      "synth",
+      "step_done",
+      "auto_cancel",
+      "run_all_done",
+      "step_error"
+    ],
+    "deliverables": [
+      "blue_plan",
+      "red_plan",
+      "assessment"
+    ],
+    "step_status": [
+      "pending",
+      "partial",
+      "done"
+    ],
+    "run_status": [
+      "running",
+      "done",
+      "cancelled",
+      "partial"
+    ]
+  },
+  "_comment": "GET /api/deep-analysis/bootstrap 的真实返回快照（已清空 runs），前端可在无后端时用本文件当 mock"
+}

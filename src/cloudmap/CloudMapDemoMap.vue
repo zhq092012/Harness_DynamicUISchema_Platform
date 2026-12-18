@@ -83,7 +83,7 @@ onUnmounted(pause);
 const center = computed<[number, number]>(() => {
   const region = regionDefinitions.value.find((item) => item.id === props.regionId);
   if (region) return [(region.ring[0][0] + region.ring[2][0]) / 2, (region.ring[0][1] + region.ring[2][1]) / 2];
-  const item = demoAnomalies.find((entry) => entry.id === props.selectedIds[0]);
+  const item = anomalies.value.find((entry) => entry.id === props.selectedIds[0]);
   const bounds = props.area?.bounds;
   return item?.coordinate ?? (bounds ? [(bounds.west + bounds.east) / 2, (bounds.south + bounds.north) / 2] : [-32.72, 29.9]);
 });
@@ -110,7 +110,7 @@ const observationTime = computed(() => new Date(time.value).toISOString().slice(
 const inGap = computed(() => timeSamples.value.length > 0
   && !anomalies.value.some((item) => item.segments?.some((segment) =>
     time.value >= segment[0].time && time.value <= segment[segment.length - 1].time)));
-const displayName = (id: string) => demoAnomalies.find((item) => item.id === id)?.name ?? id;
+const displayName = (id: string) => anomalies.value.find((item) => item.id === id)?.name ?? id;
 </script>
 
 <template>
