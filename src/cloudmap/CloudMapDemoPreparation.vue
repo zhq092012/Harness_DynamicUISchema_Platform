@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import {
-  addDemoTopic, anomalyQuestion, defaultFocusAreas, loadDemoBattlefield, loadFloodBattlefield, splitDemoTags, topicTypes,
-  validateDemoBattlefield, windowUnits, type DemoBattlefield,
+  addDemoTopic, anomalyQuestion, defaultFocusAreas, loadEpicRoarBattlefield,
+  loadIronDomeBattlefield, splitDemoTags, topicTypes, validateDemoBattlefield, windowUnits, type DemoBattlefield,
 } from "@/cloudmap/cloudMapDemoPreparation";
 
 const props = defineProps<{ battlefield: DemoBattlefield; error: string }>();
@@ -64,8 +64,10 @@ function removeTopic() {
     <form v-if="step === 'area'" class="prep-form" @submit.prevent="goToTopics">
       <div class="prep-row">
         <h3>定义战场</h3>
-        <button v-if="!battlefield.locked" type="button" @click="loadDemoBattlefield(battlefield); validation = ''; emit('locate')">加载演示案例</button>
-        <button v-if="!battlefield.locked" type="button" @click="loadFloodBattlefield(battlefield); validation = ''; emit('locate')">加载洪涝应急案例</button>
+        <button v-if="!battlefield.locked" type="button"
+          @click="loadIronDomeBattlefield(battlefield); validation = ''; emit('locate')">铁穹-2026 IRON DOME</button>
+        <button v-if="!battlefield.locked" type="button"
+          @click="loadEpicRoarBattlefield(battlefield); validation = ''; emit('locate')">史诗怒吼 EPIC ROAR</button>
       </div>
       <fieldset :disabled="!!battlefield.locked">
         <label>战场名称<input v-model="battlefield.name" maxlength="100" required /></label>

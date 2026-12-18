@@ -1,0 +1,326 @@
+<script setup lang="ts">
+/**
+ * 云图右侧「深度分析」面板。
+ * 自动模式调用 SDK runAll，手动模式点一次调 SDK nextStep；
+ * 每步的返回信息（输入依赖、输出 key、agent 调用、错误）在此展示。
+ */
+import { computed, ref, watch } from "vue";
+import CloudMapSdkMarkdown from "@/cloudmap/CloudMapSdkMarkdown.vue";
+import type { ReportDocument } from "@/schema/reportSchema";
+import type { DemoArtifact } from "@/cloudmap/cloudMapDemo";
+import { exerciseBattlefields, type DemoQuerySnapshot } from "@/cloudmap/cloudMapDemoPreparation";
+import {
+  bindingOf,
+  DEEP_ANALYSIS_STEP_ORDER,
+  sdkArtifactRef,
+  type CloudMapDeepAnalysis,
+  type DeepAnalysisStepId,
+} from "@/cloudmap/cloudMapDeepAnalysis";
+import { buildSdkPlanDocument } from "@/cloudmap/cloudMapSdkPlanDocument";
+import { downloadTemplatedPlanDoc } from "@/cloudmap/cloudMapTemplateDocument";
+
+const props = defineProps<{
+  deep: CloudMapDeepAnalysis;
+  /** 案例名，作为文书副标题的兜底。 */
+  caseName?: string;
+  /** 展示分区：step = 步骤与执行控制；analysis = 最终产出与事件。 */
+  section?: "step" | "analysis";
+  /** 文书模板元信息（可选：新流程无需定义战场和主题）。 */
+  query?: DemoQuerySnapshot;
+  /** 现有产物，用于文书模板的版本链。 */
+  artifacts?: readonly DemoArtifact[];
+}>();
+
+const emit = defineEmits<{
+  /** 在云图现有文书弹层中预览 SDK 文书；download 为该文书对应的模板下载动作。 */
+  preview: [document: ReportDocument, download?: () => Promise<void>];
+  /** 在关系图中聚焦某个 SDK 步骤产物。 */
+  focus: [ref: string];
+}>();
+
+const {
+  boot, bootSource, status, error, busy, handshaking, runId, view, stepResults, presetAnomalies, activePresetId,
+  stepDefs, contract, allStepsDone, stepProgress,
+  bootstrap, nextStep, runAll, retryStep, cancel, refresh,
+} = props.deep;
+
+const selectedStepId = ref<string>("s0");
+const localError = ref("");
+
+const caseName = computed(() => exerciseBattlefields.find((item) => item.id === activePresetId.value)?.name
+  || boot.value?.presets.find((item) => item.id === activePresetId.value)?.case_name
+  || props.caseName || "云图深度分析");
+const steps = computed(() => view.value.steps);
+const selectedStep = computed(() => steps.value.find((item) => item.step_id === selectedStepId.value));
+const selectedDef = computed(() => stepDefs.value.find((item) => item.step_id === selectedStepId.value));
+const selectedBinding = computed(() => bindingOf(selectedStepId.value));
+const selectedResult = computed(() => stepResults.value[selectedStepId.value]);
+const canExecute = computed(() => bootSource.value === "server" && Boolean(runId.value) && !busy.value);
+const hasDeliverables = computed(() => Boolean(
+  view.value.deliverables?.blue_plan
+  || view.value.deliverables?.red_plan
+));
+const progressPercent = computed(() => Math.min(100, Math.round(stepProgress.value.percent * 100)));
+const anomalyIds = computed(() => presetAnomalies.value.map((item) => item.id));
+
+watch(() => view.value.currentStep, (stepId) => {
+  if (stepId && DEEP_ANALYSIS_STEP_ORDER.includes(stepId as DeepAnalysisStepId)) {
+    selectedStepId.value = stepId;
+  }
+});
+
+/** 初始化连接；握手失败时仍可查看交付包样例的 15 步。 */
+function connect(): void {
+  localError.value = "";
+  void bootstrap().catch(() => { /* 错误信息由运行时状态展示 */ });
+}
+
+/** 手动模式：推进一步。 */
+async function advance(): Promise<void> {
+  localError.value = "";
+  try { await nextStep(); }
+  catch (cause) { localError.value = cause instanceof Error ? cause.message : "执行失败"; }
+}
+
+/** 自动模式：跑完全部剩余步骤。 */
+async function startAll(): Promise<void> {
+  localError.value = "";
+  try { await runAll(); }
+  catch (cause) { localError.value = cause instanceof Error ? cause.message : "执行失败"; }
+}
+
+async function retry(): Promise<void> {
+  localError.value = "";
+  try { await retryStep(selectedStepId.value); }
+  catch (cause) { localError.value = cause instanceof Error ? cause.message : "重试失败"; }
+}
+
+async function stop(): Promise<void> {
+  localError.value = "";
+  try { await cancel(); }
+  catch (cause) { localError.value = cause instanceof Error ? cause.message : "停止失败"; }
+}
+
+function statusLabel(value: string): string {
+  if (value === "done") return "已完成";
+  if (value === "running" || value === "busy") return "执行中";
+  if (value === "partial") return "部分完成";
+  if (value === "error") return "失败";
+  if (value === "ready") return "就绪";
+  return "待执行";
+}
+
+function clip(text: string, length = 240): string {
+  const value = String(text ?? "");
+  return value.length > length ? `${value.slice(0, length)}…` : value;
+}
+
+function documentContext() {
+  return {
+    runId: runId.value,
+    caseName: caseName.value,
+    query: props.query,
+    artifacts: props.artifacts,
+    anomalyIds: anomalyIds.value,
+  };
+}
+
+function previewPlan(kind: "blue" | "red"): void {
+  const plan = kind === "blue" ? view.value.deliverables?.blue_plan : view.value.deliverables?.red_plan;
+  if (!plan) { localError.value = `${kind === "blue" ? "蓝方" : "红方"}方案尚未产出。`; return; }
+  // 蓝方 / 红方按提供的 Word 模板逐章拼接下载 .doc；下载入口收敛到预览弹窗内。
+  const download = () => downloadTemplatedPlanDoc(kind, plan, {
+    runId: runId.value,
+    caseName: caseName.value,
+  });
+  emit("preview", buildSdkPlanDocument({ ...documentContext(), kind, plan }), download);
+}
+
+function focusStep(stepId: string): void {
+  selectedStepId.value = stepId;
+  const outputs = stepResults.value[stepId]?.outputs ?? {};
+  const firstKey = Object.keys(outputs)[0];
+  emit("focus", firstKey ? sdkArtifactRef(stepId, firstKey) : sdkArtifactRef(stepId, ""));
+}
+</script>
+
+<template>
+  <section class="da-panel demo-stack" aria-label="深度分析执行面板">
+    <header v-if="section !== 'analysis'" class="da-head">
+      <div>
+        <h3>步骤 · 15 步</h3>
+        <small>{{ contract.totalSteps }} 步流程 · {{ bootSource === 'server' ? '联调后端' : bootSource === 'sample' ? '样例步骤（不可执行）' : '未连接' }}</small>
+      </div>
+      <button type="button" class="da-btn" :disabled="busy" @click="connect">
+        {{ handshaking ? '握手中…' : bootSource === 'server' ? '重新连接' : '连接 / 握手' }}
+      </button>
+    </header>
+    <header v-else class="da-head"><h3>运行日志 · 最终产出</h3></header>
+
+    <div v-if="section !== 'analysis'" class="da-connection" role="status">
+      <template v-if="handshaking">
+        <strong>正在握手…</strong>
+        <span>正在读取联调后端的服务状态与步骤契约。</span>
+      </template>
+      <template v-else-if="busy">
+        <strong>正在调用 Agent</strong>
+        <span>正在执行步骤 {{ view.currentStep || selectedStepId }}：{{ selectedStep?.name || selectedDef?.name || view.currentStep }}，请稍候。</span>
+      </template>
+      <template v-else-if="bootSource === 'server' && boot">
+        <strong>SDK 握手成功</strong>
+        <span>服务 {{ boot.service || '—' }} · {{ boot.health?.status || '—' }}</span>
+        <span>模型 {{ boot.health?.model || '未返回' }} · 连通 {{ boot.health?.llm_connected?.ok === true ? '可用' : boot.health?.llm_connected?.ok === false ? '不可用' : '未返回' }}</span>
+        <span>阶段 {{ boot.steps.length }} / {{ contract.totalSteps }} · 契约调用 {{ contract.totalCalls }}</span>
+      </template>
+      <template v-else-if="bootSource === 'sample'">
+        <strong>样例模式</strong>
+        <span>未连接联调后端，步骤仅供预览，不可执行。</span>
+      </template>
+      <template v-else>
+        <strong>未连接</strong>
+        <span>点击「连接 / 握手」读取 SDK 状态与步骤契约。</span>
+      </template>
+    </div>
+
+    <p v-if="section !== 'analysis' && error" class="da-note da-note--warn" role="status">{{ error }}</p>
+    <p v-if="localError" class="da-note da-note--warn" role="alert">{{ localError }}</p>
+
+    <template v-if="section !== 'analysis'">
+    <div class="da-summary">
+      <span>状态 {{ statusLabel(status) }}</span>
+      <span>进度 {{ stepProgress.done }} / {{ stepProgress.total }} 步</span>
+    </div>
+    <div class="da-progress" role="progressbar" :aria-valuenow="progressPercent" aria-valuemin="0" aria-valuemax="100">
+      <span :style="{ width: progressPercent + '%' }" />
+    </div>
+
+    <div class="da-actions" role="group" aria-label="执行操作">
+      <button type="button" class="da-btn da-btn--primary" :disabled="!canExecute || allStepsDone" @click="advance">下一步 · {{ view.currentStep || '已完成' }}</button>
+      <button type="button" class="da-btn da-btn--primary" :disabled="!canExecute || allStepsDone" @click="startAll">执行全部剩余步骤</button>
+      <button type="button" class="da-btn" :disabled="!canExecute" @click="retry">重试本步</button>
+      <button type="button" class="da-btn" :disabled="!view.autoRunning && !busy" @click="stop">请求停止</button>
+      <button type="button" class="da-btn" :disabled="!runId" @click="refresh">刷新状态</button>
+    </div>
+
+    <div class="da-steps" role="list" aria-label="15 步执行状态">
+      <button v-for="(step, index) in steps" :key="step.step_id" type="button" role="listitem"
+        class="da-step" :class="{ active: selectedStepId === step.step_id, current: view.currentStep === step.step_id }"
+        :data-status="step.status" @click="focusStep(step.step_id)">
+        <span class="da-step__index">{{ index + 1 }}</span>
+        <span class="da-step__body">
+          <strong>{{ step.name }}</strong>
+          <small>{{ bindingOf(step.step_id).localLabel }} · {{ step.calls }} 调用 · {{ statusLabel(step.status) }}</small>
+        </span>
+      </button>
+      <p v-if="!steps.length" class="da-muted">连接后端后可查看 15 步定义。</p>
+    </div>
+
+    <section v-if="selectedStep || selectedDef" class="da-detail">
+      <h4>{{ selectedStep?.name || selectedDef?.name }} <small>{{ selectedBinding.localLabel }}</small></h4>
+      <dl class="da-kv">
+        <dt>输入依赖</dt><dd>{{ selectedDef?.requires?.join('、') || '—' }}</dd>
+        <dt>现有输入</dt><dd>{{ selectedBinding.inputMapping }}</dd>
+        <dt>输出 key</dt><dd>{{ selectedDef?.outputs?.join('、') || '—' }}</dd>
+        <dt>现有输出</dt><dd>{{ selectedBinding.outputMapping }}</dd>
+        <dt>执行结果</dt><dd>{{ selectedResult ? statusLabel(selectedResult.status) : '尚无返回' }}</dd>
+      </dl>
+      <template v-if="selectedResult">
+        <p class="da-muted">耗时 {{ selectedResult.elapsed }}s · 下一阶段 {{ selectedResult.nextStep || '完成' }}</p>
+        <p v-if="selectedResult.failed.length || selectedResult.missing.length" class="da-note da-note--warn">
+          失败：{{ selectedResult.failed.map((item) => `${item.key} ${item.error}`).join('；') || '无' }}
+          缺失：{{ selectedResult.missing.join('、') || '无' }}
+        </p>
+        <h5>产出正文</h5>
+        <div v-for="(text, key) in selectedResult.outputs" :key="key" class="da-output">
+          <strong>{{ key }}</strong>
+          <CloudMapSdkMarkdown :source="text" />
+        </div>
+        <h5>Agent 调用</h5>
+        <details v-for="(call, index) in selectedResult.calls" :key="call.key + index" class="da-call">
+          <summary>{{ call.code || call.key }} · {{ statusLabel(call.status) }} · {{ call.elapsed || 0 }}s</summary>
+          <pre>{{ clip(call.answer || '（无正文）', 700) }}</pre>
+        </details>
+      </template>
+    </section>
+    </template>
+
+    <template v-else>
+    <section v-if="hasDeliverables" class="da-deliverables">
+      <h4>最终产出 · 点击预览查看并下载</h4>
+      <div v-for="item in [
+        ['blue_plan', '蓝方方案', 'blue'],
+        ['red_plan', '红方方案', 'red'],
+      ] as const" :key="item[0]" class="da-deliverable">
+        <strong>{{ item[1] }}</strong>
+        <button type="button" class="da-btn da-btn--primary" :disabled="!view.deliverables?.[item[0]]" @click="previewPlan(item[2])">预览</button>
+      </div>
+    </section>
+
+    <details class="da-events">
+      <summary>事件日志（{{ view.events.length }}）</summary>
+      <ol>
+        <li v-for="(event, index) in view.events.slice(-30).reverse()" :key="index">
+          <code>{{ event.type }}</code> · {{ event.step_id || event.key || '' }} · {{ event.status || '' }}
+        </li>
+      </ol>
+    </details>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.da-panel { display: grid; align-content: start; gap: 10px; min-width: 0; font-size: 12px; }
+.da-panel :is(h3, h4, h5, p, dl) { margin: 0; }
+.da-btn {
+  font: inherit; color: var(--color-text-primary); background: var(--color-surface);
+  border: 1px solid var(--color-border); border-radius: 5px; padding: 5px 8px; cursor: pointer;
+}
+.da-btn:disabled { opacity: .5; cursor: not-allowed; }
+.da-btn--primary { border-color: var(--color-primary); color: var(--color-primary); }
+.da-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.da-head small, .da-muted, .da-step small, .da-deliverable small { color: var(--color-text-secondary); }
+.da-connection { display: grid; gap: 2px; padding: 6px 8px; border-radius: 5px; background: var(--color-surface-muted); overflow-wrap: anywhere; }
+.da-connection strong { color: var(--color-primary); }
+.da-connection span { color: var(--color-text-secondary); }
+.da-note { padding: 6px 8px; border-radius: 5px; background: var(--color-surface-muted); overflow-wrap: anywhere; }
+.da-note--warn { color: var(--color-warning, #b8791a); }
+.da-summary { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.da-progress { height: 5px; border-radius: 4px; background: var(--color-surface-muted); overflow: hidden; }
+.da-progress span { display: block; height: 100%; background: var(--color-primary); }
+.da-setup { display: grid; grid-template-columns: 1fr 64px auto; gap: 6px; align-items: end; }
+.da-field { display: grid; gap: 3px; min-width: 0; }
+.da-field span { color: var(--color-text-secondary); }
+.da-field select, .da-field input {
+  min-width: 0; width: 100%; font: inherit; padding: 5px;
+  color: var(--color-text-primary); background: var(--color-surface-muted);
+  border: 1px solid var(--color-border); border-radius: 5px;
+}
+.da-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.da-steps { display: grid; gap: 4px; max-height: 250px; overflow: auto; }
+.da-step {
+  display: flex; gap: 8px; align-items: center; text-align: left; width: 100%;
+  font: inherit; color: var(--color-text-primary); background: var(--color-surface);
+  border: 1px solid var(--color-border); border-radius: 5px; padding: 5px 7px; cursor: pointer;
+}
+.da-step.active { border-color: var(--color-primary); }
+.da-step.current { background: var(--color-surface-muted); }
+.da-step[data-status="done"] .da-step__index { color: #2e7d32; }
+.da-step[data-status="error"], .da-step[data-status="partial"] .da-step__index { color: #c62828; }
+.da-step__index { width: 20px; text-align: right; color: var(--color-text-secondary); }
+.da-step__body { display: grid; min-width: 0; }
+.da-detail { border-top: 1px solid var(--color-border); padding-top: 8px; display: grid; gap: 6px; }
+.da-detail h4 small { color: var(--color-text-secondary); font-weight: normal; }
+.da-kv { display: grid; grid-template-columns: 72px 1fr; gap: 3px 8px; }
+.da-kv dt { color: var(--color-text-secondary); }
+.da-kv dd { margin: 0; overflow-wrap: anywhere; }
+.da-output, .da-call { border: 1px solid var(--color-border); border-radius: 5px; padding: 5px 7px; }
+.da-output pre, .da-call pre {
+  margin: 4px 0 0; max-height: 150px; overflow: auto; white-space: pre-wrap;
+  font-size: 11px; color: var(--color-text-secondary); overflow-wrap: anywhere;
+}
+.da-deliverables { display: grid; gap: 5px; border-top: 1px solid var(--color-border); padding-top: 8px; }
+.da-deliverable { display: grid; grid-template-columns: 1fr auto; gap: 5px; align-items: center; }
+.da-events { color: var(--color-text-secondary); }
+.da-events ol { margin: 5px 0 0; padding-left: 18px; max-height: 110px; overflow: auto; }
+code { font-size: 11px; overflow-wrap: anywhere; }
+</style>

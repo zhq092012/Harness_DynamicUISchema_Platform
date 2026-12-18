@@ -3,6 +3,7 @@
  * 报告渲染器。
  */
 import { computed } from "vue";
+import CloudMapSdkMarkdown from "@/cloudmap/CloudMapSdkMarkdown.vue";
 import SchemaComponentInstance from "@/runtime/SchemaComponentInstance.vue";
 import { LEGACY_DEFAULT_PAGE_COLUMNS } from "@/runtime/layoutEngine";
 import type {
@@ -129,7 +130,9 @@ function metricStatusClass(status?: string): string {
 
       <div class="report-renderer__blocks">
         <template v-for="block in section.blocks" :key="block.id">
-          <p v-if="block.type === 'paragraph'" class="report-renderer__paragraph">
+          <CloudMapSdkMarkdown v-if="block.type === 'paragraph' && /-sdk-[a-z-]+$/i.test(block.id)"
+            :source="block.content" />
+          <p v-else-if="block.type === 'paragraph'" class="report-renderer__paragraph">
             {{ block.content }}
           </p>
 

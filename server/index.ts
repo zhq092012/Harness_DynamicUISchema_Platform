@@ -15,6 +15,7 @@ import { registerOfflineTileRoutes } from "./offlineTiles.js";
 import { registerWorldGeoJsonRoute } from "./worldGeo.js";
 import { registerCloudMapRoutes } from "./cloudmapProxy.js";
 import { registerCloudMapWorkflowRoutes } from "./cloudmapWorkflowRoutes.js";
+import { registerDeepAnalysisProxy } from "./deepAnalysisProxy.js";
 
 loadLocalEnv();
 
@@ -115,6 +116,7 @@ app.get("/api/harness/components/time-slider", (_req: Request, res: Response) =>
 registerDataRoutes(app);
 registerCloudMapRoutes(app);
 registerCloudMapWorkflowRoutes(app);
+registerDeepAnalysisProxy(app);
 /** 注册代理路由 */
 registerAgentProxy(app);
 /** 注册会话路由 */

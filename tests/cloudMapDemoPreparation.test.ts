@@ -5,8 +5,8 @@ import { buildDemoDocument } from "../src/cloudmap/cloudMapDemoDocuments";
 import { packCloudMapDemoDocx } from "../src/cloudmap/exportCloudMapDemoDocx";
 import { floodInputIds, useCloudMapFloodRuns } from "../src/cloudmap/cloudMapFloodRun";
 import {
-  addDemoTopic, executeDemoQuery, loadDemoBattlefield, loadFloodBattlefield, prepareDemoQuery, restoreDemoPreparation,
-  splitDemoTags, validDemoBounds,
+  addDemoTopic, createBattlefield, executeDemoQuery, loadDemoBattlefield, loadFloodBattlefield, prepareDemoQuery,
+  restoreDemoPreparation, splitDemoTags, validDemoBounds,
 } from "../src/cloudmap/cloudMapDemoPreparation";
 
 function example() {
@@ -15,6 +15,26 @@ function example() {
   loadDemoBattlefield(area);
   return { store, area, buoy: area.topics[0], survey: area.topics[1] };
 }
+
+test("旧存档中的重复铁穹与洪涝战场归一为两个 SDK 案例", () => {
+  const store = restoreDemoPreparation(null, null);
+  const ironDome = store.battlefields[0];
+  ironDome.locked = { at: new Date().toISOString(),
+    window: { start: "2026-02-28T08:00:00.000Z", end: "2026-02-28T09:00:00.000Z" } };
+  const duplicate = { ...ironDome, id: "duplicate-iron-dome", locked: null,
+    topics: ironDome.topics.map((topic) => ({ ...topic, id: `${topic.id}-dup`, battlefieldId: "duplicate-iron-dome" })) };
+  const flood = createBattlefield();
+  loadFloodBattlefield(flood);
+  const saved = JSON.stringify({ ...store, battlefields: [duplicate, flood, ironDome], current: flood.id });
+  const restored = restoreDemoPreparation(saved, null);
+  assert.deepEqual(restored.battlefields.map((area) => [area.presetId, area.name]), [
+    ["japan_exercise", "铁穹-2026 IRON DOME（演习虚构）· 蓝方=日美 / 红方=朝鲜（防御）"],
+    ["epic_roar", "史诗怒吼 EPIC ROAR（演习虚构）· 蓝方=美以 / 红方=伊朗（防御）"],
+  ]);
+  assert.equal(restored.battlefields.some((area) => area.scenario === "flood"), false);
+  assert.equal(restored.current, ironDome.id);
+  assert.equal(restored.legacy, null);
+});
 
 test("洪涝主题独立运行，暂停在阶段边界，刷新恢复后可重试并完成报告", async () => {
   const store = restoreDemoPreparation(null, null);

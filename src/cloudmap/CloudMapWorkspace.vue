@@ -1,122 +1,83 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, watch } from "vue";
-import CloudMapDemoMap from "@/cloudmap/CloudMapDemoMap.vue";
-import CloudMapDemoPreparation from "@/cloudmap/CloudMapDemoPreparation.vue";
-import CloudMapFloodRunPanel from "@/cloudmap/CloudMapFloodRunPanel.vue";
-import CloudMapTimeRange from "@/cloudmap/CloudMapTimeRange.vue";
+/**
+ * 云图工作区：左侧选择案例并新建批次，顶部展示 SDK 15 步流程，
+ * 中间关系图按每个阶段的输出逐节点渲染，右侧检查器保留「步骤 / 运行日志 / 节点属性」。
+ */
+import { computed, nextTick, onMounted, ref } from "vue";
+import CloudMapDeepAnalysisPanel from "@/cloudmap/CloudMapDeepAnalysisPanel.vue";
+import CloudMapNodePropertyPanel from "@/cloudmap/CloudMapNodePropertyPanel.vue";
+import CloudMapSdkSetup from "@/cloudmap/CloudMapSdkSetup.vue";
 import ReportRenderer from "@/runtime/ReportRenderer.vue";
 import type { ReportDocument } from "@/schema/reportSchema";
+import type { DemoObservation } from "@/cloudmap/cloudMapDemo";
 import {
-  activeArtifacts, createDemoSession, demoAnomalies, demoEvidence, demoRootIds, demoStages,
-  runDemoStage, selectDemoArtifact, setDemoBatch, stageInputs, type DemoArtifact,
-} from "@/cloudmap/cloudMapDemo";
-import { buildDemoDocument } from "@/cloudmap/cloudMapDemoDocuments";
-import { floodInputIds, floodRunContract, floodRunStorageKey, useCloudMapFloodRuns } from "@/cloudmap/cloudMapFloodRun";
-import {
-  createBattlefield, executeDemoQuery, prepareDemoQuery, restoreDemoPreparation, validDemoBounds, windowUnits,
-} from "@/cloudmap/cloudMapDemoPreparation";
+  bindingOf,
+  buildSdkGraphArtifacts,
+  DEEP_ANALYSIS_STEP_ORDER,
+  useCloudMapDeepAnalysis,
+  type DeepAnalysisGraphArtifact,
+} from "@/cloudmap/cloudMapDeepAnalysis";
 
-const CloudMapSdkCheck = defineAsyncComponent(() => import("@/cloudmap/CloudMapSdkCheck.vue"));
-const storageKey = "harness-component-demo:cloudmap-demo-v2";
-function readSavedSession(key: string) {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-const preparation = ref(restoreDemoPreparation(readSavedSession(storageKey),
-  readSavedSession("harness-component-demo:cloudmap-demo-v1")));
-const battlefield = computed(() => preparation.value.battlefields.find((item) => item.id === preparation.value.current));
-const topic = computed(() => battlefield.value?.topics.find((item) => item.id === battlefield.value?.selectedTopicId));
-const currentRun = computed(() => preparation.value.runs.find(({ snapshot }) =>
-  snapshot.battlefieldId === battlefield.value?.id && snapshot.topicId === topic.value?.id));
-const legacy = computed(() => preparation.value.current === null ? preparation.value.legacy : null);
-const emptySession = createDemoSession(0, []);
-const session = computed(() => currentRun.value?.analysis ?? legacy.value ?? emptySession);
-const snapshot = computed(() => currentRun.value?.snapshot);
-const isFlood = computed(() => battlefield.value?.scenario === "flood");
-const floodRuns = useCloudMapFloodRuns(readSavedSession(floodRunStorageKey),
-  (value) => localStorage.setItem(floodRunStorageKey, value));
-onUnmounted(floodRuns.dispose);
-const floodRun = computed(() => floodRuns.current(snapshot.value));
-const floodPlayback = computed(() => floodRun.value && floodRuns.playback[floodRun.value.id]);
-const candidateIds = computed(() => snapshot.value?.anomalyIds ?? (legacy.value ? demoAnomalies.map((item) => item.id) : []));
-const candidates = computed(() => demoEvidence(candidateIds.value));
-const stage = ref(0);
-const pane = ref<"step" | "object" | "source" | "run" | "sdk">("step");
-const basketTab = ref<"current" | "pending" | "history">("current");
+const deep = useCloudMapDeepAnalysis();
+const activeRunId = computed(() => deep.runId.value);
+onMounted(() => { void deep.bootstrap(); });
+
+/** SDK 预设案例的异常直接作为本流程的输入，不再依赖战场/主题查询。 */
+const sdkObservations = computed<DemoObservation[]>(() => deep.presetAnomalies.value.map((item, index) => ({
+  id: item.id, name: item.object || `异常 ${index + 1}`, type: "预设异常",
+  regionId: item.source || "预设案例", summary: item.desc || item.id,
+  source: item.source, window: item.time, equipment: [],
+  coordinate: [-32.9 + index * 0.08, 29.8 - index * 0.04],
+})));
+const candidateIds = computed(() => sdkObservations.value.map((item) => item.id));
+
+const pane = ref<"step" | "deep" | "node">("step");
 const focused = ref("");
-const selectedRegion = ref<string | null>(null);
-const collapsed = ref(false);
-const question = ref("");
-const answer = ref("");
-const storageError = ref(false);
 const graphPanel = ref<HTMLElement | null>(null);
 const dialog = ref<HTMLDialogElement | null>(null);
 const reader = ref<HTMLElement | null>(null);
 const report = ref<ReportDocument | null>(null);
+/** 方案预览附带的模板下载动作；存在时弹窗下载走此 .doc 拼接，否则走通用 DOCX。 */
+const reportDownload = ref<(() => Promise<void>) | null>(null);
 const exporting = ref(false);
 const exportError = ref("");
-const preparationError = ref("");
-const showPreparation = ref(false);
-const contextFocused = ref(false);
-const demoMap = ref<InstanceType<typeof CloudMapDemoMap> | null>(null);
-const mapArea = computed(() => {
-  const area = snapshot.value?.battlefield ?? battlefield.value;
-  const bounds = area && validDemoBounds(area.bounds);
-  return bounds && area ? { id: area.id, name: area.name || "战场区域", bounds } : undefined;
-});
-const preparing = computed(() => Boolean(battlefield.value && (showPreparation.value || !currentRun.value)));
-const analysisReady = computed(() => Boolean((snapshot.value?.status === "success" || legacy.value) && !preparing.value));
-const floodInput = computed(() => floodInputIds(preparing.value ? undefined : snapshot.value, session.value.batch));
-
-watch(preparation, (value) => {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(value));
-    storageError.value = false;
-  } catch {
-    storageError.value = true;
-  }
-}, { deep: true });
-
-watch(session, (value) => {
-  const index = demoStages.findIndex((_, step) => !activeArtifacts(value, step).length);
-  changeStage(index < 0 ? 6 : index);
-  if (isFlood.value) pane.value = "run";
-  focused.value = "";
-  selectedRegion.value = null;
-  contextFocused.value = false;
-  basketTab.value = value.batch.length ? "current" : "pending";
-}, { immediate: true, flush: "post" });
-
-const byRef = computed(() => new Map(session.value.artifacts.map((artifact) => [artifact.ref, artifact])));
-const object = computed(() => byRef.value.get(focused.value));
-const anomaly = computed(() => candidates.value.find((item) => item.id === focused.value));
-const evidence = computed(() => object.value ? demoEvidence(demoRootIds(object.value)) : anomaly.value ? [anomaly.value] : []);
-const highlightedIds = computed(() => [...new Set([...session.value.batch, ...evidence.value.map((item) => item.id)])]);
-const active = computed(() => demoStages[stage.value]);
-const inputs = computed(() => stageInputs(session.value, stage.value));
-const outputs = computed(() => activeArtifacts(session.value, stage.value));
-const canRun = computed(() => !isFlood.value && analysisReady.value && (stage.value === 0 ? session.value.batch.length > 0 : inputs.value.length > 0));
-const history = computed(() => session.value.artifacts.filter((item) => item.stale).slice().reverse());
-const basketItems = computed(() => candidates.value.filter((item) => basketTab.value === "current"
-  ? session.value.batch.includes(item.id) : !session.value.batch.includes(item.id)));
-const stepSummary = (index: number) => {
-  if (!analysisReady.value) return "待异常查询";
-  const count = activeArtifacts(session.value, index).length;
-  if (count) return `${count} 项产物`;
-  if (session.value.artifacts.some((item) => item.stage === index && item.stale)) return "需更新";
-  return index === 0 || activeArtifacts(session.value, index - 1).length ? "待执行" : "待上游";
-};
 
 const cardWidth = 204;
 const columnWidth = 244;
 const rowHeight = 124;
+
+/** 顶部流程条：有运行状态时取运行时步骤，否则取 SDK 定义的 15 步。 */
+const flowSteps = computed(() => {
+  const runtime = deep.view.value.steps;
+  const source = runtime.length ? runtime : deep.stepDefs.value;
+  return source.map((step, index) => ({
+    id: step.step_id, name: step.name,
+    status: runtime.length ? step.status ?? "pending" : "pending", index,
+  }));
+});
+
+function statusLabel(value: string): string {
+  if (value === "done") return "已完成";
+  if (value === "running" || value === "busy") return "执行中";
+  if (value === "partial") return "部分完成";
+  if (value === "error") return "失败";
+  return "待执行";
+}
+
+const sdkArtifacts = computed(() => buildSdkGraphArtifacts(deep.stepResults.value, candidateIds.value));
+const byRef = computed(() => new Map<string, DeepAnalysisGraphArtifact>(
+  sdkArtifacts.value.map((artifact) => [artifact.ref, artifact])));
+
+/** 当前聚焦节点：SDK 产物或预设异常，供右侧属性面板使用。 */
+const focusedNode = computed<DeepAnalysisGraphArtifact | DemoObservation | null>(() =>
+  byRef.value.get(focused.value)
+  ?? sdkObservations.value.find((item) => item.id === focused.value)
+  ?? null);
+
 const graph = computed(() => {
   const batches = [
-    candidates.value.filter((item) => session.value.batch.includes(item.id)),
-    ...(isFlood.value ? [] : demoStages.map((_, index) => activeArtifacts(session.value, index))),
+    sdkObservations.value,
+    ...DEEP_ANALYSIS_STEP_ORDER.map((_, index) => sdkArtifacts.value.filter((item) => item.stepIndex === index)),
   ];
   const nodes = batches.flatMap((items, column) => items.map((item, row) => ({
     id: "ref" in item ? item.ref : item.id,
@@ -134,38 +95,44 @@ const graph = computed(() => {
       const middle = (x + target.x) / 2;
       return [{
         id: sourceRef + ">" + target.id, source: sourceRef, target: target.id,
-        path: `M ${x} ${y} C ${middle} ${y}, ${middle} ${endY}, ${target.x} ${endY}`
+        path: `M ${x} ${y} C ${middle} ${y}, ${middle} ${endY}, ${target.x} ${endY}`,
       }];
     });
   });
-  const visibleColumns = isFlood.value ? 1 : Math.max(stage.value + 2, ...nodes.map((item) => item.column + 1));
   return {
-    nodes, edges, visibleColumns, width: visibleColumns * columnWidth,
-    height: Math.max(1, ...batches.map((items) => items.length)) * rowHeight + 52
+    nodes, edges,
+    visibleColumns: Math.max(flowSteps.value.length + 1, ...nodes.map((item) => item.column + 1)),
+    width: Math.max(flowSteps.value.length + 1, ...nodes.map((item) => item.column + 1)) * columnWidth,
+    height: Math.max(1, ...batches.map((items) => items.length)) * rowHeight + 52,
   };
 });
-const graphLabels = ["异常输入", ...demoStages.map((item) => item.label)];
+
+const graphLabels = computed(() => ["异常事件", ...DEEP_ANALYSIS_STEP_ORDER.map((stepId) =>
+  deep.stepDefs.value.find((item) => item.step_id === stepId)?.name ?? bindingOf(stepId).localLabel)]);
+
+function graphNodeKind(entry: { item: unknown; column: number }): string {
+  if (!entry.item || typeof entry.item !== "object") return "anomaly";
+  if ("stepIndex" in entry.item && typeof (entry.item as DeepAnalysisGraphArtifact).stepId === "string") {
+    const localStage = bindingOf((entry.item as DeepAnalysisGraphArtifact).stepId).localStage;
+    return ["anomaly", "target-profile", "corridor", "plan-analysis", "converge", "blue", "red", "assessment"]
+      [Math.max(0, Math.min(7, localStage + 1))];
+  }
+  return "anomaly";
+}
+
 const graphRelated = computed(() => {
   const ids = new Set([focused.value]);
   function addSources(id: string) {
     for (const source of byRef.value.get(id)?.sourceRefs ?? []) {
-      if (!ids.has(source)) {
-        ids.add(source);
-        addSources(source);
-      }
+      if (!ids.has(source)) { ids.add(source); addSources(source); }
     }
   }
   addSources(focused.value);
   return ids;
 });
 
-async function focus(id: string, scroll = true) {
-  contextFocused.value = false;
+async function focus(id: string, scroll = true): Promise<void> {
   focused.value = id;
-  selectedRegion.value = null;
-  pane.value = "object";
-  question.value = "";
-  answer.value = "";
   if (!scroll) return;
   await nextTick();
   const panel = graphPanel.value;
@@ -175,261 +142,91 @@ async function focus(id: string, scroll = true) {
   }
 }
 
-function focusRegion(id: string) {
-  if (id === mapArea.value?.id) {
-    inspectContext();
-    return;
-  }
-  const item = candidates.value.find((entry) => entry.regionId === id);
-  if (item) void focus(item.id);
-  else { focused.value = ""; pane.value = "object"; }
-  selectedRegion.value = id;
+/** 点击节点：聚焦并切换到右侧「节点属性」页。 */
+function focusNode(id: string): void {
+  void focus(id, false);
+  pane.value = "node";
 }
 
-function changeStage(index: number) {
-  stage.value = index;
+/** 顶部流程按钮：切换到步骤页并滚动到对应阶段列。 */
+async function focusFlowStep(stepId: string, index: number): Promise<void> {
   pane.value = "step";
-  question.value = "";
-  answer.value = "";
-  void nextTick(() => graphPanel.value?.scrollTo({ left: Math.max(0, index * columnWidth - 12), behavior: "smooth" }));
+  const ref = sdkArtifacts.value.find((item) => item.stepId === stepId)?.ref;
+  if (ref) await focus(ref, false);
+  await nextTick();
+  graphPanel.value?.scrollTo({ left: Math.max(0, (index + 1) * columnWidth - 12), behavior: "smooth" });
 }
 
-function execute() {
-  if (!canRun.value) return;
-  const result = runDemoStage(session.value, stage.value, snapshot.value?.id);
-  if (result.length) void focus(result[0].ref);
-}
-
-function startRun() {
-  const pending = preparation.value.battlefields.find((item) => !item.locked);
-  if (pending) selectBattlefield(pending.id);
-  else {
-    const area = createBattlefield();
-    preparation.value.battlefields.push(area);
-    selectBattlefield(area.id);
-  }
-}
-
-function selectBattlefield(id: string | null) {
-  preparation.value.current = id;
-  showPreparation.value = false;
-  preparationError.value = "";
-  focused.value = "";
-  selectedRegion.value = null;
-  changeStage(stage.value);
-  if (isFlood.value) pane.value = "run";
-}
-
-function selectTopic(id: string) {
-  if (!battlefield.value) return;
-  battlefield.value.selectedTopicId = id;
-  showPreparation.value = false;
-  preparationError.value = "";
-  if (isFlood.value) pane.value = "run";
-  else void nextTick(inspectContext);
-}
-
-const topicStatus = (id: string) => {
-  const match = preparation.value.runs.find((item) => item.snapshot.topicId === id);
-  if (match?.snapshot.status === "loading") return "查询中";
-  if (match?.snapshot.status === "error") return "查询失败";
-  if (match?.snapshot.status === "empty") return "无异常";
-  if (match?.snapshot.battlefield.scenario === "flood") {
-    const run = floodRuns.current(match.snapshot);
-    if (!run) return "待演示";
-    if (run.outputs.length === floodRunContract.stages.length) return "已完成";
-    if (run.failure) return "待重试";
-    return floodRuns.playback[run.id] ? "运行中" : "可继续";
-  }
-  if (match && activeArtifacts(match.analysis, 6).length) return "已完成";
-  return match ? "分析中" : "待分析";
-};
-
-function inspectContext() {
-  focused.value = "";
-  contextFocused.value = true;
-  selectedRegion.value = mapArea.value?.id ?? null;
-  pane.value = "object";
-}
-
-function locateArea() {
-  if (!mapArea.value) return;
-  inspectContext();
-  void nextTick(() => demoMap.value?.fitArea());
-}
-
-async function query(simulateFailure: boolean) {
-  const area = battlefield.value;
-  if (!area?.selectedTopicId) return;
-  preparationError.value = "";
-  try {
-    const { run, created } = prepareDemoQuery(preparation.value, area, area.selectedTopicId);
-    showPreparation.value = false;
-    if (created) await executeDemoQuery(run.snapshot, simulateFailure);
-  } catch (error) {
-    preparationError.value = (error as Error).message;
-  }
-}
-
-async function retryQuery() {
-  const prior = snapshot.value;
-  if (!prior || prior.status !== "error") return;
-  prior.attempt++;
-  prior.status = "loading";
-  prior.error = "";
-  await executeDemoQuery(prior);
-}
-
-function startFloodRun(simulateFailure: boolean) {
-  if (snapshot.value && floodInput.value.length) floodRuns.start(snapshot.value, floodInput.value, simulateFailure);
-}
-
-function advanceFloodRun(mode: "manual" | "auto") {
-  if (floodRun.value) void floodRuns.advance(floodRun.value.id, mode);
-}
-
-function stopFloodRun() {
-  if (floodRun.value) floodRuns.stop(floodRun.value.id);
-}
-
-function toggleInput(id: string, event: Event) {
-  if (!candidateIds.value.includes(id)) return;
-  const checked = (event.target as HTMLInputElement).checked;
-  setDemoBatch(session.value, id, checked);
-  if (checked) basketTab.value = "current";
-  const previousPane = pane.value;
-  void focus(id);
-  pane.value = previousPane;
-}
-
-function localQuestion() {
-  question.value = active.value.question;
-  const item = object.value;
-  if (item) {
-    answer.value = `${item.name}（${item.ref}）。${item.summary} 引用 ${item.sourceRefs.join("、")}。待确认：${item.gap}`;
-  } else if (anomaly.value) {
-    answer.value = `${anomaly.value.summary} 观测时段 ${anomaly.value.window}，来源为${anomaly.value.source}。`;
-  } else {
-    answer.value = canRun.value ? `当前可执行「${active.value.label}」。完成后可选择产物复核引用与缺项。`
-      : "请先在上一步选择输入产物，再执行当前步骤。";
-  }
-}
-
-function openDocument(item: DemoArtifact) {
-  report.value = buildDemoDocument(item, session.value.artifacts, snapshot.value);
+function previewSdkDocument(value: ReportDocument, download?: () => Promise<void>): void {
+  report.value = value;
+  reportDownload.value = download ?? null;
   exportError.value = "";
   dialog.value?.showModal();
   void nextTick(() => { if (reader.value) reader.value.scrollTop = 0; });
 }
 
-function jumpToSection(id: string) {
-  const target = document.getElementById(`section-${id}`);
-  target?.scrollIntoView({ block: "start", behavior: "smooth" });
+function jumpToSection(id: string): void {
+  document.getElementById(`section-${id}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
-async function exportReport() {
-  if (!report.value || exporting.value) return;
+async function exportReport(): Promise<void> {
+  if ((!report.value && !reportDownload.value) || exporting.value) return;
   exporting.value = true;
   exportError.value = "";
   try {
-    const { downloadCloudMapDemoDocx } = await import("@/cloudmap/exportCloudMapDemoDocx");
-    await downloadCloudMapDemoDocx(report.value);
+    if (reportDownload.value) {
+      // 蓝方 / 红方方案：按提供的 Word 模板逐章拼接下载 .doc
+      await reportDownload.value();
+    } else {
+      const { downloadCloudMapDemoDocx } = await import("@/cloudmap/exportCloudMapDemoDocx");
+      await downloadCloudMapDemoDocx(report.value!);
+    }
   } catch (error) {
-    exportError.value = error instanceof Error ? error.message : "DOCX 导出失败";
+    exportError.value = error instanceof Error ? error.message : "文书下载失败";
   } finally {
     exporting.value = false;
   }
 }
+
+function closeReport(): void {
+  report.value = null;
+  reportDownload.value = null;
+  exportError.value = "";
+}
 </script>
 
 <template>
-  <main class="cloudmap-workspace cloudmap-demo" :aria-label="isFlood ? '云图洪涝应急演示' : '云图七步演示'">
+  <main class="cloudmap-workspace cloudmap-demo" aria-label="云图深度分析 · 15 步编排">
     <header class="demo-header">
       <div>
-        <h2>云图分析</h2>
-        <p>{{ battlefield?.name || (legacy ? '旧版演示记录' : '新战场') }} · 内置演示<span v-if="currentRun || legacy"> · 运行 {{ session.run }}</span></p>
+        <h2>云图分析 · 深度分析</h2>
+        <p>选择演习案例 → 新建批次 → 执行 15 步<span v-if="activeRunId"> · 批次 {{ activeRunId.slice(-12) }}</span></p>
       </div>
-      <button type="button" @click="startRun">新建战场</button>
     </header>
-    <nav v-if="battlefield" class="demo-preparation-bar" aria-label="前置步骤">
-      <button type="button" :aria-pressed="preparing" @click="showPreparation = true">前置 · 定义战场与选择主题</button>
-      <span v-if="topic">{{ topic.name || '未命名主题' }} · {{ topicStatus(topic.id) }}</span>
-      <button v-if="currentRun && showPreparation" type="button" @click="showPreparation = false">返回分析</button>
-    </nav>
-    <nav v-if="!isFlood" class="demo-steps" aria-label="分析步骤">
-      <button v-for="(item, index) in demoStages" :key="item.id" type="button" :class="{ active: analysisReady && stage === index }"
-        :data-kind="item.id" :aria-current="analysisReady && stage === index ? 'step' : undefined"
-        :disabled="!analysisReady" @click="changeStage(index)">
-        <span>{{ index + 1 }}</span><strong>{{ item.label }}</strong><small>{{ stepSummary(index) }}</small>
+
+    <nav class="demo-steps demo-flow" aria-label="15 步流程">
+      <button v-for="step in flowSteps" :key="step.id" type="button" :data-status="step.status"
+        :class="{ active: deep.view.value.currentStep === step.id }" @click="focusFlowStep(step.id, step.index)">
+        <span>{{ step.index + 1 }}</span><strong>{{ step.name }}</strong><small>{{ statusLabel(step.status) }}</small>
       </button>
     </nav>
 
-    <div class="demo-workbench" :class="{ 'map-collapsed': collapsed }">
-      <aside class="demo-panel demo-basket" aria-label="分析栏">
-        <h3>分析栏</h3>
-        <section class="demo-context-card demo-context-card--battlefield" aria-labelledby="demo-battlefield-label">
-          <h4 id="demo-battlefield-label"><label for="demo-battlefield-select">战场</label></h4>
-          <select id="demo-battlefield-select" :title="battlefield?.name"
-            :value="preparation.current ?? 'legacy'" @change="selectBattlefield(($event.target as HTMLSelectElement).value === 'legacy' ? null : ($event.target as HTMLSelectElement).value)">
-            <option v-for="area in preparation.battlefields" :key="area.id" :value="area.id">{{ area.name || '未命名战场' }} · {{ area.locked ? '已锁定' : '草稿' }}</option>
-            <option v-if="preparation.legacy" value="legacy">旧版演示记录</option>
-          </select>
-          <button v-if="battlefield" class="demo-text-btn" type="button" aria-label="查看战场条件"
-            @click="inspectContext">查看条件</button>
-          <CloudMapTimeRange v-if="battlefield?.locked" :start="battlefield.locked.window.start" :end="battlefield.locked.window.end" />
-          <small v-else-if="battlefield">条件尚未提交</small>
-        </section>
-        <section v-if="battlefield" class="demo-context-card demo-context-card--topic" aria-labelledby="demo-topic-label">
-          <h4 id="demo-topic-label">主题</h4>
-          <button v-for="item in battlefield.topics" :key="item.id" type="button" class="demo-text-btn demo-topic-button"
-            :aria-pressed="item.id === battlefield.selectedTopicId" @click="selectTopic(item.id)">
-            <span>{{ item.name || '未命名主题' }}</span>
-            <small>{{ topicStatus(item.id) }}</small>
-          </button>
-          <small v-if="!battlefield.topics.length">尚未添加主题</small>
-        </section>
-        <div class="demo-tabs">
-          <button v-for="[value, label, count] in [
-            ['current', '本次', session.batch.length], ['pending', '待分析', candidates.length - session.batch.length],
-            ['history', '历史', history.length],
-          ] as const" :key="value" type="button" :aria-pressed="basketTab === value" @click="basketTab = value">{{
-            label }} {{ count }}</button>
-        </div>
-        <div v-if="basketTab === 'history'" class="demo-stack">
-          <p v-if="!history.length" class="demo-muted">暂无历史版本</p>
-          <button v-for="item in history" :key="item.ref" type="button" class="demo-basket-card"
-            data-kind="history" :class="{ active: focused === item.ref }" @click="focus(item.ref)">
-            <strong>{{ item.name }}</strong><small>{{ item.ref }} · 历史</small>
-          </button>
-        </div>
-        <div v-else class="demo-stack">
-          <p v-if="!basketItems.length" class="demo-muted">暂无{{ basketTab === 'current' ? '本次' : '待分析' }}异常</p>
-          <div v-for="item in basketItems" :key="item.id" class="demo-basket-card"
+    <div class="demo-workbench">
+      <aside class="demo-panel demo-basket" aria-label="案例、批次与异常事件">
+        <CloudMapSdkSetup :deep="deep" />
+        <section class="demo-stack">
+          <h3>异常事件</h3>
+          <p class="demo-muted">{{ sdkObservations.length ? `来自所选案例的 ${sdkObservations.length} 条预设异常` : '选择案例并新建批次后显示' }}</p>
+          <div v-for="item in sdkObservations" :key="item.id" class="demo-basket-card"
             data-kind="anomaly" :class="{ active: focused === item.id }">
-            <button type="button" @click="focus(item.id)">
+            <button type="button" @click="focusNode(item.id)">
               <strong>{{ item.name }}</strong><small>{{ item.id }} · {{ item.type }}</small>
             </button>
-            <label><input type="checkbox" :checked="session.batch.includes(item.id)"
-                @change="toggleInput(item.id, $event)" />本次输入</label>
           </div>
-        </div>
-        <p v-if="storageError" class="demo-muted" role="status">浏览器无法保存当前运行。刷新前请完成所需导出。</p>
+        </section>
       </aside>
 
-      <div v-if="battlefield && preparing" class="demo-panel">
-        <CloudMapDemoPreparation :battlefield="battlefield" :error="preparationError" @query="query" @locate="locateArea" />
-      </div>
-      <section v-else-if="snapshot && snapshot.status !== 'success'" class="demo-panel demo-query-state" aria-label="异常查询">
-        <h3>异常查询</h3>
-        <p>{{ snapshot.question }}</p>
-        <p v-if="snapshot.status === 'loading'" role="status">正在查询演示记录…</p>
-        <p v-else-if="snapshot.status === 'empty'" role="status">未发现匹配异常。可选择同战场的其他主题继续分析。</p>
-        <template v-else>
-          <p role="alert">{{ snapshot.error }}</p>
-          <button type="button" class="demo-primary" @click="retryQuery">按锁定条件重试</button>
-        </template>
-      </section>
-      <section v-else class="demo-panel demo-graph" aria-label="分析关系图">
+      <section class="demo-panel demo-graph" aria-label="分析关系图">
         <div class="demo-graph-head">
           <h3>分析关系图</h3><button type="button"
             @click="graphPanel?.scrollTo({ left: 0, top: 0, behavior: 'smooth' })">回到输入</button>
@@ -444,9 +241,9 @@ async function exportReport() {
             </svg>
             <button v-for="entry in graph.nodes" :key="entry.id" type="button" class="demo-graph-card"
               :class="{ active: focused === entry.id, related: graphRelated.has(entry.id) }"
-              :data-kind="demoStages[entry.column - 1]?.id ?? 'anomaly'"
+              :data-kind="graphNodeKind(entry)"
               :style="{ left: entry.x + 'px', top: entry.y + 'px', width: cardWidth + 'px' }"
-              :aria-pressed="focused === entry.id" @click="focus(entry.id, false)">
+              :aria-pressed="focused === entry.id" @click="focusNode(entry.id)">
               <small>{{ 'level' in entry.item ? entry.item.level : entry.item.type }}</small>
               <strong>{{ entry.item.name }}</strong>
               <span>{{ entry.id }}</span>
@@ -457,163 +254,26 @@ async function exportReport() {
 
       <aside class="demo-panel demo-inspector" aria-label="右侧检查器">
         <div class="demo-tabs demo-inspector-switch" role="group" aria-label="检查器视图">
-          <template v-for="[value, label] in [['step', '步骤'], ['object', '对象'], ['source', '知识溯源'], ['run', '运行'], ['sdk', 'SDK 自检']] as const" :key="value">
-            <button v-if="value !== 'step' || !isFlood" type="button" :data-pane="value" :aria-pressed="pane === value"
-              @click="pane = value">{{ label }}</button>
-          </template>
+          <button type="button" data-pane="step" :aria-pressed="pane === 'step'" @click="pane = 'step'">步骤</button>
+          <button type="button" data-pane="deep" :aria-pressed="pane === 'deep'" @click="pane = 'deep'">运行日志</button>
+          <button type="button" data-pane="node" :aria-pressed="pane === 'node'" @click="pane = 'node'">节点属性</button>
         </div>
-        <CloudMapSdkCheck v-if="pane === 'sdk'" class="demo-stack demo-inspector-pane" data-pane="sdk" />
-        <CloudMapFloodRunPanel v-else-if="pane === 'run'" :key="topic?.id" class="demo-inspector-pane" data-pane="run"
-          :eligible="isFlood" :query-status="snapshot?.status" :input-count="floodInput.length" :run="floodRun"
-          :playback="floodPlayback" :storage-error="floodRuns.storageError.value" @start="startFloodRun"
-          @advance="advanceFloodRun" @stop="stopFloodRun" @evidence="focus" />
-        <section v-else-if="pane === 'step'" class="demo-stack demo-inspector-pane" data-pane="step">
-          <template v-if="!analysisReady">
-            <h3>{{ preparing ? '准备本次运行' : '异常查询' }}</h3>
-            <p>保存战场和主题后提交查询，再从分析栏勾选返回的异常开始目标判性。</p>
-          </template>
-          <template v-else>
-          <h3>{{ active.label }}</h3>
-          <p class="demo-muted">{{ stage === 0 ? '从分析栏选择至少一条异常。'
-            : stage >= 4 ? '从上一步选择一项产物。' : '从上一步选择一项或多项产物。' }}</p>
-          <p v-if="stage === 0">{{ session.batch.length }} 条异常已选</p>
-          <ul v-else class="demo-ref-list">
-            <li v-for="item in activeArtifacts(session, stage - 1)" :key="item.ref">
-              <label><input :type="stage >= 4 ? 'radio' : 'checkbox'" name="stage-input"
-                  :checked="session.selected.includes(item.ref)"
-                  @change="selectDemoArtifact(session, item, ($event.target as HTMLInputElement).checked)" />{{
-                    item.name }}</label>
-            </li>
-          </ul>
-          <button class="demo-primary" type="button" :disabled="!canRun" @click="execute">{{ outputs.length ? '重新执行' :
-            active.action }}</button>
-          <button v-for="item in outputs" :key="item.ref" type="button" class="demo-text-btn demo-output"
-            :data-kind="demoStages[item.stage]?.id" @click="focus(item.ref)">{{ item.name }} →</button>
-          </template>
-        </section>
-        <section v-else-if="pane === 'object'" class="demo-stack demo-inspector-pane" data-pane="object">
-          <template v-if="contextFocused && battlefield">
-            <h3>{{ battlefield.name || '未命名战场' }}</h3>
-            <dl>
-              <dt>区域</dt><dd>{{ mapArea ? Object.values(mapArea.bounds).join(' / ') : '待填写' }}</dd>
-              <dt>重点关注</dt><dd>{{ battlefield.focusAreas.join('、') || '全部' }}</dd>
-              <dt>关键词</dt><dd>{{ battlefield.keywords.join('、') || '全部' }}</dd>
-              <dt>状态</dt><dd>{{ battlefield.locked ? '已锁定' : '草稿' }}</dd>
-            </dl>
-            <template v-if="topic">
-              <h4>{{ topic.name || '未命名主题' }}</h4>
-              <p>{{ topic.purpose || '待填写关注目的' }}</p>
-              <dl>
-                <dt>主题类型</dt><dd>{{ topic.type }}</dd>
-                <dt>主题关注</dt><dd>{{ topic.focusAreas.join('、') || '全部' }}</dd>
-                <dt>主题关键词</dt><dd>{{ topic.keywords.join('、') || '全部' }}</dd>
-                <template v-if="!isFlood">
-                  <dt>参与方</dt><dd>红方 {{ topic.participants.red.join('、') || '待明确' }} · 蓝方 {{ topic.participants.blue.join('、') || '待明确' }}</dd>
-                </template>
-                <dt>窗口</dt><dd>{{ topic.observationWindow.amount ?? '待填写' }} {{ windowUnits[topic.observationWindow.unit] }}</dd>
-              </dl>
-            </template>
-          </template>
-          <template v-else-if="object">
-            <small class="demo-muted demo-kind" :data-kind="object.stale ? 'history' : demoStages[object.stage]?.id">
-              {{ object.ref }} · {{ object.stale ? '历史版本' : object.status }}
-            </small>
-            <h3>{{ object.name }}</h3>
-            <p>{{ object.summary }}</p>
-            <dl>
-              <template v-for="[label, value] in object.fields" :key="label">
-                <dt>{{ label }}</dt>
-                <dd>{{ value }}</dd>
-              </template>
-              <dt>来源异常</dt>
-              <dd>{{ object.anomaly.replaceAll(',', ' / ') }}</dd>
-              <dt>待确认</dt>
-              <dd>{{ object.gap }}</dd>
-            </dl>
-            <button v-if="object.stage < 6 && !object.stale" type="button" class="demo-primary"
-              @click="selectDemoArtifact(session, object, true); changeStage(object.stage + 1)">选为下一步输入</button>
-            <button v-if="object.stage >= 4" type="button" class="demo-primary"
-              @click="openDocument(object)">预览完整文书</button>
-            <h4 v-if="object.children.length">组内产出</h4>
-            <details v-for="item in object.children" :key="item.id">
-              <summary>{{ item.section }} · {{ item.name }}</summary>
-              <dl><template v-for="[label, value] in item.fields" :key="label">
-                  <dt>{{ label }}</dt>
-                  <dd>{{ value }}</dd>
-                </template>
-              </dl>
-            </details>
-          </template>
-          <template v-else-if="anomaly">
-            <small class="demo-muted demo-kind" data-kind="anomaly">{{ anomaly.id }} · {{ anomaly.type }}</small>
-            <h3>{{ anomaly.name }}</h3>
-            <p>{{ anomaly.summary }}</p>
-            <dl>
-              <dt>区域</dt>
-              <dd>{{ anomaly.regionId }}</dd>
-              <dt>时段</dt>
-              <dd>{{ anomaly.window }}</dd>
-              <dt>{{ isFlood ? '记录设备' : '装备' }}</dt>
-              <dd>{{ anomaly.equipment.join('、') }}</dd>
-              <dt>来源</dt>
-              <dd>{{ anomaly.source }}</dd>
-            </dl>
-          </template>
-          <template v-else-if="selectedRegion">
-            <h3>{{ selectedRegion }} · 演示区域</h3>
-            <p>在当前分析栏中暂无对应观测。</p>
-          </template>
-          <p v-else class="demo-muted">请选择一个异常或步骤产物</p>
-        </section>
-        <section v-else class="demo-stack demo-inspector-pane" data-pane="source">
-          <h3>知识溯源</h3>
-          <dl v-if="snapshot">
-            <dt>查询快照</dt><dd>{{ snapshot.id }}</dd>
-            <dt>战场／主题</dt><dd>{{ snapshot.battlefield.name }}／{{ snapshot.topic.name }}</dd>
-            <dt>数据集</dt><dd>{{ snapshot.datasetVersion }}</dd>
-            <dt>查询时间</dt><dd>{{ snapshot.submittedAt }}</dd>
-            <dt>有效时段</dt><dd><CloudMapTimeRange :start="snapshot.window.start" :end="snapshot.window.end" /></dd>
-            <dt>战场条件</dt><dd>{{ [...snapshot.battlefield.focusAreas, ...snapshot.battlefield.keywords].join('、') || '全部' }}</dd>
-            <dt>主题条件</dt><dd>{{ [...snapshot.topic.focusAreas, ...snapshot.topic.keywords].join('、') || '全部' }}</dd>
-          </dl>
-          <p v-else-if="legacy" class="demo-muted">此版本早于战场和主题快照。</p>
-          <template v-if="object">
-            <p>{{ object.source }}</p>
-            <h4>直接上游</h4>
-            <button v-for="id in object.sourceRefs" :key="id" type="button" class="demo-text-btn" @click="focus(id)">
-              {{byRef.get(id)?.name ?? demoAnomalies.find((item) => item.id === id)?.name ?? id}} · {{ id }}
-            </button>
-          </template>
-          <h4 v-if="evidence.length">观测证据</h4>
-          <div v-for="item in evidence" :key="item.id" class="demo-source">
-            <button type="button" class="demo-text-btn" @click="focus(item.id)">{{ item.id }} · {{ item.name }}</button>
-            <small>{{ item.source }} · {{ item.window }}</small>
-            <p>{{ item.summary }}</p>
-          </div>
-          <p v-if="!evidence.length" class="demo-muted">请选择对象以查看它引用的观测</p>
-        </section>
-        <section v-if="analysisReady && !isFlood && pane !== 'run' && pane !== 'sdk'" class="demo-qa demo-stack">
-          <h4>本地问答</h4>
-          <button type="button" class="demo-text-btn" @click="localQuestion">{{ active.question }}</button>
-          <p v-if="question" role="status">{{ answer }}</p>
-        </section>
+        <CloudMapDeepAnalysisPanel v-if="pane === 'step'" section="step" class="demo-inspector-pane" data-pane="step"
+          :deep="deep" @preview="previewSdkDocument" @focus="focus($event, false)" />
+        <CloudMapDeepAnalysisPanel v-else-if="pane === 'deep'" section="analysis" class="demo-inspector-pane"
+          data-pane="deep" :deep="deep" @preview="previewSdkDocument" @focus="focus($event, false)" />
+        <CloudMapNodePropertyPanel v-else class="demo-inspector-pane" data-pane="node" :node="focusedNode" />
       </aside>
-
-      <div class="demo-map">
-        <CloudMapDemoMap ref="demoMap" v-model:collapsed="collapsed" :selected-ids="highlightedIds" :region-id="selectedRegion"
-          :anomaly-ids="candidateIds" :area="mapArea"
-          @anomaly="focus($event)" @region="focusRegion" />
-      </div>
     </div>
 
-    <dialog ref="dialog" class="demo-dialog" aria-labelledby="demo-document-title" @close="report = null">
+    <dialog ref="dialog" class="demo-dialog" aria-labelledby="demo-document-title" @close="closeReport">
       <template v-if="report">
         <header>
           <div>
             <h2 id="demo-document-title">{{ report.metadata.title }}</h2><small>{{ report.metadata.reportNo }}</small>
           </div>
-          <button type="button" class="demo-primary" :disabled="exporting" @click="exportReport">{{ exporting ? '导出中…' :
-            '下载 DOCX' }}</button>
+          <button type="button" class="demo-primary" :disabled="exporting" @click="exportReport">{{ exporting ? '下载中…' :
+            reportDownload ? '下载 DOC' : '下载 DOCX' }}</button>
           <button type="button" @click="dialog?.close()">关闭</button>
         </header>
         <p v-if="exportError" class="demo-export-error" role="alert">{{ exportError }}</p>
@@ -710,10 +370,16 @@ async function exportReport() {
 
 .demo-steps {
   display: grid;
-  grid-template-columns: repeat(7, minmax(105px, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(112px, 1fr);
   gap: 5px;
   overflow-x: auto;
 }
+
+.demo-flow button[data-status="done"] span { border-color: var(--color-success, #2e7d32); }
+.demo-flow button[data-status="error"] span,
+.demo-flow button[data-status="partial"] span { border-color: var(--color-danger, #c62828); }
+.demo-flow button[data-status="running"] span { border-color: var(--color-primary); }
 
 .demo-steps button {
   display: grid;
@@ -753,14 +419,10 @@ async function exportReport() {
 
 .demo-workbench {
   display: grid;
-  grid-template-columns: minmax(152px, 0.58fr) minmax(235px, 2fr) minmax(205px, 0.85fr) minmax(264px, 1.35fr);
+  grid-template-columns: minmax(220px, 0.75fr) minmax(280px, 2fr) minmax(300px, 1.35fr);
   gap: 6px;
   flex: 1;
   min-height: 0;
-}
-
-.demo-workbench.map-collapsed {
-  grid-template-columns: minmax(152px, 0.48fr) minmax(235px, 2fr) minmax(225px, 0.75fr) 43px;
 }
 
 .demo-panel {
@@ -1116,12 +778,12 @@ button.demo-basket-card {
   --demo-pane-color: var(--color-primary);
 }
 
-[data-theme="dark-navy"] .demo-inspector [data-pane="object"] {
-  --demo-pane-color: var(--color-accent);
+[data-theme="dark-navy"] .demo-inspector [data-pane="deep"] {
+  --demo-pane-color: var(--color-analysis);
 }
 
-[data-theme="dark-navy"] .demo-inspector [data-pane="source"] {
-  --demo-pane-color: var(--color-analysis);
+[data-theme="dark-navy"] .demo-inspector [data-pane="node"] {
+  --demo-pane-color: var(--color-accent);
 }
 
 [data-theme="dark-navy"] .demo-inspector-switch {
@@ -1133,16 +795,16 @@ button.demo-basket-card {
   min-height: 36px;
   min-width: 0;
   padding: 6px 2px;
-  background: color-mix(in srgb, var(--demo-pane-color) 13%, var(--color-surface-inset));
-  border-color: color-mix(in srgb, var(--demo-pane-color) 42%, var(--color-border));
-  box-shadow: inset 0 2px var(--demo-pane-color);
-  color: color-mix(in srgb, var(--demo-pane-color) 55%, var(--color-text-primary));
+  background: var(--color-surface-inset);
+  border-color: var(--color-border);
+  color: var(--color-text-secondary);
   font-weight: 650;
 }
 
 [data-theme="dark-navy"] .cloudmap-demo .demo-inspector-switch button:is(:hover, [aria-pressed="true"]) {
   background: color-mix(in srgb, var(--demo-pane-color) 29%, var(--color-surface-inset));
   border-color: var(--demo-pane-color);
+  box-shadow: inset 0 2px var(--demo-pane-color);
   color: var(--color-text-title);
 }
 
@@ -1244,47 +906,21 @@ button.demo-basket-card {
 }
 
 @media (max-width: 1050px) {
-
-  .demo-workbench,
-  .demo-workbench.map-collapsed {
-    grid-template-columns: 160px minmax(200px, 1fr) 220px;
-    grid-template-rows: minmax(285px, 1fr) 380px;
+  .demo-workbench {
+    grid-template-columns: 180px minmax(200px, 1fr) 260px;
     overflow: auto;
-  }
-
-  .demo-map {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
-
-  .map-collapsed {
-    grid-template-rows: minmax(285px, 1fr) 100px !important;
-  }
-
-  .map-collapsed .demo-map {
-    width: 43px;
-    justify-self: end;
   }
 }
 
 @media (max-width: 660px) {
-
-  .demo-workbench,
-  .demo-workbench.map-collapsed {
-    grid-template-columns: 125px minmax(170px, 1fr);
-    grid-template-rows: 275px 230px 380px;
+  .demo-workbench {
+    grid-template-columns: minmax(160px, 1fr) minmax(200px, 1.4fr);
+    grid-template-rows: 300px auto;
+    overflow: auto;
   }
 
   .demo-inspector {
     grid-column: 1 / -1;
-  }
-
-  .demo-map {
-    grid-row: 3;
-  }
-
-  .demo-workbench.map-collapsed {
-    grid-template-rows: 275px 230px 100px !important;
   }
 
   .demo-reader {

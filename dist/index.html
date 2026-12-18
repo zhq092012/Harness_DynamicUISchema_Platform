@@ -11,24 +11,22 @@
           var key = "harness-theme-preference";
           var pref = localStorage.getItem(key);
           var resolved = "light";
-          if (pref === "dark") {
-            resolved = "dark";
-          } else if (pref === "light") {
-            resolved = "light";
+          if (pref === "light" || pref === "dark" || pref === "dark-navy") {
+            resolved = pref;
           } else {
             resolved = window.matchMedia("(prefers-color-scheme: dark)").matches
               ? "dark"
               : "light";
           }
           document.documentElement.setAttribute("data-theme", resolved);
-          document.documentElement.style.colorScheme = resolved;
+          document.documentElement.style.colorScheme = resolved === "light" ? "light" : "dark";
         } catch (e) {
           document.documentElement.setAttribute("data-theme", "light");
         }
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-vy1GANMe.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-BrV4_6eW.css">
+    <script type="module" crossorigin src="/assets/index-BEQAvE1e.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-Wdcj2GY_.css">
   </head>
   <body>
     <div id="app"></div>

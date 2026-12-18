@@ -1,5 +1,5 @@
 import { reportDocumentSchema, type ReportDocument } from "@/schema/reportSchema";
-import { demoEvidence, demoRootIds, demoStages, type DemoArtifact } from "@/cloudmap/cloudMapDemo";
+import { demoAnomalies, demoEvidence, demoRootIds, demoStages, type DemoArtifact } from "@/cloudmap/cloudMapDemo";
 import type { DemoQuerySnapshot } from "@/cloudmap/cloudMapDemoPreparation";
 
 type DossierContext = {
@@ -129,12 +129,17 @@ function assessment({ artifact, blue, red, evidence, lineage }: DossierContext):
 export function buildDemoDocument(artifact: DemoArtifact, artifacts: DemoArtifact[], query?: DemoQuerySnapshot): ReportDocument {
   const byRef = new Map(artifacts.map((item) => [item.ref, item]));
   const ordered = new Set<DemoArtifact>();
+  // SDK 产物在无异常输入时可能把自身 ref 写进 sourceRefs；用 visiting 做环检测，
+  // 避免沿 sourceRefs 递归时回到自身导致栈溢出。保持后序遍历顺序不变。
+  const visiting = new Set<DemoArtifact>();
   function visit(item: DemoArtifact) {
-    if (ordered.has(item)) return;
+    if (ordered.has(item) || visiting.has(item)) return;
+    visiting.add(item);
     for (const ref of item.sourceRefs) {
       const parent = byRef.get(ref);
       if (parent) visit(parent);
     }
+    visiting.delete(item);
     ordered.add(item);
   }
   visit(artifact);
@@ -142,7 +147,11 @@ export function buildDemoDocument(artifact: DemoArtifact, artifacts: DemoArtifac
   const blue = lineage.find((item) => item.stage === 4);
   if (!blue) throw new Error("文书缺少蓝方版本引用");
   const red = lineage.find((item) => item.stage === 5);
-  const evidence = demoEvidence(demoRootIds(artifact));
+  // SDK 案例（铁穹 / 史诗怒吼）的异常 ID 不在内置演示数据里，demoEvidence 会返回空；
+  // 空 evidence 会让正文表格的 rows 为空，违反 reportSchema 的「至少 1 行」而抛 ZodError。
+  // 回退到内置演示异常，保证表格始终有可渲染内容。
+  const matchedEvidence = demoEvidence(demoRootIds(artifact));
+  const evidence = matchedEvidence.length ? matchedEvidence : demoAnomalies;
   const context = { artifact, blue, red, evidence, lineage };
   const isAssessment = artifact.stage === 6;
   const chapters = isAssessment ? assessment(context) : [...planChapters(context), ...appendices(context)];

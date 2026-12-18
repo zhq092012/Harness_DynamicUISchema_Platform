@@ -81,12 +81,26 @@ export default defineConfig(({ mode }) => {
   const { DEEP_ANALYSIS_PROXY_TARGET } = loadEnv(mode, process.cwd(), "DEEP_ANALYSIS_");
   if (!DEEP_ANALYSIS_PROXY_TARGET) return config;
 
-  const bootstrapProxy: ProxyOptions = {
+  /**
+   * SDK 的全部 REST + SSE 接口走同一代理；SSE 单步最长数分钟、全流程 20~30 分钟，
+   * 因此关闭缓冲并放宽超时。SDK 以 location.origin 为 baseUrl，无需跨域配置。
+   */
+  const deepAnalysisProxy: ProxyOptions = {
     target: DEEP_ANALYSIS_PROXY_TARGET,
     changeOrigin: true,
-    proxyTimeout: 5_000,
-    bypass: (request) => request.method === "GET" ? undefined : false,
+    proxyTimeout: 3_600_000,
+    timeout: 3_600_000,
+    headers: { Connection: "" },
+    configure: (proxy) => {
+      proxy.on("proxyRes", (proxyRes) => {
+        proxyRes.headers["x-accel-buffering"] = "no";
+        proxyRes.headers["cache-control"] = "no-cache, no-transform";
+      });
+    },
   };
-  const proxy = { "^/api/deep-analysis/bootstrap$": bootstrapProxy };
+  const proxy = {
+    "^/api/deep-analysis(/|$)": deepAnalysisProxy,
+    "^/api/health$": deepAnalysisProxy,
+  };
   return mergeConfig(config, { server: { proxy }, preview: { proxy } });
 });

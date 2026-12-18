@@ -25,6 +25,8 @@ const topic = z.strictObject({
 const battlefield = z.strictObject({
   id: z.string(), name: z.string(), bounds: bbox, focusAreas: tags, keywords: tags,
   scenario: z.literal("flood").optional(),
+  /** SDK 预设案例 id（japan_exercise / epic_roar），用于深度分析自动选中案例。 */
+  presetId: z.string().optional(),
   timeRange: z.strictObject({ mode: z.enum(["absolute", "recent"]), start: z.string(), end: z.string(), recent: draftDuration }),
   topics: z.array(topic), selectedTopicId: z.string().nullable(),
   locked: z.strictObject({ at: z.iso.datetime(), window: interval }).nullable(),
@@ -79,20 +81,53 @@ export function addDemoTopic(area: DemoBattlefield): DemoTopic | undefined {
   return item;
 }
 
-export function loadDemoBattlefield(area: DemoBattlefield) {
+/** SDK preset.case_name 与战场案例一一对应。 */
+export const exerciseBattlefields = [
+  { id: "japan_exercise", name: "铁穹-2026 IRON DOME（演习虚构）· 蓝方=日美 / 红方=朝鲜（防御）",
+    bounds: { west: -33.5, south: 29.3, east: -32, north: 30.5 },
+    red: ["朝鲜"], blue: ["日本", "美国"],
+    topics: [
+      { name: "空中与导弹异常复核", purpose: "复核空中目标与导弹活动征候", focusAreas: ["异常征候"], keywords: ["浮标"] },
+      { name: "通道与情报汇总复核", purpose: "核验通道动态与情报回传记录", focusAreas: ["通航与港口动态"], keywords: ["测绘"] },
+    ] },
+  { id: "epic_roar", name: "史诗怒吼 EPIC ROAR（演习虚构）· 蓝方=美以 / 红方=伊朗（防御）",
+    bounds: { west: -33.5, south: 29.3, east: -32, north: 30.5 },
+    red: ["伊朗"], blue: ["美国", "以色列"],
+    topics: [
+      { name: "空中与导弹异常复核", purpose: "复核空中目标与导弹活动征候", focusAreas: ["异常征候"], keywords: ["浮标"] },
+      { name: "通道与情报汇总复核", purpose: "核验通道动态与情报回传记录", focusAreas: ["通航与港口动态"], keywords: ["测绘"] },
+    ] },
+] as const;
+
+/** 加载 SDK 预设对应的战场案例：写入 case_name、参演方，并联动 SDK preset id。 */
+export function loadExerciseBattlefield(area: DemoBattlefield, presetId: string) {
   if (area.locked) return;
+  const exercise = exerciseBattlefields.find((item) => item.id === presetId) ?? exerciseBattlefields[0];
   delete area.scenario;
   const example = createBattlefield();
-  Object.assign(area, example, { id: area.id, name: "北大西洋历史观测演示",
-    bounds: { west: -33.5, south: 29.3, east: -32, north: 30.5 },
+  Object.assign(area, example, { id: area.id, presetId: exercise.id, name: exercise.name,
+    bounds: { ...exercise.bounds },
     focusAreas: ["异常征候", "通航与港口动态"],
     timeRange: { ...example.timeRange, mode: "absolute",
       start: localInput(new Date("2026-02-28T08:00:00Z")), end: localInput(new Date("2026-02-28T09:00:00Z")) } });
-  Object.assign(addDemoTopic(area)!, { name: "浮标巡检复核", purpose: "复核时间基准和观测缺口",
-    type: "异常复核", focusAreas: ["异常征候"], keywords: ["浮标"] });
-  Object.assign(addDemoTopic(area)!, { name: "外海测绘复核", purpose: "核验例行活动和登记记录",
-    type: "专题汇总", focusAreas: ["通航与港口动态"], keywords: ["测绘"] });
+  for (const topicDef of exercise.topics) {
+    Object.assign(addDemoTopic(area)!, { ...topicDef, type: "异常复核",
+      participants: { red: [...exercise.red], blue: [...exercise.blue] } });
+  }
   area.selectedTopicId = area.topics[0].id;
+}
+
+/** 兼容既有演示入口：默认加载铁穹-2026。 */
+export function loadDemoBattlefield(area: DemoBattlefield) {
+  loadExerciseBattlefield(area, "japan_exercise");
+}
+
+export function loadIronDomeBattlefield(area: DemoBattlefield) {
+  loadExerciseBattlefield(area, "japan_exercise");
+}
+
+export function loadEpicRoarBattlefield(area: DemoBattlefield) {
+  loadExerciseBattlefield(area, "epic_roar");
 }
 
 export function loadFloodBattlefield(area: DemoBattlefield) {
@@ -108,20 +143,66 @@ export function loadFloodBattlefield(area: DemoBattlefield) {
   area.selectedTopicId = area.topics[0].id;
 }
 
+/**
+ * 只保留 SDK 预设对应的两个案例：按 presetId 去重，丢弃洪涝/草稿/旧版演示记录。
+ * 旧存档中同一案例可能存在多份（含已锁定副本），优先保留有运行记录的那个。
+ */
+function normalizeExerciseStore(state: DemoPreparation): DemoPreparation {
+  const hasRun = (id: string) => state.runs.some(({ snapshot }) => snapshot.battlefieldId === id);
+  const rank = (area: DemoBattlefield) => (area.locked ? 2 : 0) + (hasRun(area.id) ? 1 : 0);
+  const candidates = [...state.battlefields].sort((a, b) => rank(b) - rank(a));
+  const kept: DemoBattlefield[] = [];
+  const used = new Set<string>();
+
+  for (const exercise of exerciseBattlefields) {
+    const match = candidates.find((area) => !used.has(area.id) && (
+      area.presetId === exercise.id || area.name === exercise.name
+      || area.name.startsWith(exercise.id === "japan_exercise" ? "铁穹" : "史诗怒吼")
+      || (area.name === "北大西洋历史观测演示" && exercise.id === "japan_exercise")
+    ));
+    if (match) {
+      match.name = exercise.name;
+      match.presetId = exercise.id;
+      delete match.scenario;
+      used.add(match.id);
+      kept.push(match);
+    } else {
+      const area = createBattlefield();
+      loadExerciseBattlefield(area, exercise.id);
+      used.add(area.id);
+      kept.push(area);
+    }
+  }
+
+  const keepIds = new Set(kept.map((area) => area.id));
+  const presetById = new Map(kept.map((area) => [area.id, area]));
+  state.runs = state.runs.filter(({ snapshot }) => {
+    if (!keepIds.has(snapshot.battlefieldId)) return false;
+    const area = presetById.get(snapshot.battlefieldId)!;
+    snapshot.battlefield.name = area.name;
+    snapshot.battlefield.presetId = area.presetId;
+    delete snapshot.battlefield.scenario;
+    return true;
+  });
+  state.battlefields = kept;
+  state.current = state.current && keepIds.has(state.current) ? state.current : kept[0].id;
+  state.legacy = null;
+  return state;
+}
+
 export function restoreDemoPreparation(value: string | null, legacyValue: string | null): DemoPreparation {
   try {
     const state = storeSchema.parse(JSON.parse(value ?? "null"));
-    for (const { snapshot } of state.runs) {
-      if (snapshot.status === "loading") {
-        snapshot.status = "error";
-        snapshot.error = "查询中断，请按已锁定条件重试。";
-      }
-    }
-    return state;
+    return normalizeExerciseStore(state);
   } catch {
-    const area = createBattlefield();
-    const legacy = legacyValue ? restoreDemoSession(legacyValue) : null;
-    return { version: 2, battlefields: [area], current: area.id, runs: [], legacy, nextRun: (legacy?.run ?? 0) + 1 };
+    const battlefields = exerciseBattlefields.map((exercise) => {
+      const area = createBattlefield();
+      loadExerciseBattlefield(area, exercise.id);
+      return area;
+    });
+    // 旧版演示记录不再作为可选战场展示，仅保留运行编号连续性。
+    const legacyRun = legacyValue ? restoreDemoSession(legacyValue)?.run ?? 0 : 0;
+    return { version: 2, battlefields, current: battlefields[0].id, runs: [], legacy: null, nextRun: legacyRun + 1 };
   }
 }
 
