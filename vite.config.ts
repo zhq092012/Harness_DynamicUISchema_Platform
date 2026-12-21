@@ -25,7 +25,7 @@ const config = defineConfig({
     },
   },
   server: {
-    port: 7108,
+    port: 7104,
     /** 允许通过局域网 IP 访问前端（如 http://192.168.x.x:5173） */
     host: true,
     proxy: {
