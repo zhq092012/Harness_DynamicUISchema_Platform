@@ -13,16 +13,16 @@ export const THEME_PREFERENCE_OPTIONS: ReadonlyArray<{
   value: ThemePreference;
   label: string;
 }> = [
-  { value: "light", label: "浅色" },
-  { value: "dark", label: "深色" },
-  { value: "dark-navy", label: "深蓝态势" },
-  { value: "system", label: "跟随系统" },
-];
+    { value: "light", label: "浅色" },
+    { value: "dark", label: "深色" },
+    { value: "dark-navy", label: "深蓝" },
+    { value: "system", label: "跟随系统" },
+  ];
 
-/** 用户选择的主题偏好（含 system） */
-const themePreference = ref<ThemePreference>("system");
+/** 用户选择的主题偏好（含 system），默认深蓝态势 */
+const themePreference = ref<ThemePreference>("dark-navy");
 /** 当前解析后生效的主题 */
-const resolvedTheme = ref<ResolvedTheme>("light");
+const resolvedTheme = ref<ResolvedTheme>("dark-navy");
 /** 主题变更代次；图表等仅监听此值以刷新样式，避免 remount */
 const themeRevision = shallowRef(0);
 

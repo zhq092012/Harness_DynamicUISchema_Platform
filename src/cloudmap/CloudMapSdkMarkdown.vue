@@ -3,17 +3,17 @@
  * 深度分析 SDK 输出正文的安全 Markdown 渲染。
  * 仅渲染 MarkdownIt 生成的 HTML（html:false），不执行原文中的脚本或标签。
  */
-import MarkdownIt from "markdown-it";
 import { computed } from "vue";
+import { renderMarkdown } from "@/services/markdown";
 
 const props = defineProps<{ source: string }>();
 
-const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
-const html = computed(() => md.render(String(props.source ?? "")));
+const result = computed(() => renderMarkdown(String(props.source ?? "")));
 </script>
 
 <template>
-  <div class="sdk-markdown" v-html="html"></div>
+  <p v-if="result.error" role="alert">Markdown 渲染失败：{{ result.error }}</p>
+  <div v-else class="sdk-markdown" v-html="result.html"></div>
 </template>
 
 <style scoped>
@@ -44,4 +44,20 @@ const html = computed(() => md.render(String(props.source ?? "")));
   background: var(--color-surface-muted);
 }
 .sdk-markdown :deep(hr) { border: 0; border-top: 1px solid var(--color-border); margin: 8px 0; }
+.sdk-markdown :deep(table) {
+  width: 100%;
+  margin: 6px 0;
+  border-collapse: collapse;
+}
+.sdk-markdown :deep(th),
+.sdk-markdown :deep(td) {
+  border: 1px solid var(--color-border-strong, var(--color-border));
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.sdk-markdown :deep(th) {
+  font-weight: 600;
+  background: var(--color-surface-muted);
+}
 </style>

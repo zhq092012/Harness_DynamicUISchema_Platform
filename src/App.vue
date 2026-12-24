@@ -6,6 +6,8 @@
  */
 import { computed, onMounted, onUnmounted, provide, ref, watch } from "vue";
 import { businessJson, type BusinessSessionView } from "@/cloudmap/businessApi";
+import CloudMapSdkMarkdown from "@/cloudmap/CloudMapSdkMarkdown.vue";
+import { renderMarkdown } from "@/services/markdown";
 /** Agent 客户端 */
 import { createAgentClient } from "@/agent/createAgentClient";
 /** 会话 ID 验证 */
@@ -595,6 +597,8 @@ const showLegacyCloudMap = ref(false);
 const isCloudMapDemo = computed(() => generationMode.value === "cloudmap" && !showLegacyCloudMap.value);
 /** 右侧当前面板 */
 const activeRightPanel = ref<RightWorkspacePanelId>("schema");
+const markdownDraft = ref("");
+const markdownPreview = computed(() => renderMarkdown(markdownDraft.value));
 
 /** 右侧五个竖向 Tab 的配置（顺序固定） */
 const RIGHT_WORKSPACE_PANELS = [
@@ -603,6 +607,7 @@ const RIGHT_WORKSPACE_PANELS = [
   { id: "tools" as const, label: "本地示例 Schema", short: "示例" },
   { id: "mock" as const, label: "Mock / 数据源", short: "Mock" },
   { id: "debug" as const, label: "运行日志（调试）", short: "日志" },
+  { id: "markdown" as const, label: "Markdown 渲染调试", short: "Markdown" },
 ];
 
 /** Mock 联调（指标 / 地图 / 轨迹） */
@@ -933,11 +938,11 @@ async function onSelectConversation(conversationId: string): Promise<void> {
     bucket.schemaHistory.some((record) => record.generationMode === "cloudmap"),
   )) {
     generationMode.value = "cloudmap";
-  const refreshedBucket = sessionStore.value.conversations[conversationId];
-  const harnessMessages = detail.messages ?? [];
-  const useLocalOnly = shouldUseLocalCloudMapTurns(refreshedBucket)
-    && !shouldResyncCloudMapFromHarness(refreshedBucket, harnessMessages);
-  if (useLocalOnly) {
+    const refreshedBucket = sessionStore.value.conversations[conversationId];
+    const harnessMessages = detail.messages ?? [];
+    const useLocalOnly = shouldUseLocalCloudMapTurns(refreshedBucket)
+      && !shouldResyncCloudMapFromHarness(refreshedBucket, harnessMessages);
+    if (useLocalOnly) {
       hydrateCloudMapTurnsFromStore(sessionStore.value, conversationId);
       refreshSchemaSidebarFromStore(conversationId);
       applyCloudMapUiState(refreshedBucket);
@@ -1330,9 +1335,9 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       result.fallback?.from === "business-report"
         ? "未生成有效 ReportDocument，当前展示 Agent 原始回答。"
         : result.message ??
-          (result.fallback
-            ? "结构化产物未生成，已展示 Agent 原始回答"
-            : "对话完成");
+        (result.fallback
+          ? "结构化产物未生成，已展示 Agent 原始回答"
+          : "对话完成");
     const chatBucket = sessionStore.value.conversations[harnessId];
     if (chatBucket) {
       chatBucket.lastAssistantMessageArtifact = result.assistantMessageArtifact;
@@ -1679,7 +1684,8 @@ const sessionBusyOnLogin = ref(false);
 const passwordSystemId = ref("");
 const loginUsername = ref("");
 const loginPassword = ref("");
-const demoWorkspace = computed(() => businessSession.value?.mode === "demo");
+const showLoginPassword = ref(false);
+const demoWorkspace = computed(() => businessSession.value?.mode === "demo" || businessSession.value?.debug === true);
 const passwordSystem = computed(() => {
   const systems = businessSession.value?.systems ?? [];
   return systems.find(system => system.loginType === "password"
@@ -1698,7 +1704,8 @@ async function loginBusinessPassword() {
     });
     if (!response.ok) {
       const error = await response.json().catch(() => null) as { error?: string } | null;
-      sessionError.value = error?.error ?? "登录失败，请重试。";
+      sessionError.value = error?.error
+        ?? (response.status === 403 ? "请求来源与业务入口不符，请通过本地联调地址重新打开页面。" : "登录失败，请重试。");
       return;
     }
     await loadBusinessSession();
@@ -1713,6 +1720,7 @@ async function loadBusinessSession() {
   sessionError.value = "";
   try {
     businessSession.value = await businessJson<BusinessSessionView>("/api/session");
+    if (businessSession.value.debug) generationMode.value = "situation-dashboard";
     if (new URLSearchParams(window.location.search).get("error") === "login") {
       sessionError.value = "业务系统登录未完成，请重新登录。";
     }
@@ -1906,41 +1914,125 @@ const componentTypes = computed(() => {
           </select>
           <button v-if="demoWorkspace && generationMode === 'cloudmap'" type="button" class="app__btn"
             @click="showLegacyCloudMap = !showLegacyCloudMap">
-            {{ showLegacyCloudMap ? "七步演示" : "旧版记录" }}
+            {{ showLegacyCloudMap ? "云图新版" : "云图旧版" }}
           </button>
+          <ThemePreferenceControl />
           <button v-if="businessSession?.system" type="button" class="app__btn" :disabled="sessionBusyOnLogin"
             @click="logoutBusiness">退出 {{ businessSession.system.label }}</button>
-          <ThemePreferenceControl />
         </div>
       </div>
     </header>
 
-    <p v-if="sessionError" class="app__err" role="alert">{{ sessionError }}</p>
+    <p v-if="sessionError" class="app__err app__err--auth" role="alert">{{ sessionError }}</p>
     <section v-if="!businessSession" class="app__login" aria-label="平台会话">
-      <button v-if="sessionError" class="app__btn" type="button" @click="loadBusinessSession">重新连接</button>
-      <p v-else role="status">正在检查登录状态…</p>
+      <div class="login-card login-card--status">
+        <span class="login-spinner" aria-hidden="true"></span>
+        <p v-if="sessionError" role="status">连接业务系统失败</p>
+        <p v-else role="status">正在检查登录状态…</p>
+        <button v-if="sessionError" class="login-submit" type="button" @click="loadBusinessSession">
+          重新连接
+        </button>
+      </div>
     </section>
-    <CloudMapWorkspace v-else-if="businessSession.system" :key="businessSession.system.id"
+    <CloudMapWorkspace v-else-if="businessSession.system && !businessSession.debug" :key="businessSession.system.id"
       :system-label="businessSession.system.label" :permissions="businessSession.permissions" />
     <section v-else-if="!demoWorkspace" class="app__login" aria-label="业务系统登录">
-      <h2>业务系统登录</h2>
-      <form v-if="passwordSystem" class="app__login-form" @submit.prevent="loginBusinessPassword">
-        <h3>{{ passwordSystem.label }}账号登录</h3>
-        <label>用户名 <input v-model="loginUsername" name="username" autocomplete="username" required maxlength="255" /></label>
-        <label>密码 <input v-model="loginPassword" type="password" name="password" autocomplete="current-password" required maxlength="1024" /></label>
-        <button class="app__btn" type="submit" :disabled="sessionBusyOnLogin">
-          {{ sessionBusyOnLogin ? '登录中…' : '登录' }}
-        </button>
-      </form>
-      <template v-if="businessSession.systems.length !== 1 || !passwordSystem">
-        <template v-for="system in businessSession.systems" :key="system.id">
-          <button v-if="system.loginType === 'password'" class="app__btn" type="button" :disabled="sessionBusyOnLogin"
-            @click="passwordSystemId = system.id; loginPassword = ''">登录{{ system.label }}</button>
-          <a v-else class="app__btn"
-            :href="`/api/auth/${encodeURIComponent(system.id)}/start`">登录{{ system.label }}</a>
-        </template>
-      </template>
-      <p v-if="!businessSession.systems.length">当前部署尚未配置业务系统。</p>
+      <div class="login-card">
+        <div class="login-card__brand">
+          <div class="login-card__emblem" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2.5 20 6v6c0 5-3.4 8.4-8 9.5-4.6-1.1-8-4.5-8-9.5V6l8-3.5Z" />
+              <path d="m9 12 2.2 2.2L15.5 10" />
+            </svg>
+          </div>
+          <span class="login-card__eyebrow"><i class="login-card__dot"></i>统一身份认证</span>
+          <h2 class="login-card__title">业务系统登录</h2>
+          <p class="login-card__subtitle">登录后即可进入智能体 UI 平台，访问已授权的业务空间</p>
+        </div>
+
+        <form v-if="passwordSystem" class="app__login-form" @submit.prevent="loginBusinessPassword">
+          <div class="login-divider"><h3>{{ passwordSystem.label }}账号登录</h3></div>
+          <label class="login-field">
+            <span class="login-field__label">用户名</span>
+            <span class="login-field__control">
+              <svg class="login-field__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="8" r="3.6" />
+                <path d="M4.5 20a7.5 7.5 0 0 1 15 0" />
+              </svg>
+              <input v-model="loginUsername" name="username" autocomplete="username" required
+                maxlength="255" placeholder="请输入用户名" />
+            </span>
+          </label>
+          <label class="login-field">
+            <span class="login-field__label">密码</span>
+            <span class="login-field__control">
+              <svg class="login-field__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="4.5" y="10.5" width="15" height="10" rx="2.5" />
+                <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" />
+              </svg>
+              <input :type="showLoginPassword ? 'text' : 'password'" v-model="loginPassword" name="password"
+                autocomplete="current-password" required maxlength="1024" placeholder="请输入密码" />
+              <button class="login-field__toggle" type="button"
+                :aria-label="showLoginPassword ? '隐藏密码' : '显示密码'"
+                @click.prevent="showLoginPassword = !showLoginPassword">
+                <svg v-if="showLoginPassword" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 3l18 18" />
+                  <path d="M10.6 6.2A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a15.5 15.5 0 0 1-3.1 3.7" />
+                  <path d="M6.3 7.8A15.4 15.4 0 0 0 3 12s4 6 9 6a9 9 0 0 0 3.2-.6" />
+                  <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+                </svg>
+                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2.5 12s3.8-6 9.5-6 9.5 6 9.5 6-3.8 6-9.5 6-9.5-6-9.5-6Z" />
+                  <circle cx="12" cy="12" r="2.8" />
+                </svg>
+              </button>
+            </span>
+          </label>
+          <button class="login-submit" type="submit" :disabled="sessionBusyOnLogin">
+            <span>{{ sessionBusyOnLogin ? '登录中…' : '登录' }}</span>
+            <svg v-if="!sessionBusyOnLogin" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14m-6-6 6 6-6 6" />
+            </svg>
+          </button>
+        </form>
+
+        <div v-if="businessSession.systems.length !== 1 || !passwordSystem" class="login-systems">
+          <div v-if="passwordSystem" class="login-divider"><h3>其他登录方式</h3></div>
+          <template v-for="system in businessSession.systems" :key="system.id">
+            <button v-if="system.loginType === 'password'" class="login-system-item" type="button"
+              :disabled="sessionBusyOnLogin"
+              @click="passwordSystemId = system.id; loginPassword = ''; showLoginPassword = false">
+              <span>登录{{ system.label }}</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </button>
+            <a v-else class="login-system-item" :href="`/api/auth/${encodeURIComponent(system.id)}/start`">
+              <span>登录{{ system.label }}</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </a>
+          </template>
+        </div>
+
+        <p v-if="!businessSession.systems.length" class="login-empty">
+          当前部署尚未配置业务系统。
+        </p>
+
+        <div class="login-card__footer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="5" y="10.5" width="14" height="9.5" rx="2" />
+            <path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7" />
+          </svg>
+          <span>账号由业务系统统一管理 · 请确认授权范围后登录</span>
+        </div>
+      </div>
     </section>
     <CloudMapWorkspace v-else-if="isCloudMapDemo" />
     <div v-else class="app__workspace">
@@ -1967,8 +2059,8 @@ const componentTypes = computed(() => {
           </p>
         </div>
         <label v-if="generationMode !== 'cloudmap'" class="app__nl-label" for="nl-input">自然语言需求</label>
-        <textarea v-if="generationMode !== 'cloudmap'" id="nl-input" v-model="naturalLanguageInput" class="app__nl-textarea app__nl-textarea--tall" rows="8"
-          placeholder="例如：在现有页面增加一张异常卫星指标卡…" />
+        <textarea v-if="generationMode !== 'cloudmap'" id="nl-input" v-model="naturalLanguageInput"
+          class="app__nl-textarea app__nl-textarea--tall" rows="8" placeholder="例如：在现有页面增加一张异常卫星指标卡…" />
         <div v-if="generationMode !== 'cloudmap'" class="app__actions app__actions--primary">
           <button type="button" class="app__btn app__btn--primary"
             :disabled="generateStatus === 'loading' || !harnessConversationId" @click="onGenerateFromNaturalLanguage">
@@ -1991,35 +2083,33 @@ const componentTypes = computed(() => {
       <section class="app__center app__panel app__panel--preview" aria-label="渲染预览">
         <div class="app__panel-head app__panel-head--preview">
           <h2>实时渲染</h2>
-          <div
-            ref="cloudMapGuideHintAnchorEl"
-            v-show="generationMode === 'cloudmap'"
-            class="app__cloudmap-guide-anchor"
-            aria-live="polite"
-          />
+          <div ref="cloudMapGuideHintAnchorEl" v-show="generationMode === 'cloudmap'" class="app__cloudmap-guide-anchor"
+            aria-live="polite" />
         </div>
         <!-- 预览内容区：Preview Shell 统一容器，内部分支仅切换渲染器 -->
         <div class="app__preview-body">
-          <CloudMapChatBoard v-if="generationMode === 'cloudmap'" />
-          <template v-else>
-          <!-- 预览内容区：Preview Shell 统一容器，内部分支仅切换渲染器 -->
-          <PreviewShell>
-            <!-- 如果渲染产物为业务报告且有报告文档，则渲染报告 -->
-            <AssistantMessageRenderer
-              v-if="renderArtifact === 'assistant-message' && assistantMessageArtifact"
-              :message="assistantMessageArtifact"
-              :fallback="assistantArtifactFallback"
-              :generation-succeeded="assistantGenerationSucceeded"
-            />
-            <ReportRenderer v-else-if="renderArtifact === 'business-report' && activeReportDocument"
-              :document="activeReportDocument" />
-            <p v-else-if="renderArtifact === 'business-report'" class="app__empty app__err">
-              {{ reportValidationSummary.message }}
-            </p>
-            <SchemaRenderer v-else-if="renderArtifact === 'ui-schema' && activeSchema" :schema="activeSchema" />
-            <!-- 如果渲染产物为 UI Schema 且 Schema 不存在，则显示错误信息 -->
-            <p v-else class="app__empty">请输入合法 Schema 后点击「重新校验并渲染」</p>
+          <PreviewShell v-if="activeRightPanel === 'markdown'">
+            <p v-if="!markdownDraft.trim()" class="app__empty">请在右侧粘贴 Markdown 文本。</p>
+            <p v-else-if="markdownPreview.error" role="alert">Markdown 渲染失败：{{ markdownPreview.error }}</p>
+            <CloudMapSdkMarkdown v-else :source="markdownDraft" />
           </PreviewShell>
+          <CloudMapChatBoard v-else-if="generationMode === 'cloudmap'" />
+          <template v-else>
+            <!-- 预览内容区：Preview Shell 统一容器，内部分支仅切换渲染器 -->
+            <PreviewShell>
+              <!-- 如果渲染产物为业务报告且有报告文档，则渲染报告 -->
+              <AssistantMessageRenderer v-if="renderArtifact === 'assistant-message' && assistantMessageArtifact"
+                :message="assistantMessageArtifact" :fallback="assistantArtifactFallback"
+                :generation-succeeded="assistantGenerationSucceeded" />
+              <ReportRenderer v-else-if="renderArtifact === 'business-report' && activeReportDocument"
+                :document="activeReportDocument" />
+              <p v-else-if="renderArtifact === 'business-report'" class="app__empty app__err">
+                {{ reportValidationSummary.message }}
+              </p>
+              <SchemaRenderer v-else-if="renderArtifact === 'ui-schema' && activeSchema" :schema="activeSchema" />
+              <!-- 如果渲染产物为 UI Schema 且 Schema 不存在，则显示错误信息 -->
+              <p v-else class="app__empty">请输入合法 Schema 后点击「重新校验并渲染」</p>
+            </PreviewShell>
           </template>
         </div>
       </section>
@@ -2027,23 +2117,24 @@ const componentTypes = computed(() => {
       <!-- 右侧工作区 -->
       <AppWorkspaceRightRail v-model:expanded="rightRailExpanded" v-model:active-panel="activeRightPanel"
         :panels="RIGHT_WORKSPACE_PANELS" :expand-locked="railsExpandLocked">
+        <template #markdown>
+          <label for="markdown-debug">粘贴 Markdown</label>
+          <textarea id="markdown-debug" v-model="markdownDraft" rows="20" style="width: 100%; box-sizing: border-box" />
+          <p v-if="markdownPreview.error" role="alert">Markdown 渲染失败：{{ markdownPreview.error }}</p>
+          <p v-else>预览随输入更新。原始 HTML 按文本显示。</p>
+        </template>
         <!-- Schema 面板 -->
         <template #schema>
           <!-- 如果 Schema 历史存在，则显示 Schema 版本 -->
-          <section
-            v-if="generationMode === 'cloudmap' ? cloudMapSchemaHistory.length : schemaHistory.length"
-            class="app__schema-versions"
-            aria-label="本会话 Schema 版本"
-          >
+          <section v-if="generationMode === 'cloudmap' ? cloudMapSchemaHistory.length : schemaHistory.length"
+            class="app__schema-versions" aria-label="本会话 Schema 版本">
             <p class="app__schema-versions-label">
               {{ generationMode === 'cloudmap' ? '云图问答版本（点击还原左侧与结果图）' : 'Agent 生成版本（点击切换编辑区与预览）' }}
             </p>
             <ul class="app__schema-versions-list">
               <!-- 遍历 Schema 历史 -->
-              <li
-                v-for="(round, index) in generationMode === 'cloudmap' ? cloudMapSchemaHistory : schemaHistory"
-                :key="round.versionId"
-              >
+              <li v-for="(round, index) in generationMode === 'cloudmap' ? cloudMapSchemaHistory : schemaHistory"
+                :key="round.versionId">
                 <button type="button" class="app__schema-version-btn"
                   :class="{ 'app__schema-version-btn--active': isSchemaVersionActive(round.versionId) }"
                   :aria-current="isSchemaVersionActive(round.versionId) ? 'true' : undefined"
@@ -2057,11 +2148,8 @@ const componentTypes = computed(() => {
             </ul>
           </section>
           <template v-if="generationMode !== 'cloudmap'">
-            <p
-              v-if="renderArtifact === 'ui-schema' && schemaText.trim() && !validationSummary.ok"
-              class="app__schema-hint app__err"
-              role="alert"
-            >
+            <p v-if="renderArtifact === 'ui-schema' && schemaText.trim() && !validationSummary.ok"
+              class="app__schema-hint app__err" role="alert">
               渲染失败：{{ validationSummary.message }}
             </p>
             <div class="app__panel-head app__panel-head--in-rail">
@@ -2099,7 +2187,8 @@ const componentTypes = computed(() => {
                 <p v-if="!activeCloudMapSchemaRecord" class="app__turn-log__empty">点选上方 v1、v2… 查看该轮问答</p>
                 <article v-else class="app__turn-log__item">
                   <p class="app__turn-log__q">
-                    v{{ activeCloudMapSchemaIndex }} · {{ versionSummary(activeCloudMapSchemaRecord) }} · 问：{{ activeCloudMapSchemaRecord.userMessage }}
+                    v{{ activeCloudMapSchemaIndex }} · {{ versionSummary(activeCloudMapSchemaRecord) }} · 问：{{
+                    activeCloudMapSchemaRecord.userMessage }}
                   </p>
                   <p class="app__turn-log__a">答：{{ activeCloudMapSchemaRecord.uiSchemaText }}</p>
                 </article>
@@ -2538,29 +2627,397 @@ code {
 </style>
 
 <style scoped>
+.app__err--auth {
+  position: relative;
+  z-index: 2;
+  margin: 0;
+  padding: 9px 14px;
+  text-align: center;
+  font-size: 13px;
+  border: 1px solid color-mix(in srgb, var(--color-danger) 35%, transparent);
+  border-radius: 8px;
+  background: var(--color-danger-surface);
+}
+
+/* 登录舞台：柔和渐变 + 细网格背景，撑满顶栏以下区域 */
 .app__login {
-  align-self: center;
-  display: grid;
-  gap: 12px;
-  justify-items: start;
-  padding: 24px;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 20px;
+  box-sizing: border-box;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border-subtle);
+  background:
+    radial-gradient(ellipse 60% 45% at 50% 0%, color-mix(in srgb, var(--color-primary) 16%, transparent), transparent 72%),
+    radial-gradient(ellipse 45% 40% at 85% 100%, color-mix(in srgb, var(--color-accent, var(--color-info)) 10%, transparent), transparent 75%),
+    linear-gradient(160deg, var(--color-surface-muted), var(--color-page));
+  overflow: hidden;
 }
 
-.app__login a {
-  text-decoration: none;
+.app__login::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--color-border) 45%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--color-border) 45%, transparent) 1px, transparent 1px);
+  background-size: 40px 40px;
+  -webkit-mask-image: radial-gradient(ellipse 75% 65% at 50% 45%, #000 20%, transparent 100%);
+  mask-image: radial-gradient(ellipse 75% 65% at 50% 45%, #000 20%, transparent 100%);
+  pointer-events: none;
 }
 
-.app__login-form, .app__login-form label {
-  display: grid;
-  gap: 8px;
-}
-
-.app__login-form input {
-  padding: 6px 8px;
-  color: inherit;
-  background: var(--color-surface);
+.login-card {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 420px);
+  padding: 34px 34px 26px;
+  box-sizing: border-box;
+  border-radius: 16px;
   border: 1px solid var(--color-border);
-  border-radius: 4px;
+  background: var(--color-surface);
+  box-shadow:
+    var(--shadow-lg),
+    0 0 0 1px color-mix(in srgb, var(--color-primary) 8%, transparent);
+  text-align: center;
+}
+
+.login-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 24px;
+  right: 24px;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: linear-gradient(90deg, transparent, var(--color-primary), var(--color-accent, var(--color-primary-hover)), transparent);
+}
+
+.login-card--status {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 40px 28px;
+  color: var(--color-text-secondary);
+}
+
+.login-card--status p {
+  margin: 0;
+  font-size: 14px;
+}
+
+.login-spinner {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2.5px solid var(--color-border);
+  border-top-color: var(--color-primary);
+  animation: login-spin 0.8s linear infinite;
+}
+
+@keyframes login-spin {
+  to { transform: rotate(360deg); }
+}
+
+.login-card__brand {
+  display: grid;
+  justify-items: center;
+}
+
+.login-card__emblem {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  color: var(--color-accent, var(--color-primary));
+  background: color-mix(in srgb, var(--color-primary) 14%, var(--color-surface-muted));
+  border: 1px solid color-mix(in srgb, var(--color-primary) 30%, transparent);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--color-primary) 18%, transparent);
+}
+
+.login-card__emblem svg {
+  width: 28px;
+  height: 28px;
+}
+
+.login-card__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 16px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--color-text-muted);
+}
+
+.login-card__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success) 20%, transparent);
+}
+
+.login-card__title {
+  margin: 8px 0 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--color-text-title, var(--color-text-primary));
+}
+
+.login-card__subtitle {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--color-text-muted);
+}
+
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 24px 0 18px;
+  color: var(--color-text-secondary);
+}
+
+.login-divider::before,
+.login-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--color-border);
+}
+
+.login-divider h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.app__login-form {
+  display: grid;
+  gap: 15px;
+  text-align: left;
+}
+
+.login-field {
+  display: grid;
+  gap: 7px;
+}
+
+.login-field__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.login-field__control {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.login-field__icon {
+  position: absolute;
+  left: 12px;
+  width: 17px;
+  height: 17px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.login-field__control input {
+  width: 100%;
+  height: 42px;
+  padding: 0 12px 0 38px;
+  box-sizing: border-box;
+  font-size: 14px;
+  color: var(--color-text-primary);
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 9px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.login-field__control input[name="password"] {
+  padding-right: 42px;
+}
+
+.login-field__control input::placeholder {
+  color: var(--color-text-disabled);
+}
+
+.login-field__control input:hover {
+  border-color: color-mix(in srgb, var(--color-border-focus) 60%, var(--color-border-strong));
+}
+
+.login-field__control input:focus {
+  border-color: var(--color-border-focus);
+  background: var(--color-surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 24%, transparent);
+}
+
+.login-field__toggle {
+  position: absolute;
+  right: 6px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.login-field__toggle:hover {
+  color: var(--color-text-primary);
+  background: var(--color-surface-hover);
+}
+
+.login-field__toggle svg {
+  width: 17px;
+  height: 17px;
+}
+
+.login-submit {
+  width: 100%;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: linear-gradient(135deg, var(--color-primary), var(--color-accent, var(--color-primary-hover)));
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--color-primary) 28%, transparent);
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+}
+
+.login-submit svg {
+  width: 18px;
+  height: 18px;
+}
+
+.login-submit:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--color-primary) 38%, transparent);
+}
+
+.login-submit:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.login-submit:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.login-submit:focus-visible,
+.login-field__toggle:focus-visible,
+.login-system-item:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.login-systems {
+  display: grid;
+  gap: 10px;
+  text-align: left;
+}
+
+.login-system-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 12px 14px;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-surface-muted);
+  color: var(--color-text-primary);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.login-system-item svg {
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-muted);
+}
+
+.login-system-item:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-primary-subtle);
+  transform: translateX(2px);
+}
+
+.login-system-item:hover:not(:disabled) svg {
+  color: var(--color-primary);
+}
+
+.login-system-item:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.login-empty {
+  margin: 24px 0 0;
+  padding: 14px;
+  border-radius: 9px;
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.login-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
+.login-card__footer svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+@media (max-width: 480px) {
+  .login-card {
+    padding: 28px 22px 22px;
+  }
+
+  .login-card__title {
+    font-size: 21px;
+  }
 }
 
 .app {
@@ -2695,7 +3152,7 @@ code {
   margin-top: 0;
 }
 
-.app__meta--harness-msgs > summary {
+.app__meta--harness-msgs>summary {
   flex-shrink: 0;
   cursor: pointer;
 }
@@ -2994,6 +3451,24 @@ code {
   color: var(--color-text-secondary);
   font-size: 13px;
   font-weight: 600;
+}
+
+/* 顶栏按钮与下拉框统一高度、边框与字号 */
+.app__top-tools :is(.app__btn, .app__select) {
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+  line-height: 1;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface-muted);
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.app__top-tools :is(.app__btn, .app__select):hover {
+  background: var(--color-surface-hover);
 }
 
 .app__title {

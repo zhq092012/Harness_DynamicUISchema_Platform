@@ -6,9 +6,7 @@
  * 这里只把 SDK 正文渲染后注入模板对应章节，保留模板骨架、小节与表格，
  * 最后以 UTF-8 BOM + HTML 输出为 `.doc` 供下载。
  */
-import MarkdownIt from "markdown-it";
-
-const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
+import { markdown as md } from "@/services/markdown";
 
 export type TemplateKind = "blue" | "red";
 

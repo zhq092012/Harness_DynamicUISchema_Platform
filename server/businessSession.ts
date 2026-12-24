@@ -39,7 +39,7 @@ const passwordResult = z.object({ token: z.string().min(1), userId: z.string().m
 
 export type BusinessSystem = z.infer<typeof system>;
 export type BusinessIdentity = z.infer<typeof grants> & { issuer: string; subjectId: string };
-type Session = { identity: BusinessIdentity; expiresAt: number; controller: AbortController };
+type Session = { identity: BusinessIdentity; expiresAt: number; controller: AbortController; debug?: boolean };
 type Login = { systemId: string; state: string; nonce: string; verifier: string; expiresAt: number };
 
 const loginCookie = "__Host-harness_login";
@@ -70,6 +70,22 @@ export function registerBusinessSessions(app: Express) {
     }
   }
   const publicOrigin = configuredOrigin?.origin ?? "";
+  /** 本地联调时允许 localhost / 127.0.0.1 / ::1 等同机回环来源，避免入口地址不一致导致 403 */
+  const loopbackHosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+  function isAllowedOrigin(origin: string | undefined): boolean {
+    if (!origin) return false;
+    if (origin === publicOrigin) return true;
+    if (!local || !configuredOrigin) return false;
+    try {
+      const candidate = new URL(origin);
+      return candidate.protocol === "http:"
+        && candidate.port === configuredOrigin.port
+        && loopbackHosts.has(candidate.hostname)
+        && loopbackHosts.has(configuredOrigin.hostname);
+    } catch {
+      return false;
+    }
+  }
   const secure = configuredOrigin?.protocol !== "http:";
   const sessionCookie = secure ? "__Host-harness_session" : "harness_local_session";
   const sessionOptions = { ...cookie, secure };
@@ -105,10 +121,10 @@ export function registerBusinessSessions(app: Express) {
     if (key) res.clearCookie(sessionCookie, sessionOptions);
   }
 
-  function openSession(req: Request, res: Response, identity: BusinessIdentity, ttl = sessionTtl) {
+  function openSession(req: Request, res: Response, identity: BusinessIdentity, ttl = sessionTtl, debug = false) {
     const id = randomUUID();
     closeSession(req, res);
-    sessions.set(id, { identity, expiresAt: Date.now() + ttl, controller: new AbortController() });
+    sessions.set(id, { identity, expiresAt: Date.now() + ttl, controller: new AbortController(), debug });
     res.cookie(sessionCookie, id, { ...sessionOptions, maxAge: ttl });
   }
 
@@ -125,6 +141,7 @@ export function registerBusinessSessions(app: Express) {
     const session = getSession(req);
     res.set("Cache-Control", "no-store").json({
       mode: enabled ? "business" : "demo",
+      debug: session?.debug === true,
       system: session ? { id: session.identity.systemId, label: getSystem(session.identity.systemId)?.label } : null,
       permissions: session?.identity.permissions ?? [],
       systems: entries.map(([id, config]) => ({ id, label: config.label, loginType: config.login.type })),
@@ -133,7 +150,7 @@ export function registerBusinessSessions(app: Express) {
 
   app.post("/api/auth/:systemId/password", async (req, res) => {
     res.set("Cache-Control", "no-store");
-    if (!enabled || req.headers.origin !== publicOrigin) { res.sendStatus(403); return; }
+    if (!enabled || !isAllowedOrigin(req.headers.origin)) { res.sendStatus(403); return; }
     const systemId = String(req.params.systemId);
     const config = getSystem(systemId);
     if (config?.login.type !== "password") { res.sendStatus(404); return; }
@@ -168,7 +185,7 @@ export function registerBusinessSessions(app: Express) {
       openSession(req, res, {
         systemId, businessScopeId: config.login.businessScopeId,
         issuer: config.login.loginUrl, subjectId: user.userId, permissions: [...new Set(allowed)],
-      }, 30 * 60_000);
+      }, 30 * 60_000, local && input.data.username === "admin" && user.userId === "local-debug-admin");
       res.sendStatus(204);
     } catch {
       res.status(502).json({ error: "云图登录服务暂不可用" });
@@ -252,7 +269,7 @@ export function registerBusinessSessions(app: Express) {
   });
 
   app.post("/api/auth/logout", (req, res) => {
-    if (!enabled || req.headers.origin !== publicOrigin) { res.sendStatus(403); return; }
+    if (!enabled || !isAllowedOrigin(req.headers.origin)) { res.sendStatus(403); return; }
     closeSession(req, res);
     res.sendStatus(204);
   });
@@ -260,7 +277,7 @@ export function registerBusinessSessions(app: Express) {
   function authorize(req: Request, res: Response) {
     const session = getSession(req);
     if (!session) { res.status(401).json({ error: "请登录业务系统" }); return; }
-    if (!["GET", "HEAD"].includes(req.method) && req.headers.origin !== publicOrigin) {
+    if (!["GET", "HEAD"].includes(req.method) && !isAllowedOrigin(req.headers.origin)) {
       res.status(403).json({ error: "请求来源与业务入口不符" });
       return;
     }

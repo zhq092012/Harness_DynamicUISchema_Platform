@@ -206,13 +206,6 @@ function closeReport(): void {
 
 <template>
   <main class="cloudmap-workspace cloudmap-demo" aria-label="云图深度分析 · 15 步编排">
-    <header class="demo-header">
-      <div>
-        <h2>{{ systemLabel ?? '云图分析' }} · 深度分析</h2>
-        <p>选择案例 → 新建批次 → 执行 {{ deep.contract.value.totalSteps }} 步<span v-if="activeRunId"> · 批次 {{ activeRunId.slice(-12) }}</span></p>
-      </div>
-    </header>
-
     <nav class="demo-steps demo-flow" aria-label="15 步流程">
       <button v-for="step in flowSteps" :key="step.id" type="button" :data-status="step.status"
         :class="{ active: deep.view.value.currentStep === step.id }" @click="focusFlowStep(step.id, step.index)">
@@ -362,21 +355,11 @@ function closeReport(): void {
   font-weight: 650;
 }
 
-.demo-header,
 .demo-graph-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-.demo-header h2 {
-  font-size: 17px;
-}
-
-.demo-header p {
-  color: var(--color-text-secondary);
-  font-size: 12px;
 }
 
 .demo-steps {
@@ -484,6 +467,12 @@ function closeReport(): void {
   flex: none;
   gap: 8px;
   overflow-wrap: anywhere;
+}
+
+.demo-inspector-pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
 .demo-basket-card {
@@ -707,7 +696,6 @@ button.demo-basket-card {
   --demo-kind-color: var(--color-success);
 }
 
-[data-theme="dark-navy"] .demo-header h2,
 [data-theme="dark-navy"] .demo-panel h3 {
   color: var(--color-text-title);
 }

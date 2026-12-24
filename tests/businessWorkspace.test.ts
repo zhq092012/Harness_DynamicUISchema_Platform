@@ -166,3 +166,62 @@ test("业务会话限定实时结果、恢复、问答和实体查询的归属",
   assert.equal((await post("/api/auth/logout", alice, {})).status, 204);
   assert.equal((await api(run + "/result", { headers: { Cookie: alice } })).status, 401);
 });
+
+test("本地联调允许同机回环来源登录并拒绝其他来源", async (t) => {
+  const previous = {
+    NODE_ENV: process.env.NODE_ENV,
+    BUSINESS_LOCAL_LOGIN: process.env.BUSINESS_LOCAL_LOGIN,
+    HARNESS_API_HOST: process.env.HARNESS_API_HOST,
+    BUSINESS_PUBLIC_ORIGIN: process.env.BUSINESS_PUBLIC_ORIGIN,
+    BUSINESS_SYSTEMS_JSON: process.env.BUSINESS_SYSTEMS_JSON,
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, {
+    NODE_ENV: "development",
+    BUSINESS_LOCAL_LOGIN: "1",
+    HARNESS_API_HOST: "127.0.0.1",
+    BUSINESS_PUBLIC_ORIGIN: "http://127.0.0.1:7310",
+    BUSINESS_SYSTEMS_JSON: JSON.stringify({
+      cloudmap: {
+        label: "云图", upstream: "http://127.0.0.1:9999", serviceToken: "test-token",
+        chatUrl: "http://127.0.0.1:9999/chat", ontologyUrl: "http://127.0.0.1:9999/entities",
+        login: { type: "password", loginUrl: "http://127.0.0.1:9999/api/auth/login",
+          businessScopeId: "scope", rolePermissions: { user: ["view", "execute"] } },
+      },
+    }),
+  });
+  const actualFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input: string | URL, init: RequestInit) => {
+    if (new URL(input).pathname === "/api/auth/login") {
+      const { username, password } = JSON.parse(String(init.body)) as { username: string; password: string };
+      if (username !== "cloudmap" || password !== "cloudmap") return new Response(null, { status: 401 });
+      return Response.json({ token: "t", userId: "u", roles: ["user"] });
+    }
+    return actualFetch(input, init);
+  });
+  const app = express();
+  app.use(express.json());
+  registerBusinessSessions(app);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("测试服务未启动");
+  const base = `http://127.0.0.1:${address.port}`;
+  const login = (origin: string, username = "cloudmap", password = "cloudmap") =>
+    fetch(`${base}/api/auth/cloudmap/password`, {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ username, password }),
+    });
+  assert.equal((await login("http://127.0.0.1:7310")).status, 204);
+  assert.equal((await login("http://localhost:7310")).status, 204);
+  assert.equal((await login("http://[::1]:7310")).status, 204);
+  assert.equal((await login("http://evil.example:7310")).status, 403);
+  assert.equal((await login("http://localhost:9999")).status, 403);
+  assert.equal((await login("http://localhost:7310", "cloudmap", "wrong")).status, 401);
+});

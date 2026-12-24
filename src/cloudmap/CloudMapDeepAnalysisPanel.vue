@@ -242,10 +242,12 @@ function focusStep(stepId: string): void {
         </p>
         <h5 v-if="outputKeys.size">步骤产物</h5>
         <div v-for="key in outputKeys" :key="key" class="da-output">
-          <strong>{{ key }}</strong>
-          <button type="button" class="da-btn" @click="emit('open-result', sdkArtifactRef(selectedStepId, key))">
-            查看节点结果
-          </button>
+          <div class="da-output__head">
+            <strong>{{ key }}</strong>
+            <button type="button" class="da-btn" @click="emit('open-result', sdkArtifactRef(selectedStepId, key))">
+              查看节点结果
+            </button>
+          </div>
           <CloudMapSdkMarkdown v-if="selectedResult.outputs[key]" :source="selectedResult.outputs[key]" />
         </div>
         <template v-if="!permissions">
@@ -287,7 +289,7 @@ function focusStep(stepId: string): void {
 .da-panel { display: grid; align-content: start; gap: 10px; min-width: 0; font-size: 12px; }
 .da-panel :is(h3, h4, h5, p, dl) { margin: 0; }
 .da-btn {
-  font: inherit; color: var(--color-text-primary); background: var(--color-surface);
+  font: inherit; line-height: 1.4; color: var(--color-text-primary); background: var(--color-surface);
   border: 1px solid var(--color-border); border-radius: 5px; padding: 5px 8px; cursor: pointer;
 }
 .da-btn:disabled { opacity: .5; cursor: not-allowed; }
@@ -311,7 +313,7 @@ function focusStep(stepId: string): void {
   border: 1px solid var(--color-border); border-radius: 5px;
 }
 .da-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.da-steps { display: grid; gap: 4px; max-height: 250px; overflow: auto; }
+.da-steps { display: grid; align-content: start; gap: 4px; flex: 1 1 auto; min-height: 240px; overflow: auto; }
 .da-step {
   display: flex; gap: 8px; align-items: center; text-align: left; width: 100%;
   font: inherit; color: var(--color-text-primary); background: var(--color-surface);
@@ -323,19 +325,24 @@ function focusStep(stepId: string): void {
 .da-step[data-status="error"], .da-step[data-status="partial"] .da-step__index { color: #c62828; }
 .da-step__index { width: 20px; text-align: right; color: var(--color-text-secondary); }
 .da-step__body { display: grid; min-width: 0; }
-.da-detail { border-top: 1px solid var(--color-border); padding-top: 8px; display: grid; gap: 6px; }
+.da-detail { border-top: 1px solid var(--color-border); padding-top: 8px; display: grid; gap: 6px; flex: none; }
 .da-detail h4 small { color: var(--color-text-secondary); font-weight: normal; }
 .da-kv { display: grid; grid-template-columns: 72px 1fr; gap: 3px 8px; }
 .da-kv dt { color: var(--color-text-secondary); }
 .da-kv dd { margin: 0; overflow-wrap: anywhere; }
 .da-output, .da-call { border: 1px solid var(--color-border); border-radius: 5px; padding: 5px 7px; }
+.da-output { display: grid; gap: 6px; }
+.da-output__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.da-output__head strong { min-width: 0; overflow-wrap: anywhere; }
+.da-output__head .da-btn { flex: none; }
+.da-output .sdk-markdown { padding-top: 6px; border-top: 1px solid var(--color-border); }
 .da-output pre, .da-call pre {
   margin: 4px 0 0; max-height: 150px; overflow: auto; white-space: pre-wrap;
   font-size: 11px; color: var(--color-text-secondary); overflow-wrap: anywhere;
 }
 .da-deliverables { display: grid; gap: 5px; border-top: 1px solid var(--color-border); padding-top: 8px; }
 .da-deliverable { display: grid; grid-template-columns: 1fr auto; gap: 5px; align-items: center; }
-.da-events { color: var(--color-text-secondary); }
-.da-events ol { margin: 5px 0 0; padding-left: 18px; max-height: 110px; overflow: auto; }
+.da-events { color: var(--color-text-secondary); flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.da-events ol { margin: 5px 0 0; padding-left: 18px; flex: 1; min-height: 0; overflow: auto; }
 code { font-size: 11px; overflow-wrap: anywhere; }
 </style>

@@ -35,8 +35,10 @@ if (!businessAccess.enabled) app.use(cors());
 const businessRuns = registerBusinessRuns(app, businessAccess);
 
 if (businessAccess.enabled) {
-  app.use(["/api/cloudmap", "/api/harness", "/api/data"], (req, res) => {
-    if (businessAccess.authorize(req, res)) res.sendStatus(404);
+  app.use(["/api/cloudmap", "/api/harness", "/api/data"], (req, res, next) => {
+    const session = businessAccess.authorize(req, res);
+    if (session && !session.debug) res.sendStatus(404);
+    else if (session) next();
   });
 }
 

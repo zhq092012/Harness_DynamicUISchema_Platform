@@ -3,12 +3,17 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import express from "express";
 import { build, preview } from "vite";
 
 const host = "127.0.0.1";
-const browserOrigin = `http://${host}:7310`;
-const apiOrigin = `http://${host}:7311`;
+const browserPort = Number(process.env.CLOUDMAP_LOCAL_BROWSER_PORT || 7310);
+const apiPort = Number(process.env.CLOUDMAP_LOCAL_API_PORT || 7311);
+const browserOrigin = `http://${host}:${browserPort}`;
+const apiOrigin = `http://${host}:${apiPort}`;
 const mock = express();
 mock.use(express.json());
 const scope = process.env.CLOUDMAP_LOCAL_SCOPE_ID?.trim() || "archive-lab";
@@ -68,11 +73,15 @@ function status(id: string, run: Run) {
 }
 
 mock.post("/api/auth/login", (req, res) => {
-  if (req.body?.username !== "demo" || req.body?.password !== "cloudmap-demo") {
+  if (req.body?.username === "admin" && req.body?.password === "admin") {
+    res.json({ token: "synthetic-admin-token", userId: "local-debug-admin", username: "admin", roles: ["user"] });
+    return;
+  }
+  if (req.body?.username !== "cloudmap" || req.body?.password !== "cloudmap") {
     res.sendStatus(401);
     return;
   }
-  res.json({ token: "synthetic-cloudmap-token", userId: "local-demo-user", username: "demo", roles: ["user"] });
+  res.json({ token: "synthetic-cloudmap-token", userId: "local-demo-user", username: "cloudmap", roles: ["user"] });
 });
 
 mock.use((req, res, next) => {
@@ -85,6 +94,34 @@ mock.use((req, res, next) => {
 });
 
 const prefix = "/api/deep-analysis";
+/**
+ * 深度分析默认连真实 agent-platform（铁穹-2026 / 史诗怒吼两个案例、15 步）；
+ * 上游不可达时才回退到下面的本地档案核对 mock，便于离线联调。
+ */
+const realDeepAnalysis = process.env.CLOUDMAP_LOCAL_DEEP_ANALYSIS_UPSTREAM?.trim() || "http://192.168.52.57:18080";
+mock.use(prefix, async (req, res, next) => {
+  try {
+    const upstream = await fetch(`${realDeepAnalysis}${req.originalUrl}`, {
+      method: req.method,
+      headers: {
+        ...(req.headers.accept ? { Accept: String(req.headers.accept) } : {}),
+        ...(!["GET", "HEAD"].includes(req.method) ? { "Content-Type": "application/json" } : {}),
+      },
+      body: ["GET", "HEAD"].includes(req.method) ? undefined : JSON.stringify(req.body ?? {}),
+      redirect: "error",
+    });
+    res.status(upstream.status);
+    upstream.headers.forEach((value, key) => {
+      if (!["content-length", "transfer-encoding", "connection", "content-encoding", "keep-alive"].includes(key.toLowerCase())) {
+        res.setHeader(key, value);
+      }
+    });
+    if (!upstream.body) { res.end(); return; }
+    await pipeline(Readable.fromWeb(upstream.body as unknown as NodeReadableStream<Uint8Array>), res);
+  } catch {
+    next();
+  }
+});
 const presets = [{ id: "archive-check", case_name: "档案核对样例", count: sample.length }];
 mock.get(`${prefix}/bootstrap`, (_req, res) => res.json({
   service: "cloudmap-local-mock", presets, steps, contract: { total_steps: steps.length, total_calls: steps.length },
@@ -110,21 +147,22 @@ mock.get(`${prefix}/runs/:id/result`, (req, res) => {
   res.json({ stages: steps.filter(step => run.revisions.has(step.step_id)).map(step => stage(run, step.step_id)) });
 });
 
-for (const action of ["run", "retry", "run-all"]) {
-  const suffix = action === "run-all" ? "/run-all" : `/steps/:step/${action}`;
+for (const action of ["run", "retry", "run-all"] as const) {
+  const suffix: string = action === "run-all" ? "/run-all" : `/steps/:step/${action}`;
   mock.post(`${prefix}/runs/:id${suffix}`, (req, res) => {
-    const run = runs.get(req.params.id);
-    const selected = steps.filter(step => action === "run-all" ? !run?.revisions.has(step.step_id) : step.step_id === req.params.step);
+    const params = req.params as { id: string; step?: string };
+    const run = runs.get(params.id);
+    const selected = steps.filter(step => action === "run-all" ? !run?.revisions.has(step.step_id) : step.step_id === params.step);
     if (!run || (!selected.length && action !== "run-all")) { res.sendStatus(404); return; }
     res.type("text/event-stream");
     res.flushHeaders();
     for (const step of selected) {
       run.revisions.set(step.step_id, (run.revisions.get(step.step_id) ?? 0) + 1);
-      const event = { type: "step_done", ...stage(run, step.step_id), next_step: status(req.params.id, run).current_step };
+      const event = { type: "step_done", ...stage(run, step.step_id), next_step: status(params.id, run).current_step };
       res.write(`data: ${JSON.stringify(event)}\n\n`);
     }
     if (action === "run-all") {
-      res.write(`data: ${JSON.stringify({ type: "run_all_done", ...status(req.params.id, run) })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: "run_all_done", ...status(params.id, run) })}\n\n`);
     }
     res.end();
   });
@@ -154,7 +192,7 @@ process.once("exit", () => {
 });
 Object.assign(process.env, {
   NODE_ENV: "development", LOAD_ENV_NO_OVERRIDE: "1",
-  HARNESS_API_HOST: host, HARNESS_API_PORT: "7311",
+  HARNESS_API_HOST: host, HARNESS_API_PORT: String(apiPort),
   BUSINESS_LOCAL_LOGIN: "1", BUSINESS_AUTH_REQUIRED: "1", BUSINESS_PUBLIC_ORIGIN: browserOrigin,
   BUSINESS_RUN_DATA_DIR: runDirectory,
   DATA_PROVIDER: "mock", AGENT_MCP_MODE: "harness", HARNESS_BASE_URL: upstream, DEEP_ANALYSIS_PROXY_TARGET: upstream,
@@ -172,15 +210,15 @@ Object.assign(process.env, {
 try {
   const target = new URL(apiOrigin);
   const portInUse = await fetch(`${target.origin}/health`, { signal: AbortSignal.timeout(500) }).then(() => true, () => false);
-  if (portInUse) throw new Error("本地联调 API 端口 7311 已被占用");
+  if (portInUse) throw new Error(`本地联调 API 端口 ${apiPort} 已被占用`);
   await import("../server/index.ts");
-  const proxy = Object.fromEntries(["/api/session", "/api/auth", "/api/business", "/api/deep-analysis", "/api/health"]
+  const proxy = Object.fromEntries(["/api/session", "/api/auth", "/api/business", "/api/deep-analysis", "/api/health", "/api/harness", "/api/data", "/api/cloudmap"]
     .map(key => [key, { target: apiOrigin }]));
   const outDir = join(runDirectory, "browser");
   const config = { configLoader: "runner" as const, build: { outDir } };
   await build(config);
-  await preview({ ...config, preview: { host, port: 7310, strictPort: true, proxy } });
-  console.log(`\n云图本地联调：${browserOrigin}\n用户名 demo，密码 cloudmap-demo\n业务空间：${scope}\n`);
+  await preview({ ...config, preview: { host, port: browserPort, strictPort: true, proxy } });
+  console.log(`\n云图本地联调：${browserOrigin}\n云图账号 cloudmap / cloudmap，调试账号 admin / admin\n业务空间：${scope}\n`);
   process.once("SIGINT", () => process.exit(0));
   process.once("SIGTERM", () => process.exit(0));
 } catch (error) {

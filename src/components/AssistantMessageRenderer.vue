@@ -3,7 +3,7 @@
  * 普通 assistant 正文渲染：安全 Markdown / 纯文本。
  */
 import type { ArtifactFallbackInfo, AssistantMessageArtifact } from "@/agent/artifacts";
-import MarkdownIt from "markdown-it";
+import { markdown, renderMarkdown } from "@/services/markdown";
 import { computed, ref } from "vue";
 
 const props = defineProps<{
@@ -15,20 +15,15 @@ const props = defineProps<{
   generationSucceeded?: boolean;
 }>();
 
-const md = new MarkdownIt({
-  html: false,
-  linkify: true,
-  breaks: true,
-});
 
 /**
  * 计算渲染 HTML（禁用 raw HTML，仅 MarkdownIt 输出）。
  */
 const renderedHtml = computed(() => {
   if (props.message.format === "text") {
-    return md.utils.escapeHtml(props.message.content).replace(/\n/g, "<br />");
+    return { html: markdown.utils.escapeHtml(props.message.content).replace(/\n/g, "<br />"), error: "" };
   }
-  return md.render(props.message.content);
+  return renderMarkdown(props.message.content);
 });
 
 const copyHint = ref("");
@@ -74,10 +69,11 @@ const fallbackBanner = computed(() => {
     >
       本轮未产出结构化页面/报告。
     </p>
-    <section
+    <p v-if="renderedHtml.error" role="alert">Markdown 渲染失败：{{ renderedHtml.error }}</p>
+    <section v-else
       class="assistant-message__body"
       aria-label="Agent 回答"
-      v-html="renderedHtml"
+      v-html="renderedHtml.html"
     />
     <div class="assistant-message__actions">
       <button type="button" class="assistant-message__copy" @click="copyContent">
@@ -126,6 +122,25 @@ const fallbackBanner = computed(() => {
 .assistant-message__body :deep(code) {
   font-family: ui-monospace, monospace;
   font-size: 0.85em;
+}
+
+.assistant-message__body :deep(table) {
+  width: 100%;
+  margin: 0.75rem 0;
+  border-collapse: collapse;
+}
+
+.assistant-message__body :deep(th),
+.assistant-message__body :deep(td) {
+  border: 1px solid var(--color-border-strong, var(--color-border));
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.assistant-message__body :deep(th) {
+  font-weight: 600;
+  background: var(--color-surface-muted, #f4f4f5);
 }
 
 .assistant-message__actions {

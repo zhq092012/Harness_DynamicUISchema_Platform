@@ -19,13 +19,13 @@ export const THEME_PREFERENCE_VALUES: readonly ThemePreference[] = [
  * 将持久化字符串解析为合法的主题偏好。
  *
  * @param raw - localStorage 原始值
- * @returns 合法偏好；无效值时返回 system
+ * @returns 合法偏好；无效值时返回默认主题 dark-navy
  */
 export function parseStoredThemePreference(raw: string | null): ThemePreference {
   if (raw === "light" || raw === "dark" || raw === "dark-navy" || raw === "system") {
     return raw;
   }
-  return "system";
+  return "dark-navy";
 }
 
 /**
@@ -61,7 +61,7 @@ export function readStoredThemePreference(storage: ThemePreferenceStorage): Them
   try {
     return parseStoredThemePreference(storage.getItem(THEME_PREFERENCE_STORAGE_KEY));
   } catch {
-    return "system";
+    return "dark-navy";
   }
 }
 

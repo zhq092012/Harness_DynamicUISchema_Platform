@@ -8,10 +8,11 @@ import {
   writeStoredThemePreference,
 } from "../src/theme/themeState.ts";
 
-test("parseStoredThemePreference：无效值回退 system", () => {
-  assert.equal(parseStoredThemePreference(null), "system");
-  assert.equal(parseStoredThemePreference("invalid"), "system");
+test("parseStoredThemePreference：无效值回退默认主题 dark-navy", () => {
+  assert.equal(parseStoredThemePreference(null), "dark-navy");
+  assert.equal(parseStoredThemePreference("invalid"), "dark-navy");
   assert.equal(parseStoredThemePreference("light"), "light");
+  assert.equal(parseStoredThemePreference("system"), "system");
   assert.equal(parseStoredThemePreference("dark-navy"), "dark-navy");
 });
 
@@ -35,7 +36,7 @@ test("localStorage 读写与异常降级", () => {
       store.set(k, v);
     },
   };
-  assert.equal(readStoredThemePreference(storage), "system");
+  assert.equal(readStoredThemePreference(storage), "dark-navy");
   writeStoredThemePreference(storage, "dark");
   assert.equal(readStoredThemePreference(storage), "dark");
   writeStoredThemePreference(storage, "dark-navy");
@@ -49,7 +50,7 @@ test("localStorage 读写与异常降级", () => {
       throw new Error("denied");
     },
   };
-  assert.equal(readStoredThemePreference(throwing), "system");
+  assert.equal(readStoredThemePreference(throwing), "dark-navy");
   assert.doesNotThrow(() => writeStoredThemePreference(throwing, "light"));
 });
 

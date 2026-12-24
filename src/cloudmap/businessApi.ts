@@ -1,4 +1,5 @@
 export type BusinessSessionView = {
+  debug?: boolean;
   mode: "business" | "demo";
   system: { id: string; label: string } | null;
   permissions: string[];

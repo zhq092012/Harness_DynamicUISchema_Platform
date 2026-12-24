@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 右侧工作区可切换面板 id */
-export type RightWorkspacePanelId = "schema" | "session" | "tools" | "mock" | "debug";
+export type RightWorkspacePanelId = "schema" | "session" | "tools" | "mock" | "debug" | "markdown";
 
 /** 单个面板在竖向 Tab 上的配置 */
 export interface RightWorkspacePanelMeta {
