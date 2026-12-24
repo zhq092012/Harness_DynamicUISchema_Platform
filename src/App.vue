@@ -4,7 +4,8 @@
  * - 主路径：Harness 会话、Agent 生成、Schema/报告渲染（本文件保留）。
  * - 联调/示例：见 composables/app（Mock 面板、数据源切换、本地示例 Schema）。
  */
-import { computed, onMounted, provide, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, provide, ref, watch } from "vue";
+import { businessJson, type BusinessSessionView } from "@/cloudmap/businessApi";
 /** Agent 客户端 */
 import { createAgentClient } from "@/agent/createAgentClient";
 /** 会话 ID 验证 */
@@ -1672,8 +1673,81 @@ watch(
 );
 
 let workspaceInitialized = false;
+const businessSession = ref<BusinessSessionView | null>(null);
+const sessionError = ref("");
+const sessionBusyOnLogin = ref(false);
+const passwordSystemId = ref("");
+const loginUsername = ref("");
+const loginPassword = ref("");
+const demoWorkspace = computed(() => businessSession.value?.mode === "demo");
+const passwordSystem = computed(() => {
+  const systems = businessSession.value?.systems ?? [];
+  return systems.find(system => system.loginType === "password"
+    && (system.id === passwordSystemId.value || systems.length === 1));
+});
+
+async function loginBusinessPassword() {
+  if (sessionBusyOnLogin.value || !passwordSystem.value) return;
+  sessionBusyOnLogin.value = true;
+  sessionError.value = "";
+  const body = JSON.stringify({ username: loginUsername.value.trim(), password: loginPassword.value });
+  loginPassword.value = "";
+  try {
+    const response = await fetch(`/api/auth/${encodeURIComponent(passwordSystem.value.id)}/password`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body,
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => null) as { error?: string } | null;
+      sessionError.value = error?.error ?? "登录失败，请重试。";
+      return;
+    }
+    await loadBusinessSession();
+  } catch {
+    sessionError.value = "无法连接平台登录服务。";
+  } finally {
+    sessionBusyOnLogin.value = false;
+  }
+}
+
+async function loadBusinessSession() {
+  sessionError.value = "";
+  try {
+    businessSession.value = await businessJson<BusinessSessionView>("/api/session");
+    if (new URLSearchParams(window.location.search).get("error") === "login") {
+      sessionError.value = "业务系统登录未完成，请重新登录。";
+    }
+    if (demoWorkspace.value) void initializeStandardWorkspace();
+  } catch {
+    if (import.meta.env.DEV && !businessSession.value) {
+      businessSession.value = { mode: "demo", system: null, permissions: [], systems: [] };
+      void initializeStandardWorkspace();
+      return;
+    }
+    sessionError.value = "无法连接平台会话服务。";
+  }
+}
+
+function onBusinessSessionExpired() {
+  if (businessSession.value?.mode !== "business" || !businessSession.value.system) return;
+  businessSession.value = { ...businessSession.value, system: null, permissions: [] };
+  sessionError.value = "会话已过期，请重新登录。";
+}
+
+async function logoutBusiness() {
+  sessionBusyOnLogin.value = true;
+  try {
+    const result = await fetch("/api/auth/logout", { method: "POST" });
+    if (!result.ok) throw new Error();
+    window.location.replace("/");
+  } catch {
+    sessionError.value = "退出失败，请重试。";
+  } finally {
+    sessionBusyOnLogin.value = false;
+  }
+}
+
 async function initializeStandardWorkspace(): Promise<void> {
-  if (isCloudMapDemo.value || workspaceInitialized) return;
+  if (!demoWorkspace.value || isCloudMapDemo.value || workspaceInitialized) return;
   workspaceInitialized = true;
   /** 刷新会话列表 */
   await refreshConversationList();
@@ -1700,7 +1774,11 @@ async function initializeStandardWorkspace(): Promise<void> {
   }
 }
 
-onMounted(initializeStandardWorkspace);
+onMounted(() => {
+  window.addEventListener("business-session-expired", onBusinessSessionExpired);
+  void loadBusinessSession();
+});
+onUnmounted(() => window.removeEventListener("business-session-expired", onBusinessSessionExpired));
 watch(isCloudMapDemo, (demo) => {
   if (!demo) void initializeStandardWorkspace();
 });
@@ -1820,22 +1898,51 @@ const componentTypes = computed(() => {
       <div class="app__top-row">
         <h1 class="app__title">智能体UI平台</h1>
         <div class="app__top-tools">
-          <label class="app__mode-label" for="generation-mode">生成模式</label>
-          <select id="generation-mode" v-model="generationMode" class="app__select">
+          <label v-if="demoWorkspace" class="app__mode-label" for="generation-mode">生成模式</label>
+          <select v-if="demoWorkspace" id="generation-mode" v-model="generationMode" class="app__select">
             <option v-for="mode in GENERATION_MODES" :key="mode" :value="mode">
               {{ generationModeLabel(mode) }}
             </option>
           </select>
-          <button v-if="generationMode === 'cloudmap'" type="button" class="app__btn"
+          <button v-if="demoWorkspace && generationMode === 'cloudmap'" type="button" class="app__btn"
             @click="showLegacyCloudMap = !showLegacyCloudMap">
             {{ showLegacyCloudMap ? "七步演示" : "旧版记录" }}
           </button>
+          <button v-if="businessSession?.system" type="button" class="app__btn" :disabled="sessionBusyOnLogin"
+            @click="logoutBusiness">退出 {{ businessSession.system.label }}</button>
           <ThemePreferenceControl />
         </div>
       </div>
     </header>
 
-    <CloudMapWorkspace v-if="isCloudMapDemo" />
+    <p v-if="sessionError" class="app__err" role="alert">{{ sessionError }}</p>
+    <section v-if="!businessSession" class="app__login" aria-label="平台会话">
+      <button v-if="sessionError" class="app__btn" type="button" @click="loadBusinessSession">重新连接</button>
+      <p v-else role="status">正在检查登录状态…</p>
+    </section>
+    <CloudMapWorkspace v-else-if="businessSession.system" :key="businessSession.system.id"
+      :system-label="businessSession.system.label" :permissions="businessSession.permissions" />
+    <section v-else-if="!demoWorkspace" class="app__login" aria-label="业务系统登录">
+      <h2>业务系统登录</h2>
+      <form v-if="passwordSystem" class="app__login-form" @submit.prevent="loginBusinessPassword">
+        <h3>{{ passwordSystem.label }}账号登录</h3>
+        <label>用户名 <input v-model="loginUsername" name="username" autocomplete="username" required maxlength="255" /></label>
+        <label>密码 <input v-model="loginPassword" type="password" name="password" autocomplete="current-password" required maxlength="1024" /></label>
+        <button class="app__btn" type="submit" :disabled="sessionBusyOnLogin">
+          {{ sessionBusyOnLogin ? '登录中…' : '登录' }}
+        </button>
+      </form>
+      <template v-if="businessSession.systems.length !== 1 || !passwordSystem">
+        <template v-for="system in businessSession.systems" :key="system.id">
+          <button v-if="system.loginType === 'password'" class="app__btn" type="button" :disabled="sessionBusyOnLogin"
+            @click="passwordSystemId = system.id; loginPassword = ''">登录{{ system.label }}</button>
+          <a v-else class="app__btn"
+            :href="`/api/auth/${encodeURIComponent(system.id)}/start`">登录{{ system.label }}</a>
+        </template>
+      </template>
+      <p v-if="!businessSession.systems.length">当前部署尚未配置业务系统。</p>
+    </section>
+    <CloudMapWorkspace v-else-if="isCloudMapDemo" />
     <div v-else class="app__workspace">
       <!-- 左侧工作区 -->
       <AppWorkspaceLeftRail v-model:expanded="leftRailExpanded" :expand-locked="railsExpandLocked">
@@ -2372,7 +2479,7 @@ const componentTypes = computed(() => {
     </div>
 
     <!-- 状态栏 -->
-    <footer v-if="!isCloudMapDemo" class="app__status" aria-live="polite">
+    <footer v-if="demoWorkspace && !isCloudMapDemo" class="app__status" aria-live="polite">
       <div class="app__status-item">
         <!-- Agent 状态标签 -->
         <span class="app__status-label">Agent</span>
@@ -2431,6 +2538,31 @@ code {
 </style>
 
 <style scoped>
+.app__login {
+  align-self: center;
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  padding: 24px;
+}
+
+.app__login a {
+  text-decoration: none;
+}
+
+.app__login-form, .app__login-form label {
+  display: grid;
+  gap: 8px;
+}
+
+.app__login-form input {
+  padding: 6px 8px;
+  color: inherit;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+}
+
 .app {
   width: 100%;
   min-height: 100vh;

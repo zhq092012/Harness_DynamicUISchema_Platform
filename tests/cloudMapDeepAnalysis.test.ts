@@ -82,6 +82,31 @@ test("云图异常映射为 SDK anomalies，不补造缺失字段", () => {
   assert.deepEqual(rows, [{ id: "AN-1", source: "云图内置案例", time: "", object: "未标注区域", desc: "浮标：时间偏移" }]);
 });
 
+test("结构化产物可独立成节点，恢复不会用旧版本覆盖新事件", () => {
+  const data = { columns: [{ key: "status", label: "状态" }], rows: [{ id: "r1", status: "已归档" }] };
+  const blocks = [
+    { id: "table", type: "table", data },
+    { id: "chart", type: "chart", data: { kind: "bar", categories: ["已归档"], series: [{ name: "记录数", values: [1] }] } },
+    { id: "invalid", type: "graph", data: {
+      nodes: [{ id: "r1", label: "记录 1", type: "record" }],
+      edges: [{ id: "e1", source: "r1", target: "missing", type: "belongs_to" }],
+    } },
+    { id: "table", type: "markdown", data: { text: "重复 ID" } },
+  ];
+  const restored = (revision: number) => resultsFromServerResult({
+    stages: [{ step_id: "s0", presentations: { records: { version: 1, revision, blocks } } }],
+  });
+  const current = mergeStepResults(restored(3), restored(2));
+  const [node] = buildSdkGraphArtifacts(current, []);
+  assert.equal(node.outputKey, "records");
+  assert.deepEqual(node.outputs, {});
+  assert.equal(node.presentation?.revision, 3);
+  assert.deepEqual(node.presentation?.blocks.map(block => block.type), ["table", "chart"]);
+  assert.deepEqual(node.presentation?.blocks[0].data, data);
+  assert.equal(node.presentation?.rejected, 2);
+  assert.equal(mergeStepResults(current, restored(4)).s0.presentations?.records.revision, 4);
+});
+
 test("每个输出 key 投影为独立关系图节点，相邻阶段产物左右连线", () => {
   const artifacts = buildSdkGraphArtifacts({
     s0: result("s0", "done", { "S0.snapshot": "异常快照" }),

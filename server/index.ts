@@ -16,6 +16,8 @@ import { registerWorldGeoJsonRoute } from "./worldGeo.js";
 import { registerCloudMapRoutes } from "./cloudmapProxy.js";
 import { registerCloudMapWorkflowRoutes } from "./cloudmapWorkflowRoutes.js";
 import { registerDeepAnalysisProxy } from "./deepAnalysisProxy.js";
+import { registerBusinessSessions } from "./businessSession.js";
+import { registerBusinessRuns } from "./businessRuns.js";
 
 loadLocalEnv();
 
@@ -27,8 +29,16 @@ const HOST = process.env.HARNESS_API_HOST ?? "0.0.0.0";
 
 const app = express();
 
-app.use(cors());
 app.use(express.json({ limit: "2mb" }));
+const businessAccess = registerBusinessSessions(app);
+if (!businessAccess.enabled) app.use(cors());
+const businessRuns = registerBusinessRuns(app, businessAccess);
+
+if (businessAccess.enabled) {
+  app.use(["/api/cloudmap", "/api/harness", "/api/data"], (req, res) => {
+    if (businessAccess.authorize(req, res)) res.sendStatus(404);
+  });
+}
 
 app.get("/health", (_req: Request, res: Response) => {
   res.type("application/json").status(200).json({
@@ -116,7 +126,7 @@ app.get("/api/harness/components/time-slider", (_req: Request, res: Response) =>
 registerDataRoutes(app);
 registerCloudMapRoutes(app);
 registerCloudMapWorkflowRoutes(app);
-registerDeepAnalysisProxy(app);
+registerDeepAnalysisProxy(app, businessAccess, businessRuns);
 /** 注册代理路由 */
 registerAgentProxy(app);
 /** 注册会话路由 */

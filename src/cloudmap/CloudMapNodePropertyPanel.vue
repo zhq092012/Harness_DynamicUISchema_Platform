@@ -3,13 +3,18 @@
  * 关系图节点属性面板。
  * 点击节点后展示基础属性，并直接渲染 SDK 产出的原始 Markdown 正文。
  */
-import { computed } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import CloudMapSdkMarkdown from "@/cloudmap/CloudMapSdkMarkdown.vue";
+import CloudMapPresentationBlocks from "@/cloudmap/CloudMapPresentationBlocks.vue";
+import CloudMapNodeQuestions from "@/cloudmap/CloudMapNodeQuestions.vue";
+import { businessJson } from "@/cloudmap/businessApi";
 import type { DemoObservation } from "@/cloudmap/cloudMapDemo";
 import { bindingOf, type DeepAnalysisGraphArtifact } from "@/cloudmap/cloudMapDeepAnalysis";
 
 const props = defineProps<{
   node: DeepAnalysisGraphArtifact | DemoObservation | null;
+  runId?: string;
+  permissions?: string[];
 }>();
 
 const sdkNode = computed(() => props.node && "stepId" in props.node
@@ -61,6 +66,39 @@ const callNodes = computed(() => (sdkNode.value?.children ?? [])
   .filter((child) => child.type === "sdk-call"));
 
 const rawOutputs = computed(() => Object.entries(sdkNode.value?.outputs ?? {}));
+const tab = ref<"result" | "questions">("result");
+const entityDetails = ref<{ label: string; description: string } | null>(null);
+const entityError = ref("");
+const canAsk = computed(() => Boolean(props.runId && sdkNode.value && props.permissions?.includes("ask")));
+let detailRequest = new AbortController();
+onUnmounted(() => detailRequest.abort());
+watch([() => props.runId, () => props.node?.id], () => {
+  detailRequest.abort();
+  tab.value = "result";
+  entityDetails.value = null;
+  entityError.value = "";
+});
+
+async function showEntity(blockId: string, entityRef: string) {
+  if (!props.runId || !sdkNode.value || !props.permissions?.includes("ontology")) return;
+  detailRequest.abort();
+  const controller = new AbortController();
+  detailRequest = controller;
+  entityError.value = "";
+  entityDetails.value = null;
+  try {
+    const { stepId, outputKey } = sdkNode.value;
+    const detail = await businessJson<{ label: string; description: string }>(
+      `/api/business/runs/${encodeURIComponent(props.runId)}/entity`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+        body: JSON.stringify({ stepId, outputKey, blockId, entityRef }),
+      },
+    );
+    if (!controller.signal.aborted) entityDetails.value = detail;
+  } catch (cause) {
+    if (!controller.signal.aborted) entityError.value = cause instanceof Error ? cause.message : "无法读取实体详情";
+  }
+}
 </script>
 
 <template>
@@ -84,7 +122,22 @@ const rawOutputs = computed(() => Object.entries(sdkNode.value?.outputs ?? {}));
         <CloudMapSdkMarkdown :source="observation.summary || '（该异常暂无摘要）'" />
       </section>
 
-      <template v-if="sdkNode">
+      <nav v-if="canAsk" class="node-prop__tabs" aria-label="节点内容">
+        <button type="button" :aria-pressed="tab === 'result'" @click="tab = 'result'">结果</button>
+        <button type="button" :aria-pressed="tab === 'questions'" @click="tab = 'questions'">问答</button>
+      </nav>
+      <CloudMapNodeQuestions v-if="tab === 'questions' && sdkNode && runId && canAsk"
+        :key="JSON.stringify([runId, sdkNode.ref])" :run-id="runId"
+        :step-id="sdkNode.stepId" :output-key="sdkNode.outputKey" />
+      <template v-else-if="sdkNode">
+        <CloudMapPresentationBlocks v-if="sdkNode.presentation"
+          :key="JSON.stringify([sdkNode.ref, sdkNode.presentation.revision])"
+          :presentation="sdkNode.presentation" @entity="showEntity" />
+        <section v-if="entityDetails" class="node-prop__block" aria-live="polite">
+          <h5>{{ entityDetails.label }}</h5>
+          <p>{{ entityDetails.description }}</p>
+        </section>
+        <p v-if="entityError" role="alert">{{ entityError }}</p>
         <section v-if="rawOutputs.length" class="node-prop__block">
           <h5>原始 Markdown（{{ rawOutputs.length }} 项）</h5>
           <div v-for="[key, text] in rawOutputs" :key="key" class="node-prop__output">
@@ -92,7 +145,7 @@ const rawOutputs = computed(() => Object.entries(sdkNode.value?.outputs ?? {}));
             <CloudMapSdkMarkdown :source="text" />
           </div>
         </section>
-        <details v-if="callNodes.length" class="node-prop__block">
+        <details v-if="callNodes.length && !permissions" class="node-prop__block">
           <summary>Agent 调用（{{ callNodes.length }} 次）</summary>
           <div v-for="child in callNodes" :key="child.id" class="node-prop__output">
             <strong>{{ child.name }}</strong>
@@ -124,4 +177,6 @@ const rawOutputs = computed(() => Object.entries(sdkNode.value?.outputs ?? {}));
 .node-prop__block > summary { cursor: pointer; color: var(--color-text-secondary); }
 .node-prop__output { display: grid; gap: 4px; margin-top: 6px; overflow-wrap: anywhere; }
 .node-prop__empty { color: var(--color-text-secondary); }
+.node-prop__tabs { display: flex; gap: 8px; }
+.node-prop__tabs button[aria-pressed="true"] { color: var(--color-primary); }
 </style>

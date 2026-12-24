@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import express from "express";
+import { registerBusinessSessions } from "../server/businessSession.ts";
+import { registerBusinessRuns } from "../server/businessRuns.ts";
+import { registerDeepAnalysisProxy } from "../server/deepAnalysisProxy.ts";
+
+test("业务会话限定实时结果、恢复、问答和实体查询的归属", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "harness-business-test-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const origin = "https://platform.example";
+  const system = {
+    label: "样例业务", upstream: "https://service.example",
+    serviceToken: "test-upstream-token",
+    chatUrl: "https://service.example/chat", ontologyUrl: "https://service.example/entities",
+    login: { type: "handoff", loginUrl: "https://identity.example/login",
+      redeemUrl: "https://identity.example/redeem", clientSecret: "test-redeem-token" },
+  };
+  const previous = {
+    BUSINESS_SYSTEMS_JSON: process.env.BUSINESS_SYSTEMS_JSON,
+    BUSINESS_PUBLIC_ORIGIN: process.env.BUSINESS_PUBLIC_ORIGIN,
+    BUSINESS_RUN_DATA_DIR: process.env.BUSINESS_RUN_DATA_DIR,
+  };
+  Object.assign(process.env, {
+    BUSINESS_SYSTEMS_JSON: JSON.stringify({
+      cloudmap: system,
+      "password-lab": { ...system, login: { type: "password", loginUrl: "https://identity.example/login",
+        businessScopeId: "fixed-scope", rolePermissions: { reader: ["view"] } } },
+    }), BUSINESS_PUBLIC_ORIGIN: origin, BUSINESS_RUN_DATA_DIR: directory,
+  });
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const presentation = { version: 1, revision: 7, blocks: [{
+    id: "graph", type: "graph",
+    data: { nodes: [{ id: "g1", label: "目录", type: "collection", entityRef: "collection-1" }], edges: [] },
+  }] };
+  const actualFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input: string | URL, init: RequestInit) => {
+    const url = new URL(input);
+    const headers = new Headers(init.headers);
+    if (url.hostname === "identity.example") {
+      if (url.pathname === "/login") {
+        assert.deepEqual(JSON.parse(String(init.body)), { username: "local-reader", password: "test-password" });
+        return Response.json({ token: "upstream-only-token", userId: "reader-1", roles: ["reader", "unmapped"] });
+      }
+      assert.equal(headers.get("authorization"), "Bearer test-redeem-token");
+      const body = JSON.parse(String(init.body));
+      assert.equal(body.systemId, "cloudmap");
+      return Response.json({
+        subjectId: body.code, systemId: "cloudmap", businessScopeId: body.code === "alice" ? "scope-a" : "scope-b",
+        permissions: ["view", "execute", "ask", "ontology"],
+      });
+    }
+    assert.equal(url.hostname, "service.example");
+    assert.equal(headers.get("authorization"), "Bearer test-upstream-token");
+    if (headers.get("x-business-system") === "password-lab") {
+      assert.equal(headers.get("x-business-scope"), "fixed-scope");
+      assert.equal(headers.get("x-business-subject"), "reader-1");
+      assert.equal(url.pathname, "/api/deep-analysis/bootstrap");
+      return Response.json({ steps: [], contract: {} });
+    }
+    assert.equal(headers.get("x-business-scope"), "scope-a");
+    assert.equal(headers.get("x-business-subject"), "alice");
+    assert.equal(url.searchParams.has("businessScopeId"), false);
+    if (url.pathname.endsWith("/bootstrap")) return Response.json({ runs: [{ run_id: "hidden" }], steps: [], contract: {} });
+    if (url.pathname.endsWith("/runs")) {
+      assert.equal(JSON.parse(String(init.body)).businessScopeId, undefined);
+      return Response.json({ run_id: "run1" });
+    }
+    if (url.pathname.endsWith("/run")) {
+      return new Response(`data: ${JSON.stringify({ type: "step_done", step_id: "review", presentations: { records: presentation } })}\n\n`,
+        { headers: { "Content-Type": "text/event-stream" } });
+    }
+    if (url.pathname.endsWith("/result")) {
+      return Response.json({ stages: [{ step_id: "review", outputs: { records: "原始摘要" }, presentations: { records: presentation } }] });
+    }
+    if (url.pathname === "/chat") {
+      const body = JSON.parse(String(init.body));
+      assert.equal(body.summary, "原始摘要");
+      assert.equal(body.revision, 7);
+      return Response.json({ answer: "这是档案清单。", presentation });
+    }
+    if (url.pathname === "/entities") {
+      assert.equal(JSON.parse(String(init.body)).entityRef, "collection-1");
+      return Response.json({ label: "目录", description: "档案所在目录" });
+    }
+    throw new Error(`Unexpected upstream route ${url.pathname}`);
+  });
+
+  const app = express();
+  app.use(express.json());
+  const access = registerBusinessSessions(app);
+  const runs = registerBusinessRuns(app, access);
+  registerDeepAnalysisProxy(app, access, runs);
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address === "object");
+  const local = `http://127.0.0.1:${address.port}`;
+  const api = (path: string, init?: RequestInit) => actualFetch(local + path, init);
+
+  async function login(code: string) {
+    const start = await api("/api/auth/cloudmap/start", { redirect: "manual" });
+    assert.equal(start.status, 302);
+    const state = new URL(start.headers.get("location")!).searchParams.get("state");
+    const callback = `/api/auth/cloudmap/callback?${new URLSearchParams({ code, state: state! })}`;
+    const loginCookie = start.headers.getSetCookie()[0].split(";")[0];
+    const response = await api(callback, { headers: { Cookie: loginCookie }, redirect: "manual" });
+    assert.equal(response.headers.get("location"), "/");
+    const cookie = response.headers.getSetCookie().at(-1)!;
+    assert.match(cookie, /HttpOnly/i);
+    assert.match(cookie, /Secure/i);
+    const replay = await api(callback, { headers: { Cookie: loginCookie }, redirect: "manual" });
+    assert.equal(replay.headers.get("location"), "/?error=login");
+    return cookie.split(";")[0];
+  }
+  const alice = await login("alice");
+  const bob = await login("bob");
+  const post = (path: string, cookie: string, data: unknown, requestOrigin = origin) => api(path, {
+    method: "POST", headers: { Cookie: cookie, Origin: requestOrigin, "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  const run = "/api/deep-analysis/runs/run1";
+  const node = "/api/business/runs/run1";
+  const scope = { stepId: "review", outputKey: "records" };
+  const passwordResponse = await post("/api/auth/password-lab/password", "", {
+    username: "local-reader", password: "test-password", businessScopeId: "browser-scope", roles: ["admin"],
+  });
+  assert.equal(passwordResponse.status, 204);
+  assert.equal(await passwordResponse.text(), "");
+  const passwordCookie = passwordResponse.headers.getSetCookie().at(-1)!;
+  assert.match(passwordCookie, /Secure/i);
+  const readerCookie = passwordCookie.split(";")[0];
+  const reader = await api("/api/session", { headers: { Cookie: readerCookie } });
+  assert.deepEqual((await reader.json()).permissions, ["view"]);
+  assert.equal((await api("/api/deep-analysis/bootstrap", { headers: { Cookie: readerCookie } })).status, 200);
+  assert.equal((await post("/api/deep-analysis/runs", readerCookie, { anomalies: [], case_name: "案例" })).status, 403);
+  assert.equal((await api(run)).status, 401);
+  const bootstrap = await api("/api/deep-analysis/bootstrap", { headers: { Cookie: alice } });
+  assert.deepEqual((await bootstrap.json()).runs, []);
+  assert.equal((await post("/api/deep-analysis/runs", alice, {}, "https://different.example")).status, 403);
+  assert.equal((await post("/api/deep-analysis/runs", alice, { anomalies: [], case_name: "案例", businessScopeId: "scope-b" })).status, 200);
+  assert.equal((await api(run + "/result", { headers: { Cookie: bob } })).status, 404);
+  assert.deepEqual((await (await api("/api/business/runs", { headers: { Cookie: bob } })).json()).runs, []);
+  const event = await post(run + "/steps/review/run?businessScopeId=scope-b", alice, {});
+  assert.match(await event.text(), /"revision":7/);
+  assert.equal((await post(node + "/questions", bob, { ...scope, question: "这是什么？" })).status, 404);
+  const asked = await post(node + "/questions", alice, { ...scope, question: "这是什么？" });
+  assert.equal(asked.status, 200);
+  assert.equal((await asked.json()).turn.revision, 7);
+  const historyUrl = node + "/questions?" + new URLSearchParams(scope);
+  const history = await (await api(historyUrl, { headers: { Cookie: alice } })).json();
+  assert.equal(history.turns[0].answer, "这是档案清单。");
+  assert.equal((await post(node + "/entity", alice, { ...scope, blockId: "graph", entityRef: "different" })).status, 404);
+  assert.equal((await post(node + "/entity", alice, { ...scope, blockId: "graph", entityRef: "collection-1" })).status, 200);
+  assert.equal((await post("/api/auth/logout", alice, {})).status, 204);
+  assert.equal((await api(run + "/result", { headers: { Cookie: alice } })).status, 401);
+});

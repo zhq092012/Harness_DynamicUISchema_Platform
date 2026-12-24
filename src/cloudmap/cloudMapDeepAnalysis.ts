@@ -8,9 +8,11 @@
  * 4. 把 deliverables 交给现有文书模板与 DOCX 导出。
  */
 import "../../agent/deep-analysis-sdk.js";
-import { computed, ref, shallowRef, type ComputedRef } from "vue";
+import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, type ComputedRef } from "vue";
 import { z } from "zod";
 import { parseCloudMapNodeInspectorContent } from "@/cloudmap/cloudMapNodeInspectorParse";
+import { mergeCloudMapPresentations, readCloudMapPresentations, type CloudMapPresentation } from "../../shared/cloudMapPresentation";
+import { businessFetch, businessJson } from "@/cloudmap/businessApi";
 
 /** SDK 15 步的固定顺序（来自 bootstrap.contract.step_ids）。 */
 export const DEEP_ANALYSIS_STEP_ORDER = [
@@ -39,7 +41,7 @@ export type DeepAnalysisStepId = (typeof DEEP_ANALYSIS_STEP_ORDER)[number];
  */
 export interface DeepAnalysisStepBinding {
   /** SDK step_id。 */
-  id: DeepAnalysisStepId;
+  id: string;
   /** 现有流程中的归属列：-1 前置，0–6 七步。 */
   localStage: number;
   /** 在现有设计里的展示名。 */
@@ -199,6 +201,7 @@ export interface DeepAnalysisStepResult {
   name: string;
   status: string;
   outputs: Record<string, string>;
+  presentations?: Record<string, CloudMapPresentation>;
   failed: Array<{ key: string; error: string }>;
   missing: string[];
   calls: Array<{ code?: string; key: string; status: string; elapsed?: number; attempts?: number; answer?: string }>;
@@ -235,9 +238,11 @@ export interface DeepAnalysisGraphArtifact {
   /** Markdown 解析后的正文分节，供节点详情渲染。 */
   sections: Array<{ title: string; content: string }>;
   outputs: Record<string, string>;
+  presentation?: CloudMapPresentation;
 }
 
 type SdkClient = {
+  abortAll(): void;
   bootstrap(): Promise<unknown>;
   preset(id: string): Promise<{ anomalies?: unknown[]; case_name?: string }>;
   createRun(anomalies: unknown[], caseName: string): Promise<{ run_id: string }>;
@@ -262,6 +267,7 @@ type SdkViewModel = {
 const RUN_STORAGE_KEY = "harness-component-demo:deep-analysis-run-id";
 
 function readRunId(storageKey: string): string {
+  if (!storageKey) return "";
   try {
     return typeof localStorage === "undefined" ? "" : localStorage.getItem(storageKey) ?? "";
   } catch {
@@ -270,6 +276,7 @@ function readRunId(storageKey: string): string {
 }
 
 function saveRunId(runId: string, storageKey: string): void {
+  if (!storageKey) return;
   try {
     if (typeof localStorage === "undefined") return;
     if (runId) localStorage.setItem(storageKey, runId);
@@ -281,6 +288,7 @@ function saveRunId(runId: string, storageKey: string): void {
 
 /** 每步的产出与调用明细单独持久化，刷新后仍能看到执行结果。 */
 function readStepResults(storageKey: string): Record<string, DeepAnalysisStepResult> {
+  if (!storageKey) return {};
   try {
     if (typeof localStorage === "undefined") return {};
     const raw = localStorage.getItem(`${storageKey}:steps`);
@@ -299,6 +307,7 @@ function readStepResults(storageKey: string): Record<string, DeepAnalysisStepRes
 }
 
 function writeStepResults(storageKey: string, results: Record<string, DeepAnalysisStepResult>): void {
+  if (!storageKey) return;
   try {
     if (typeof localStorage === "undefined") return;
     localStorage.setItem(`${storageKey}:steps`, JSON.stringify(results));
@@ -308,6 +317,7 @@ function writeStepResults(storageKey: string, results: Record<string, DeepAnalys
 }
 
 function clearStepResults(storageKey: string): void {
+  if (!storageKey) return;
   try {
     if (typeof localStorage !== "undefined") localStorage.removeItem(`${storageKey}:steps`);
   } catch {
@@ -320,6 +330,7 @@ type StoredEvent = Record<string, unknown> & { type: string };
 /** 事件日志只保留结构化字段，长正文截断，避免占满 localStorage。 */
 function compactEvent(event: Record<string, unknown>): StoredEvent {
   const copy: StoredEvent = { ...event, type: String(event.type ?? "unknown") };
+  delete copy.presentations;
   for (const field of ["answer", "outputs", "result", "text", "content"]) {
     const value = copy[field];
     if (typeof value === "string" && value.length > 400) copy[field] = `${value.slice(0, 400)}…`;
@@ -329,6 +340,7 @@ function compactEvent(event: Record<string, unknown>): StoredEvent {
 }
 
 function readRunEvents(storageKey: string): StoredEvent[] {
+  if (!storageKey) return [];
   try {
     if (typeof localStorage === "undefined") return [];
     const raw = localStorage.getItem(`${storageKey}:events`);
@@ -343,6 +355,7 @@ function readRunEvents(storageKey: string): StoredEvent[] {
 }
 
 function writeRunEvents(storageKey: string, events: StoredEvent[]): void {
+  if (!storageKey) return;
   try {
     if (typeof localStorage === "undefined") return;
     localStorage.setItem(`${storageKey}:events`, JSON.stringify(events.slice(-150)));
@@ -412,11 +425,13 @@ export function toSdkAnomalies(items: ReadonlyArray<{
 }
 
 /**
- * 选择某个 SDK 步骤在现有流程中的绑定；未知步骤回退到「综合评估」。
+ * 云图步骤使用本地映射，其他业务步骤使用 SDK 自己的标识。
  */
 export function bindingOf(stepId: string): DeepAnalysisStepBinding {
-  return DEEP_ANALYSIS_STEP_BINDINGS[stepId as DeepAnalysisStepId]
-    ?? DEEP_ANALYSIS_STEP_BINDINGS.total;
+  if (Object.hasOwn(DEEP_ANALYSIS_STEP_BINDINGS, stepId)) {
+    return DEEP_ANALYSIS_STEP_BINDINGS[stepId as DeepAnalysisStepId];
+  }
+  return { id: stepId, localStage: 0, localLabel: stepId, inputMapping: "—", outputMapping: "—" };
 }
 
 /**
@@ -461,18 +476,21 @@ export function sdkArtifactRef(stepId: string, outputKey: string): string {
 export function buildSdkGraphArtifacts(
   results: Readonly<Record<string, DeepAnalysisStepResult>>,
   anomalyIds: readonly string[],
+  stepIds: readonly string[] = DEEP_ANALYSIS_STEP_ORDER,
 ): DeepAnalysisGraphArtifact[] {
   const artifacts: DeepAnalysisGraphArtifact[] = [];
   /** 阶段（15 步序号）→ 该阶段全部节点 ref；相邻阶段据此连线。 */
   const refsByStep = new Map<number, string[]>();
 
-  for (const [stepIndex, stepId] of DEEP_ANALYSIS_STEP_ORDER.entries()) {
+  for (const [stepIndex, stepId] of stepIds.entries()) {
     const result = results[stepId];
     if (!result) continue;
     const binding = bindingOf(stepId);
-    const entries = Object.entries(result.outputs);
-
-    for (const [outputKey, value] of entries) {
+    const keys = new Set([...Object.keys(result.outputs), ...Object.keys(result.presentations ?? {})]);
+    for (const outputKey of keys) {
+      const value = Object.hasOwn(result.outputs, outputKey) ? result.outputs[outputKey] : "";
+      const presentation = result.presentations && Object.hasOwn(result.presentations, outputKey)
+        ? result.presentations[outputKey] : undefined;
       const ref = sdkArtifactRef(stepId, outputKey);
       const markdown = parseSdkOutputMarkdown(outputKey, value);
       const fields = markdown.fields.map(([key, raw]) => [
@@ -515,13 +533,14 @@ export function buildSdkGraphArtifacts(
         source: `deep-analysis SDK · ${stepId}`,
         status: result.status,
         stale: false,
-        version: 1,
+        version: presentation?.revision ?? 1,
         anomaly: anomalyIds.join(","),
         sourceRefs: [],
         fields,
         children,
         sections: markdown.sections,
-        outputs: { [outputKey]: value },
+        outputs: value ? { [outputKey]: value } : {},
+        presentation,
       });
       const stepRefs = refsByStep.get(stepIndex) ?? [];
       stepRefs.push(ref);
@@ -562,7 +581,29 @@ export function computeStepProgress(
   return { done, total: safeTotal, percent: safeTotal ? done / safeTotal : 0 };
 }
 
-type ResultStage = { stage?: unknown; step_id?: unknown; outputs?: unknown };
+function readSdkOutputs(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([, text]) => typeof text === "string"));
+}
+
+function mergeSdkOutputs(
+  current: DeepAnalysisStepResult,
+  incoming: DeepAnalysisStepResult,
+): Record<string, string> {
+  const outputs = new Map(Object.entries(current.outputs));
+  for (const [key, text] of Object.entries(incoming.outputs)) {
+    const revision = incoming.presentations && Object.hasOwn(incoming.presentations, key)
+      ? incoming.presentations[key].revision : undefined;
+    const previous = current.presentations && Object.hasOwn(current.presentations, key)
+      ? current.presentations[key].revision : undefined;
+    if (!outputs.has(key) || (revision !== undefined && (previous === undefined || revision >= previous))) {
+      outputs.set(key, text);
+    }
+  }
+  return Object.fromEntries(outputs);
+}
+
+type ResultStage = { stage?: unknown; step_id?: unknown; outputs?: unknown; presentations?: unknown };
 type ResultCall = {
   stage?: unknown; code?: unknown; key?: unknown; status?: unknown;
   error?: unknown; elapsed?: unknown; attempts?: unknown; answer?: unknown;
@@ -580,6 +621,7 @@ export function resultsFromServerResult(
   const stages = (Array.isArray(raw.stages) ? raw.stages : []) as ResultStage[];
   const calls = (Array.isArray(raw.calls) ? raw.calls : []) as ResultCall[];
   const restored: Record<string, DeepAnalysisStepResult> = {};
+  const stepIds: readonly string[] = stepDefs.length ? stepDefs.map(step => step.step_id) : DEEP_ANALYSIS_STEP_ORDER;
 
   for (const stage of stages) {
     const stepId = String(stage.step_id ?? "");
@@ -599,12 +641,8 @@ export function resultsFromServerResult(
     const failed = stageCalls
       .filter((call) => call.status !== "done" && call.status !== "ok")
       .map((call) => ({ key: call.key, error: call.error }));
-    const outputs = stage.outputs && typeof stage.outputs === "object" && !Array.isArray(stage.outputs)
-      ? Object.fromEntries(Object.entries(stage.outputs as Record<string, unknown>)
-        .filter(([, value]) => typeof value === "string")
-        .map(([key, value]) => [key, String(value)]))
-      : {};
-    const index = DEEP_ANALYSIS_STEP_ORDER.findIndex((id) => id === stepId);
+    const outputs = readSdkOutputs(stage.outputs);
+    const index = stepIds.indexOf(stepId);
     restored[stepId] = {
       stepId,
       name: String(stage.stage ?? stepDefs.find((item) => item.step_id === stepId)?.name ?? stepId),
@@ -612,12 +650,13 @@ export function resultsFromServerResult(
         ? (stageCalls.some((call) => call.status === "done" || call.status === "ok") ? "partial" : "error")
         : "done",
       outputs,
+      presentations: readCloudMapPresentations(stage.presentations),
       failed,
       missing: [],
       calls: stageCalls,
       elapsed: stageCalls.reduce((sum, call) => sum + call.elapsed, 0),
-      nextStep: DEEP_ANALYSIS_STEP_ORDER[index + 1] ?? "",
-      progress: DEEP_ANALYSIS_STEP_ORDER.length ? (index + 1) / DEEP_ANALYSIS_STEP_ORDER.length : 0,
+      nextStep: index >= 0 ? stepIds[index + 1] ?? "" : "",
+      progress: (index + 1) / stepIds.length,
       at: Date.now(),
     };
   }
@@ -634,7 +673,8 @@ export function mergeStepResults(
     const existing = merged[stepId];
     merged[stepId] = existing ? {
       ...value, ...existing,
-      outputs: { ...value.outputs, ...existing.outputs },
+      outputs: mergeSdkOutputs(existing, value),
+      presentations: mergeCloudMapPresentations(existing.presentations, value.presentations),
       calls: existing.calls.length ? existing.calls : value.calls,
       failed: existing.failed.length ? existing.failed : value.failed,
     } : value;
@@ -649,8 +689,10 @@ export function mergeStepResults(
 export function useCloudMapDeepAnalysis(options?: {
   /** run_id 存储键；默认与云图 deep-analysis 共用。 */
   storageKey?: string;
+  business?: boolean;
 }) {
-  const key = options?.storageKey ?? RUN_STORAGE_KEY;
+  const business = options?.business === true;
+  const key = business ? "" : options?.storageKey ?? RUN_STORAGE_KEY;
   const baseUrl = ref(typeof location === "undefined" ? "http://127.0.0.1:18080" : location.origin);
   const boot = shallowRef<DeepAnalysisBootstrap | null>(null);
   /** server = 联调后端；sample = 交付包快照（只能看步骤，不能执行）。 */
@@ -673,10 +715,11 @@ export function useCloudMapDeepAnalysis(options?: {
 
   let client: SdkClient | null = null;
   let vm: SdkViewModel | null = null;
+  if (getCurrentScope()) onScopeDispose(() => client?.abortAll());
 
   const stepDefs: ComputedRef<DeepAnalysisSdkStep[]> = computed(() => boot.value?.steps ?? []);
   const contract = computed(() => ({
-    totalSteps: boot.value?.contract?.total_steps ?? 15,
+    totalSteps: boot.value?.contract?.total_steps ?? (stepDefs.value.length || 15),
     totalCalls: boot.value?.contract?.total_calls ?? 97,
   }));
   const allStepsDone = computed(() => {
@@ -697,6 +740,7 @@ export function useCloudMapDeepAnalysis(options?: {
       DeepAnalysisSDK?: {
         createClient(options: {
           baseUrl: string;
+          fetch?: typeof fetch;
           onEvent?: (event: Record<string, unknown>) => void;
         }): SdkClient;
         createViewModel(options: { steps: unknown[]; totalCalls: number }): SdkViewModel;
@@ -705,7 +749,7 @@ export function useCloudMapDeepAnalysis(options?: {
     if (!global.DeepAnalysisSDK?.createClient || !global.DeepAnalysisSDK?.createViewModel) {
       throw new Error("deep-analysis SDK 未加载，请检查 agent/deep-analysis-sdk.js");
     }
-    return global.DeepAnalysisSDK.createClient({ baseUrl: baseUrl.value, onEvent });
+    return global.DeepAnalysisSDK.createClient({ baseUrl: baseUrl.value, onEvent, fetch: business ? businessFetch : undefined });
   }
 
   function initViewModel(): void {
@@ -726,11 +770,13 @@ export function useCloudMapDeepAnalysis(options?: {
     runEvents.value = [...runEvents.value, compactEvent(event)].slice(-150);
     writeRunEvents(key, runEvents.value);
     if (event.type !== "step_done" || typeof event.step_id !== "string") return;
+    const previous = stepResults.value[event.step_id];
     const result: DeepAnalysisStepResult = {
       stepId: event.step_id,
       name: String(event.name ?? event.step_id),
       status: String(event.status ?? "done"),
-      outputs: (event.outputs as Record<string, string>) ?? {},
+      outputs: readSdkOutputs(event.outputs),
+      presentations: readCloudMapPresentations(event.presentations),
       failed: (event.failed as Array<{ key: string; error: string }>) ?? [],
       missing: (event.missing as string[]) ?? [],
       calls: (event.calls as DeepAnalysisStepResult["calls"]) ?? [],
@@ -739,6 +785,18 @@ export function useCloudMapDeepAnalysis(options?: {
       progress: Number(event.progress ?? 0),
       at: Date.now(),
     };
+    if (previous) {
+      const outputs = new Map(Object.entries(result.outputs));
+      for (const [key, presentation] of Object.entries(previous.presentations ?? {})) {
+        const next = result.presentations?.[key];
+        if (!next || next.revision < presentation.revision) {
+          if (Object.hasOwn(previous.outputs, key)) outputs.set(key, previous.outputs[key]);
+          else outputs.delete(key);
+        }
+      }
+      result.outputs = Object.fromEntries(outputs);
+      result.presentations = mergeCloudMapPresentations(previous.presentations, result.presentations);
+    }
     stepResults.value = { ...stepResults.value, [event.step_id]: result };
     writeStepResults(key, stepResults.value);
   }
@@ -764,9 +822,17 @@ export function useCloudMapDeepAnalysis(options?: {
       boot.value = parsed;
       bootSource.value = "server";
       initViewModel();
-      if (runId.value) await restore(runId.value);
       status.value = "ready";
+      if (business) {
+        const { runs } = await businessJson<{ runs: Array<{ runId: string }> }>("/api/business/runs");
+        if (runs.length) await restore(runs[0].runId);
+      } else if (runId.value) await restore(runId.value);
     } catch (cause) {
+      if (business) {
+        status.value = "error";
+        error.value = cause instanceof Error ? cause.message : "业务流程连接失败";
+        return;
+      }
       try {
         const sample = await import("../../agent/bootstrap.sample.json");
         boot.value = sdkBootstrapSchema.parse(sample.default);
@@ -814,14 +880,18 @@ export function useCloudMapDeepAnalysis(options?: {
     const run = await ensureClient().createRun(anomalies, caseName || preset.case_name || presetId);
     presetAnomalies.value = anomalies;
     activePresetId.value = presetId;
-    try { localStorage.setItem(`${key}:preset`, presetId); } catch { /* 隐私模式下忽略 */ }
+    try { if (key) localStorage.setItem(`${key}:preset`, presetId); } catch { /* 隐私模式下忽略 */ }
     startRun(run.run_id);
     return run.run_id;
   }
 
   async function refresh(): Promise<void> {
     if (!runId.value || !vm) return;
-    vm.hydrate(await ensureClient().getRun(runId.value));
+    const run = await ensureClient().getRun(runId.value);
+    vm.hydrate(run);
+    if (business && run && typeof run === "object" && "anomalies" in run && Array.isArray(run.anomalies)) {
+      presetAnomalies.value = normalizePresetAnomalies(run.anomalies);
+    }
     view.value = snapshot(vm.state);
   }
 
@@ -849,6 +919,11 @@ export function useCloudMapDeepAnalysis(options?: {
   }
 
   async function restore(id: string): Promise<void> {
+    if (business) {
+      startRun(id);
+      presetAnomalies.value = [];
+      activePresetId.value = "";
+    }
     runId.value = id;
     saveRunId(id, key);
     if (!vm) initViewModel();
@@ -856,10 +931,15 @@ export function useCloudMapDeepAnalysis(options?: {
       vm.state.events = [...runEvents.value];
       view.value = snapshot(vm.state);
     }
-    await refresh();
-    await loadResult().catch(() => { /* 未产出结果时不影响恢复步骤状态 */ });
+    busy.value = true;
     try {
-      const presetId = localStorage.getItem(`${key}:preset`);
+      await refresh();
+      await loadResult().catch(() => { /* 未产出结果时不影响恢复步骤状态 */ });
+    } finally {
+      busy.value = false;
+    }
+    try {
+      const presetId = key ? localStorage.getItem(`${key}:preset`) : null;
       if (presetId && bootSource.value === "server") {
         const preset = await ensureClient().preset(presetId);
         presetAnomalies.value = normalizePresetAnomalies(preset.anomalies ?? []);
@@ -938,7 +1018,7 @@ export function useCloudMapDeepAnalysis(options?: {
     writeRunEvents(key, []);
     presetAnomalies.value = [];
     activePresetId.value = "";
-    try { localStorage.removeItem(`${key}:preset`); } catch { /* 忽略 */ }
+    try { if (key) localStorage.removeItem(`${key}:preset`); } catch { /* 忽略 */ }
     initViewModel();
     status.value = boot.value ? "ready" : "idle";
     error.value = "";

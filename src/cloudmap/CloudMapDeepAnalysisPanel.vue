@@ -11,16 +11,16 @@ import type { DemoArtifact } from "@/cloudmap/cloudMapDemo";
 import { exerciseBattlefields, type DemoQuerySnapshot } from "@/cloudmap/cloudMapDemoPreparation";
 import {
   bindingOf,
-  DEEP_ANALYSIS_STEP_ORDER,
   sdkArtifactRef,
   type CloudMapDeepAnalysis,
-  type DeepAnalysisStepId,
 } from "@/cloudmap/cloudMapDeepAnalysis";
 import { buildSdkPlanDocument } from "@/cloudmap/cloudMapSdkPlanDocument";
 import { downloadTemplatedPlanDoc } from "@/cloudmap/cloudMapTemplateDocument";
 
 const props = defineProps<{
   deep: CloudMapDeepAnalysis;
+  permissions?: string[];
+  focusedStepId?: string;
   /** 案例名，作为文书副标题的兜底。 */
   caseName?: string;
   /** 展示分区：step = 步骤与执行控制；analysis = 最终产出与事件。 */
@@ -36,6 +36,7 @@ const emit = defineEmits<{
   preview: [document: ReportDocument, download?: () => Promise<void>];
   /** 在关系图中聚焦某个 SDK 步骤产物。 */
   focus: [ref: string];
+  "open-result": [ref: string];
 }>();
 
 const {
@@ -55,7 +56,12 @@ const selectedStep = computed(() => steps.value.find((item) => item.step_id === 
 const selectedDef = computed(() => stepDefs.value.find((item) => item.step_id === selectedStepId.value));
 const selectedBinding = computed(() => bindingOf(selectedStepId.value));
 const selectedResult = computed(() => stepResults.value[selectedStepId.value]);
-const canExecute = computed(() => bootSource.value === "server" && Boolean(runId.value) && !busy.value);
+const outputKeys = computed(() => new Set([
+  ...Object.keys(selectedResult.value?.outputs ?? {}),
+  ...Object.keys(selectedResult.value?.presentations ?? {}),
+]));
+const canExecute = computed(() => bootSource.value === "server" && Boolean(runId.value) && !busy.value
+  && (!props.permissions || props.permissions.includes("execute")));
 const hasDeliverables = computed(() => Boolean(
   view.value.deliverables?.blue_plan
   || view.value.deliverables?.red_plan
@@ -64,10 +70,13 @@ const progressPercent = computed(() => Math.min(100, Math.round(stepProgress.val
 const anomalyIds = computed(() => presetAnomalies.value.map((item) => item.id));
 
 watch(() => view.value.currentStep, (stepId) => {
-  if (stepId && DEEP_ANALYSIS_STEP_ORDER.includes(stepId as DeepAnalysisStepId)) {
+  if (stepId && stepDefs.value.some(step => step.step_id === stepId)) {
     selectedStepId.value = stepId;
   }
 });
+watch(() => props.focusedStepId, stepId => {
+  if (stepId) selectedStepId.value = stepId;
+}, { immediate: true });
 
 /** 初始化连接；握手失败时仍可查看交付包样例的 15 步。 */
 function connect(): void {
@@ -138,8 +147,8 @@ function previewPlan(kind: "blue" | "red"): void {
 
 function focusStep(stepId: string): void {
   selectedStepId.value = stepId;
-  const outputs = stepResults.value[stepId]?.outputs ?? {};
-  const firstKey = Object.keys(outputs)[0];
+  const result = stepResults.value[stepId];
+  const firstKey = Object.keys(result?.outputs ?? {})[0] ?? Object.keys(result?.presentations ?? {})[0];
   emit("focus", firstKey ? sdkArtifactRef(stepId, firstKey) : sdkArtifactRef(stepId, ""));
 }
 </script>
@@ -148,7 +157,7 @@ function focusStep(stepId: string): void {
   <section class="da-panel demo-stack" aria-label="深度分析执行面板">
     <header v-if="section !== 'analysis'" class="da-head">
       <div>
-        <h3>步骤 · 15 步</h3>
+        <h3>步骤 · {{ contract.totalSteps }} 步</h3>
         <small>{{ contract.totalSteps }} 步流程 · {{ bootSource === 'server' ? '联调后端' : bootSource === 'sample' ? '样例步骤（不可执行）' : '未连接' }}</small>
       </div>
       <button type="button" class="da-btn" :disabled="busy" @click="connect">
@@ -157,7 +166,7 @@ function focusStep(stepId: string): void {
     </header>
     <header v-else class="da-head"><h3>运行日志 · 最终产出</h3></header>
 
-    <div v-if="section !== 'analysis'" class="da-connection" role="status">
+    <div v-if="section !== 'analysis' && !permissions" class="da-connection" role="status">
       <template v-if="handshaking">
         <strong>正在握手…</strong>
         <span>正在读取联调后端的服务状态与步骤契约。</span>
@@ -198,11 +207,12 @@ function focusStep(stepId: string): void {
       <button type="button" class="da-btn da-btn--primary" :disabled="!canExecute || allStepsDone" @click="advance">下一步 · {{ view.currentStep || '已完成' }}</button>
       <button type="button" class="da-btn da-btn--primary" :disabled="!canExecute || allStepsDone" @click="startAll">执行全部剩余步骤</button>
       <button type="button" class="da-btn" :disabled="!canExecute" @click="retry">重试本步</button>
-      <button type="button" class="da-btn" :disabled="!view.autoRunning && !busy" @click="stop">请求停止</button>
+      <button v-if="!permissions || permissions.includes('execute')" type="button" class="da-btn"
+        :disabled="!view.autoRunning && !busy" @click="stop">请求停止</button>
       <button type="button" class="da-btn" :disabled="!runId" @click="refresh">刷新状态</button>
     </div>
 
-    <div class="da-steps" role="list" aria-label="15 步执行状态">
+    <div class="da-steps" role="list" aria-label="步骤执行状态">
       <button v-for="(step, index) in steps" :key="step.step_id" type="button" role="listitem"
         class="da-step" :class="{ active: selectedStepId === step.step_id, current: view.currentStep === step.step_id }"
         :data-status="step.status" @click="focusStep(step.step_id)">
@@ -212,7 +222,7 @@ function focusStep(stepId: string): void {
           <small>{{ bindingOf(step.step_id).localLabel }} · {{ step.calls }} 调用 · {{ statusLabel(step.status) }}</small>
         </span>
       </button>
-      <p v-if="!steps.length" class="da-muted">连接后端后可查看 15 步定义。</p>
+      <p v-if="!steps.length" class="da-muted">连接后端后可查看步骤定义。</p>
     </div>
 
     <section v-if="selectedStep || selectedDef" class="da-detail">
@@ -230,16 +240,21 @@ function focusStep(stepId: string): void {
           失败：{{ selectedResult.failed.map((item) => `${item.key} ${item.error}`).join('；') || '无' }}
           缺失：{{ selectedResult.missing.join('、') || '无' }}
         </p>
-        <h5>产出正文</h5>
-        <div v-for="(text, key) in selectedResult.outputs" :key="key" class="da-output">
+        <h5 v-if="outputKeys.size">步骤产物</h5>
+        <div v-for="key in outputKeys" :key="key" class="da-output">
           <strong>{{ key }}</strong>
-          <CloudMapSdkMarkdown :source="text" />
+          <button type="button" class="da-btn" @click="emit('open-result', sdkArtifactRef(selectedStepId, key))">
+            查看节点结果
+          </button>
+          <CloudMapSdkMarkdown v-if="selectedResult.outputs[key]" :source="selectedResult.outputs[key]" />
         </div>
-        <h5>Agent 调用</h5>
-        <details v-for="(call, index) in selectedResult.calls" :key="call.key + index" class="da-call">
-          <summary>{{ call.code || call.key }} · {{ statusLabel(call.status) }} · {{ call.elapsed || 0 }}s</summary>
-          <pre>{{ clip(call.answer || '（无正文）', 700) }}</pre>
-        </details>
+        <template v-if="!permissions">
+          <h5>Agent 调用</h5>
+          <details v-for="(call, index) in selectedResult.calls" :key="call.key + index" class="da-call">
+            <summary>{{ call.code || call.key }} · {{ statusLabel(call.status) }} · {{ call.elapsed || 0 }}s</summary>
+            <pre>{{ clip(call.answer || '（无正文）', 700) }}</pre>
+          </details>
+        </template>
       </template>
     </section>
     </template>
@@ -256,7 +271,7 @@ function focusStep(stepId: string): void {
       </div>
     </section>
 
-    <details class="da-events">
+    <details v-if="!permissions" class="da-events">
       <summary>事件日志（{{ view.events.length }}）</summary>
       <ol>
         <li v-for="(event, index) in view.events.slice(-30).reverse()" :key="index">

@@ -318,3 +318,117 @@ const blue = await client.getOutputs(runId, "BLUE.ch.");
 | `integration/deep_analysis_client.py` | Python 客户端（服务端 BFF 联调参考，非前端页面）    |
 | `src/server.py`                       | 后端路由；本次仅新增 `bootstrap` 与静态 CORS / MIME |
 | `src/deep_analysis.py`                | 15 步并发引擎与状态/结果组装，本次未改动            |
+# 业务工作台接入
+
+现有深度分析工作台是首个业务模板。步骤与案例由该系统的 SDK bootstrap 提供。右侧节点按产物展示 Markdown、表格、柱状图、折线图和关系图，可在同一节点发起问答。完整大屏和报告继续使用项目已有的页面与文书渲染入口。
+
+## 步骤产物
+
+保持原 `outputs: Record<string, string>`。在 `step_done` 事件及 `GET /api/deep-analysis/runs/{id}/result` 对应的 `stages[]` 上增加相同的 `presentations`。键与 `outputKey` 对齐。只返回结构化数据的产物也会生成节点。
+
+```json
+{
+  "step_id": "review",
+  "outputs": { "records": "当前批次包含一条归档记录。" },
+  "presentations": {
+    "records": {
+      "version": 1,
+      "revision": 3,
+      "blocks": [
+        {
+          "id": "records",
+          "type": "table",
+          "title": "档案清单",
+          "data": {
+            "columns": [{ "key": "status", "label": "状态" }],
+            "rows": [{ "id": "r1", "status": "已归档" }]
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+- `version` 是协议版本，当前为 1。`revision` 是同一批次、步骤和输出键的产物版本。上游应在产物变化时递增、持久化并在实时事件和恢复响应中返回相同值。缺少版本时按 0 读取。
+- `markdown` 使用 `data.text`。`table` 使用 `data.columns` 和 `data.rows`，每行要求字符串 `id`，单元格接受字符串、数字、布尔值或空值。
+- `chart` 使用 `data.kind`、`data.categories` 和 `data.series`。图表类型为 `bar` 或 `line`，每个系列提供 `name` 和与类别逐项对齐的 `values`。
+- `graph` 使用 `data.nodes` 和 `data.edges`。节点包含 `id`、`label`、`type`，可附 `entityRef`。边包含 `id`、`source`、`target`、`type`，可附 `inferred` 与 `sourceRefs`。平台将推断关系标为「推断」，存在 `entityRef` 的节点可按权限查本体详情。
+- 共享解析器按块校验。无效块会显示数量提示，有效块和已有 Markdown 正常显示。请使用真实的结构化工具数据构造图表或关系块。
+
+## 登录和环境变量
+
+### 云图本地联调
+
+在项目根目录运行 `npm install`，然后执行以下命令：
+
+```powershell
+$env:CLOUDMAP_LOCAL_SCOPE_ID = 'archive-lab'
+npm run dev:cloudmap:local
+```
+
+这条命令启动三个只监听本机的服务：浏览器页面 `http://127.0.0.1:7310/`、平台 API `127.0.0.1:7311` 和随机端口上的模拟上游。平台走真实的会话、权限、Deep Analysis 代理及节点问答代码；模拟上游负责云图登录、步骤产物、答案和实体详情。脚本给当前进程设置模拟环境，独立使用临时批次目录。重启可以从空白状态验收。
+
+1. 打开 `http://127.0.0.1:7310/`。先试一次错误密码，确认留在登录页并显示错误。再用模拟账号 `demo`、密码 `cloudmap-demo` 登录。
+2. 确认直接进入「云图 · 深度分析」，顶部显示退出入口，生成模式选择和 SDK 自检入口收起。
+3. 选择「档案核对样例」，点击「新建批次」。右侧步骤页点击「下一步 · review」，完成「资料核对」。
+4. 点击中间的 `records` 产物节点，也可以先点顶部已完成的「资料核对」，再点「查看节点结果」。右侧应显示「资料核对清单」、「档案状态统计」柱状图和「档案归属图谱」。点击图谱的实体还可以查看模拟本体详情。
+5. 切到节点的「问答」页，发送「哪些档案已经归档？」。应显示节点答案及随回答返回的表格，顶部流程仍停在待执行的「汇总」步骤。
+6. 刷新浏览器，再打开 `records` 节点，确认表格、图谱和问答记录恢复。点击退出，确认回到登录页。完成后在启动命令的终端按 `Ctrl+C`。
+
+如果 Windows 下 `npm` 启动器报权限错误，项目依赖已安装时可用 `node --import tsx scripts/cloudmap-local.mts` 启动同一脚本。
+
+### 现有账号密码接口兼容配置
+
+`BUSINESS_SYSTEMS_JSON` 中的系统键固定平台的 `systemId`。将对应系统的 `login` 配置为：
+
+```json
+{
+  "type": "password",
+  "loginUrl": "https://cloudmap.example.com/api/auth/login",
+  "businessScopeId": "<确认后的云图业务空间ID>",
+  "rolePermissions": {
+    "user": ["view"],
+    "admin": ["view", "execute", "ask", "ontology"]
+  }
+}
+```
+
+平台同源登录端点接收 `{ username, password }`，按系统配置转交原系统。原系统返回 `{ token, userId, username, roles }` 后，平台使用 `userId`、角色映射和固定业务空间创建 30 分钟的平台会话。原系统 Token 不发给浏览器，也不转交给问答或本体服务。兼容方式要求该业务空间适用于获准登录的账号；最终权限以真实后端与平台共同确认的映射为准。
+
+业务部署使用 HTTPS。HTTP 登录上游只在显式设置 `BUSINESS_LOCAL_LOGIN=1` 且平台 API 绑定 `127.0.0.1` 的非生产联调模式下开放。上述启动脚本使用模拟上游地址，不会访问云图内网服务器。切换到一次性交接码时，将 `login` 配置改为下方的 `handoff`，沿用同一业务系统键和业务工作台。
+
+### 业务部署
+
+本地演示默认使用既有入口。部署业务模式时，在 Express 进程设置 `BUSINESS_AUTH_REQUIRED=1`、`BUSINESS_PUBLIC_ORIGIN=https://workspace.example.com` 和单行 `BUSINESS_SYSTEMS_JSON`。按系统 ID 配置显示名、Deep Analysis 上游、服务令牌、可选问答及本体地址和登录方式。可在同一部署注册多个采用该 SDK 工作台的系统，并为每个系统配置自己的上游和案例流程。涉及不同页面布局时，在前端为该系统接入对应的业务模板。
+
+```dotenv
+BUSINESS_AUTH_REQUIRED=1
+BUSINESS_PUBLIC_ORIGIN=https://workspace.example.com
+BUSINESS_SYSTEMS_JSON={"cloudmap":{"label":"云图","upstream":"http://deep-analysis:18080","serviceToken":"<服务令牌>","chatUrl":"https://agent.example.com/node-questions","ontologyUrl":"https://ontology.example.com/entities/resolve","login":{"type":"oidc","issuer":"https://id.example.com","clientId":"<客户端ID>","clientSecret":"<客户端密钥>"}}}
+```
+
+OIDC 回调地址使用 `https://workspace.example.com/api/auth/cloudmap/callback`。身份提供方需要给 ID Token 提供 `sub`、`systemId`、`businessScopeId` 和 `permissions`。当前权限枚举为 `view`、`execute`、`ask`、`ontology`。进入工作台至少需要 `view`，并且令牌中的 `systemId` 必须与入口一致。
+
+原系统只有自有登录时，将该系统的 `login` 配置换成以下形状：
+
+```json
+{
+  "type": "handoff",
+  "loginUrl": "https://cloudmap.example.com/platform-login",
+  "redeemUrl": "https://cloudmap.example.com/api/platform-login/redeem",
+  "clientSecret": "<核销接口服务密钥>"
+}
+```
+
+原系统登录页接收 `redirect_uri` 和 `state`，校验回调地址后使用短时单次 `code` 和原 `state` 重定向。平台服务端携带 Bearer 密钥向核销接口 POST `{ code, state, systemId, redirectUri }`。原系统原子核销该码并确认其客户端、系统、回调及有效期，返回 `{ subjectId, systemId, businessScopeId, permissions }`。用户停用与统一退出的传播规则需要连同真实身份服务一并联调。平台当前会话在单进程内有效，重启后用户重新登录。
+
+浏览器使用固定 HTTPS 对外域名，Cookie 为 Secure。开发联调需要通过 HTTPS 同源入口访问，不要把代理指向绕过 Express 的 SDK 服务。业务模式下旧演示的 Harness 和云图通用代理路由关闭。案例查询、批次执行、SSE 和结果恢复走业务鉴权后的同源代理。当前由平台记录的批次按系统、业务范围和用户隔离；上线前已有的上游批次不自动归入任何账号。
+
+## 问答和本体服务
+
+服务端根据已验证的会话注入 `Authorization: Bearer <serviceToken>` 与 `X-Business-System`、`X-Business-Scope`、`X-Business-Subject`、`X-Business-Issuer`。后三项传 URL 编码后的值，上游解码一次。上游只接受来自受信任平台且经过服务间认证的调用，并使用业务范围约束资源读取。Deep Analysis 上游需为每次新建批次返回该系统内唯一且稳定的 `run_id`。
+
+- 问答服务接收 `{ runId, stepId, outputKey, question, revision, summary, presentation, history }`，返回 `{ answer, presentation? }`。平台先读取有权访问的步骤产物，再转发问题。历史只提供当前用户在同一节点中的近期问答。
+- 本体服务接收 `{ entityRef, runId, stepId, outputKey }`，返回 `{ label, description }`。平台确认所点实体存在于指定产物的指定图谱块内，再查询本体服务。
+- 批次归属和问答存放于 `BUSINESS_RUN_DATA_DIR`，默认 `data/business-runs`。Docker 现有 `/app/data` 挂载覆盖此默认路径。当前实现面向单个 Express 实例，水平扩展前需将会话和运行归属迁入共享存储。

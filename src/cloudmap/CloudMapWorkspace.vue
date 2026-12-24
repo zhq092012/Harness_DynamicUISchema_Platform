@@ -3,7 +3,7 @@
  * 云图工作区：左侧选择案例并新建批次，顶部展示 SDK 15 步流程，
  * 中间关系图按每个阶段的输出逐节点渲染，右侧检查器保留「步骤 / 运行日志 / 节点属性」。
  */
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import CloudMapDeepAnalysisPanel from "@/cloudmap/CloudMapDeepAnalysisPanel.vue";
 import CloudMapNodePropertyPanel from "@/cloudmap/CloudMapNodePropertyPanel.vue";
 import CloudMapSdkSetup from "@/cloudmap/CloudMapSdkSetup.vue";
@@ -18,8 +18,10 @@ import {
   type DeepAnalysisGraphArtifact,
 } from "@/cloudmap/cloudMapDeepAnalysis";
 
-const deep = useCloudMapDeepAnalysis();
+const props = defineProps<{ systemLabel?: string; permissions?: string[] }>();
+const deep = useCloudMapDeepAnalysis({ business: Boolean(props.permissions) });
 const activeRunId = computed(() => deep.runId.value);
+const focusedStepId = ref("");
 onMounted(() => { void deep.bootstrap(); });
 
 /** SDK 预设案例的异常直接作为本流程的输入，不再依赖战场/主题查询。 */
@@ -64,7 +66,8 @@ function statusLabel(value: string): string {
   return "待执行";
 }
 
-const sdkArtifacts = computed(() => buildSdkGraphArtifacts(deep.stepResults.value, candidateIds.value));
+const stepIds = computed(() => flowSteps.value.length ? flowSteps.value.map(step => step.id) : DEEP_ANALYSIS_STEP_ORDER);
+const sdkArtifacts = computed(() => buildSdkGraphArtifacts(deep.stepResults.value, candidateIds.value, stepIds.value));
 const byRef = computed(() => new Map<string, DeepAnalysisGraphArtifact>(
   sdkArtifacts.value.map((artifact) => [artifact.ref, artifact])));
 
@@ -77,7 +80,7 @@ const focusedNode = computed<DeepAnalysisGraphArtifact | DemoObservation | null>
 const graph = computed(() => {
   const batches = [
     sdkObservations.value,
-    ...DEEP_ANALYSIS_STEP_ORDER.map((_, index) => sdkArtifacts.value.filter((item) => item.stepIndex === index)),
+    ...stepIds.value.map((_, index) => sdkArtifacts.value.filter((item) => item.stepIndex === index)),
   ];
   const nodes = batches.flatMap((items, column) => items.map((item, row) => ({
     id: "ref" in item ? item.ref : item.id,
@@ -107,8 +110,13 @@ const graph = computed(() => {
   };
 });
 
-const graphLabels = computed(() => ["异常事件", ...DEEP_ANALYSIS_STEP_ORDER.map((stepId) =>
+const graphLabels = computed(() => ["异常事件", ...stepIds.value.map((stepId) =>
   deep.stepDefs.value.find((item) => item.step_id === stepId)?.name ?? bindingOf(stepId).localLabel)]);
+watch(activeRunId, () => {
+  focused.value = "";
+  focusedStepId.value = "";
+  dialog.value?.close();
+});
 
 function graphNodeKind(entry: { item: unknown; column: number }): string {
   if (!entry.item || typeof entry.item !== "object") return "anomaly";
@@ -151,6 +159,7 @@ function focusNode(id: string): void {
 /** 顶部流程按钮：切换到步骤页并滚动到对应阶段列。 */
 async function focusFlowStep(stepId: string, index: number): Promise<void> {
   pane.value = "step";
+  focusedStepId.value = stepId;
   const ref = sdkArtifacts.value.find((item) => item.stepId === stepId)?.ref;
   if (ref) await focus(ref, false);
   await nextTick();
@@ -199,8 +208,8 @@ function closeReport(): void {
   <main class="cloudmap-workspace cloudmap-demo" aria-label="云图深度分析 · 15 步编排">
     <header class="demo-header">
       <div>
-        <h2>云图分析 · 深度分析</h2>
-        <p>选择演习案例 → 新建批次 → 执行 15 步<span v-if="activeRunId"> · 批次 {{ activeRunId.slice(-12) }}</span></p>
+        <h2>{{ systemLabel ?? '云图分析' }} · 深度分析</h2>
+        <p>选择案例 → 新建批次 → 执行 {{ deep.contract.value.totalSteps }} 步<span v-if="activeRunId"> · 批次 {{ activeRunId.slice(-12) }}</span></p>
       </div>
     </header>
 
@@ -213,7 +222,7 @@ function closeReport(): void {
 
     <div class="demo-workbench">
       <aside class="demo-panel demo-basket" aria-label="案例、批次与异常事件">
-        <CloudMapSdkSetup :deep="deep" />
+        <CloudMapSdkSetup :deep="deep" :permissions="permissions" />
         <section class="demo-stack">
           <h3>异常事件</h3>
           <p class="demo-muted">{{ sdkObservations.length ? `来自所选案例的 ${sdkObservations.length} 条预设异常` : '选择案例并新建批次后显示' }}</p>
@@ -259,10 +268,12 @@ function closeReport(): void {
           <button type="button" data-pane="node" :aria-pressed="pane === 'node'" @click="pane = 'node'">节点属性</button>
         </div>
         <CloudMapDeepAnalysisPanel v-if="pane === 'step'" section="step" class="demo-inspector-pane" data-pane="step"
-          :deep="deep" @preview="previewSdkDocument" @focus="focus($event, false)" />
+          :deep="deep" :permissions="permissions" :focused-step-id="focusedStepId"
+          @preview="previewSdkDocument" @focus="focus($event, false)" @open-result="focusNode" />
         <CloudMapDeepAnalysisPanel v-else-if="pane === 'deep'" section="analysis" class="demo-inspector-pane"
-          data-pane="deep" :deep="deep" @preview="previewSdkDocument" @focus="focus($event, false)" />
-        <CloudMapNodePropertyPanel v-else class="demo-inspector-pane" data-pane="node" :node="focusedNode" />
+          data-pane="deep" :deep="deep" :permissions="permissions" @preview="previewSdkDocument" @focus="focus($event, false)" />
+        <CloudMapNodePropertyPanel v-else class="demo-inspector-pane" data-pane="node" :node="focusedNode"
+          :run-id="activeRunId" :permissions="permissions" />
       </aside>
     </div>
 
