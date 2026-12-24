@@ -23,6 +23,8 @@ const system = z.object({
   ontologyUrl: serviceUrl.optional(),
   /** 云图异常详情接口；配置后跳转异常 ID 会换取完整异常信息。 */
   anomalyUrl: serviceUrl.optional(),
+  /** handoff 表示调用异常详情接口时使用跳转令牌作为 Bearer。 */
+  anomalyAuth: z.literal("handoff").optional(),
   tokenVerifyUrl: httpsUrl.optional(),
   login: z.discriminatedUnion("type", [
     z.object({ type: z.literal("oidc"), issuer: httpsUrl, clientId: z.string().min(1), clientSecret: z.string().min(1) }),
@@ -81,13 +83,11 @@ export function registerBusinessSessions(app: Express) {
   const systems = z.record(systemKey, system).parse(JSON.parse(process.env.BUSINESS_SYSTEMS_JSON ?? "{}"));
   const entries = Object.entries(systems);
   const enabled = entries.length > 0 || process.env.BUSINESS_AUTH_REQUIRED === "1";
-  const local = process.env.BUSINESS_LOCAL_LOGIN === "1"
-    && process.env.NODE_ENV !== "production" && process.env.HARNESS_API_HOST === "127.0.0.1";
+  const local = process.env.BUSINESS_LOCAL_LOGIN === "1" && process.env.NODE_ENV !== "production";
   const configuredOrigin = enabled ? new URL(serviceUrl.parse(process.env.BUSINESS_PUBLIC_ORIGIN)) : undefined;
   if (configuredOrigin && configuredOrigin.protocol !== "https:"
-    && !(local && configuredOrigin.hostname === "127.0.0.1" && entries.length
-      && entries.every(([, config]) => config.login.type === "password"))) {
-    throw new Error("业务登录需要 HTTPS，账号密码本地联调可使用 127.0.0.1");
+    && !(local && entries.length && entries.every(([, config]) => config.login.type === "password"))) {
+    throw new Error("业务登录需要 HTTPS，账号密码本地联调可使用 BUSINESS_LOCAL_LOGIN=1");
   }
   for (const [, config] of entries) {
     if (config.login.type === "password" && new URL(config.login.loginUrl).protocol !== "https:" && !local) {

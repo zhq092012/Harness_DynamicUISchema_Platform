@@ -1695,8 +1695,10 @@ const showLoginPassword = ref(false);
 const handoffQuery = ref("");
 const handoffPayload = ref<CloudMapHandoffPayload | null>(null);
 const handoffError = ref("");
+const handoffConfigError = ref(false);
 const handoffLoading = ref(false);
 const handoffStorageKey = "harness-cloudmap-handoff";
+const handoffQueryStorageKey = "harness-cloudmap-handoff-query";
 
 const demoWorkspace = computed(() => businessSession.value?.mode === "demo" || businessSession.value?.debug === true);
 const cloudmapSystemId = computed(() => businessSession.value?.cloudmapSystemId ?? "");
@@ -1725,14 +1727,23 @@ const handoffAnomalyCount = computed(() => {
 const handoffLoginLabel = computed(() =>
   businessSession.value?.systems.find(system => system.id === cloudmapSystemId.value)?.label ?? "云图");
 
+function clearStoredHandoffQuery() {
+  try { sessionStorage.removeItem(handoffQueryStorageKey); } catch { /* 隐私模式忽略 */ }
+}
 function clearStoredHandoff() {
   try { sessionStorage.removeItem(handoffStorageKey); } catch { /* 隐私模式忽略 */ }
+  clearStoredHandoffQuery();
+}
+function storeHandoffQuery(query: string) {
+  try { sessionStorage.setItem(handoffQueryStorageKey, query); } catch { /* 隐私模式忽略 */ }
 }
 function storeHandoff(payload: CloudMapHandoffPayload) {
   try { sessionStorage.setItem(handoffStorageKey, JSON.stringify(payload)); } catch { /* 隐私模式忽略 */ }
 }
 function loadStoredHandoff() {
   try {
+    const query = sessionStorage.getItem(handoffQueryStorageKey);
+    if (query && !handoffQuery.value) handoffQuery.value = query;
     const raw = sessionStorage.getItem(handoffStorageKey);
     if (!raw) return;
     const payload = JSON.parse(raw) as CloudMapHandoffPayload;
@@ -1749,6 +1760,7 @@ function clearHandoffAndContinue() {
   handoffQuery.value = "";
   handoffPayload.value = null;
   handoffError.value = "";
+  handoffConfigError.value = false;
   handoffLoading.value = false;
   clearStoredHandoff();
   stripHandoffFromUrl();
@@ -1759,6 +1771,7 @@ async function resolveHandoff() {
   if (!handoffQuery.value || handoffLoading.value) return;
   handoffLoading.value = true;
   handoffError.value = "";
+  handoffConfigError.value = false;
   try {
     const payload = await businessJson<CloudMapHandoffPayload>("/api/business/handoff", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -1767,9 +1780,12 @@ async function resolveHandoff() {
     handoffPayload.value = payload;
     storeHandoff(payload);
     handoffQuery.value = "";
+    clearStoredHandoffQuery();
     stripHandoffFromUrl();
   } catch (cause) {
-    handoffError.value = cause instanceof Error ? cause.message : "云图跳转参数校验失败";
+    const message = cause instanceof Error ? cause.message : "云图跳转参数校验失败";
+    handoffError.value = message;
+    handoffConfigError.value = /未配置云图|不是云图系统登录|请使用云图账号登录/.test(message);
   } finally {
     handoffLoading.value = false;
   }
@@ -1810,7 +1826,7 @@ async function loadBusinessSession(exchangeHandoff = false) {
       });
       if (response.ok) {
         businessSession.value = await businessJson<BusinessSessionView>("/api/session");
-      } else if (!businessSession.value.system) {
+      } else if (![404, 503].includes(response.status) && !businessSession.value.system) {
         const error = await response.json().catch(() => null);
         sessionError.value = error?.error ?? "云图回跳登录失败，请使用云图账号登录";
       }
@@ -1821,7 +1837,8 @@ async function loadBusinessSession(exchangeHandoff = false) {
     }
     if (!businessSession.value.system) {
       if (handoffActive.value && !businessSession.value.systems.length) {
-        handoffError.value = "当前部署未配置云图业务系统，无法接收云图跳转异常信息";
+        handoffError.value = "当前部署未配置云图业务系统，无法接收云图跳转异常信息；请在服务端配置 BUSINESS_SYSTEMS_JSON 并重启。";
+        handoffConfigError.value = true;
       }
       return;
     }
@@ -1849,6 +1866,7 @@ function onBusinessSessionExpired() {
   businessSession.value = { ...businessSession.value, system: null, permissions: [] };
   handoffPayload.value = null;
   clearStoredHandoff();
+  if (handoffQuery.value) storeHandoffQuery(handoffQuery.value);
   sessionError.value = "会话已过期，请重新登录。";
 }
 
@@ -1858,7 +1876,9 @@ async function logoutBusiness() {
     const result = await fetch("/api/auth/logout", { method: "POST" });
     if (!result.ok) throw new Error();
     clearStoredHandoff();
-    window.location.replace("/");
+    // 退出后仍需保留云图跳转参数，重新登录云图账号后继续加载输入异常信息
+    if (handoffQuery.value) storeHandoffQuery(handoffQuery.value);
+    window.location.replace(handoffQuery.value ? `/?${handoffQuery.value}` : "/");
   } catch {
     sessionError.value = "退出失败，请重试。";
   } finally {
@@ -1895,9 +1915,10 @@ async function initializeStandardWorkspace(): Promise<void> {
 }
 
 onMounted(() => {
-  handoffQuery.value = buildCloudMapHandoffSearch(window.location.search);
-  if (handoffQuery.value) {
-    stripHandoffFromUrl();
+  const fromUrl = buildCloudMapHandoffSearch(window.location.search);
+  if (fromUrl) {
+    handoffQuery.value = fromUrl;
+    storeHandoffQuery(fromUrl);
     clearStoredHandoff();
   } else {
     loadStoredHandoff();
@@ -2095,7 +2116,7 @@ const componentTypes = computed(() => {
       <div class="login-card">
         <div class="login-card__brand">
           <span class="login-card__eyebrow"><i class="login-card__dot"></i>跳转参数校验</span>
-          <h2 class="login-card__title">云图跳转参数无效</h2>
+          <h2 class="login-card__title">{{ handoffConfigError ? '云图登录尚未配置' : '云图跳转参数无效' }}</h2>
           <p class="login-card__subtitle">{{ handoffError }}</p>
         </div>
         <button class="login-submit" type="button" @click="clearHandoffAndContinue">清除跳转参数并进入平台</button>

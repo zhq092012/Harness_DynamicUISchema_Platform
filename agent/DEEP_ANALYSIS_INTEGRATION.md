@@ -408,10 +408,10 @@ https://workspace.example.com/?anomalyIds=<ID1>,<ID2>,<ID3>&token=<JWT>&userId=a
 
 平台处理顺序：
 
-1. 页面读取跳转参数后清理地址栏，把令牌通过 POST 交给平台。云图系统键由 `BUSINESS_CLOUDMAP_SYSTEM_ID` 指定，默认匹配 `cloudmap`，其次匹配名称包含「云图」的系统。
+1. 页面读取跳转参数并暂存到 `sessionStorage`，在校验成功前保留地址栏参数（刷新、退出登录、重新登录均不丢失）；校验成功后才清理地址栏中的敏感参数。云图系统键由 `BUSINESS_CLOUDMAP_SYSTEM_ID` 指定，默认匹配 `cloudmap`，其次匹配名称包含「云图」的系统。
 2. 在云图系统配置中设置 `tokenVerifyUrl`。平台向该 HTTPS 地址发送 POST，使用 `Authorization: Bearer <token>`。云图服务负责验证签名、有效期和令牌用途。成功返回 `{ systemId, subjectId, businessScopeId, permissions }`，凭据失效返回 401 或 403。平台从这份响应建立会话。未配置校验地址或校验失败时，访客可使用云图账号密码登录。
 3. 账号密码登录优先读取云图登录响应中的 `subjectId`、`businessScopeId` 和 `permissions`。旧接口缺少这些字段时可使用 `userId` 和服务端配置的业务空间及角色映射。
-4. `POST /api/business/handoff` 使用已建立的会话确认系统、身份和权限，再通过 `anomalyUrl` 获取异常详情。支持 POST 提交异常 ID 或用 `{ids}` 模板发起 GET。缺少详情配置时，页面展示 ID 占位。退出平台会清除页面保存的异常输入。
+4. `POST /api/business/handoff` 使用已建立的会话确认系统、身份和权限，再通过 `anomalyUrl` 获取异常详情。支持 POST 提交异常 ID 或用 `{ids}` 模板发起 GET；当云图详情接口使用跳转令牌鉴权时，在系统配置中设置 `anomalyAuth: "handoff"`。缺少详情配置时，页面展示 ID 占位。退出平台会清除页面保存的异常输入，但保留跳转参数以便重新登录云图账号后继续。
 
 ### 业务部署
 

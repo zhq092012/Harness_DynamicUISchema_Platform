@@ -70,7 +70,8 @@ async function fetchAnomalyDetails(
   const joined = params.anomalyIds.join(",");
   const useGet = urlTemplate.includes("{ids}");
   const target = new URL(useGet ? urlTemplate.replace(/\{ids\}/g, encodeURIComponent(joined)) : urlTemplate);
-  const headers = businessServiceHeaders(identity, config.serviceToken);
+  const bearer = config.anomalyAuth === "handoff" && params.token ? params.token : config.serviceToken;
+  const headers = businessServiceHeaders(identity, bearer);
   headers.set("X-Handoff-User", encodeURIComponent(params.userId));
   headers.set("X-Handoff-Token", params.token);
   try {

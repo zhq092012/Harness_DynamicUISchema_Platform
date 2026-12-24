@@ -225,3 +225,63 @@ test("本地联调允许同机回环来源登录并拒绝其他来源", async (t
   assert.equal((await login("http://localhost:9999")).status, 403);
   assert.equal((await login("http://localhost:7310", "cloudmap", "wrong")).status, 401);
 });
+
+test("本地联调允许显式配置的局域网 HTTP 入口并下发非 Secure 会话 Cookie", async (t) => {
+  const previous = {
+    NODE_ENV: process.env.NODE_ENV,
+    BUSINESS_LOCAL_LOGIN: process.env.BUSINESS_LOCAL_LOGIN,
+    HARNESS_API_HOST: process.env.HARNESS_API_HOST,
+    BUSINESS_PUBLIC_ORIGIN: process.env.BUSINESS_PUBLIC_ORIGIN,
+    BUSINESS_SYSTEMS_JSON: process.env.BUSINESS_SYSTEMS_JSON,
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, {
+    NODE_ENV: "development",
+    BUSINESS_LOCAL_LOGIN: "1",
+    HARNESS_API_HOST: "127.0.0.1",
+    BUSINESS_PUBLIC_ORIGIN: "http://192.168.52.43:7104",
+    BUSINESS_SYSTEMS_JSON: JSON.stringify({
+      cloudmap: {
+        label: "云图", upstream: "http://192.168.52.57:18080", serviceToken: "test-token",
+        anomalyAuth: "handoff", anomalyUrl: "http://192.168.51.198:8080/api/v1/anomalies?limit=100&ids={ids}",
+        login: { type: "password", loginUrl: "http://192.168.51.198:8080/api/auth/login",
+          businessScopeId: "workspace-001", rolePermissions: { admin: ["view", "execute", "ask", "ontology"] } },
+      },
+    }),
+  });
+  const actualFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input: string | URL, init: RequestInit) => {
+    if (new URL(input).pathname === "/api/auth/login") {
+      return Response.json({ token: "t", userId: "admin", username: "admin", roles: ["user", "admin"],
+        systemId: "cloudmap", subjectId: "admin", businessScopeId: "workspace-001",
+        permissions: ["view", "execute", "ask", "ontology"] });
+    }
+    return actualFetch(input, init);
+  });
+  const app = express();
+  app.use(express.json());
+  registerBusinessSessions(app);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("测试服务未启动");
+  const base = `http://127.0.0.1:${address.port}`;
+  const login = await fetch(`${base}/api/auth/cloudmap/password`, {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "http://192.168.52.43:7104" },
+    body: JSON.stringify({ username: "admin", password: "admin" }),
+  });
+  assert.equal(login.status, 204);
+  const setCookie = login.headers.getSetCookie().join(";");
+  assert.match(setCookie, /harness_local_session=/);
+  assert.doesNotMatch(setCookie, /;\s*Secure/i);
+  assert.equal((await fetch(`${base}/api/auth/cloudmap/password`, {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "http://evil.example:7104" },
+    body: JSON.stringify({ username: "admin", password: "admin" }),
+  })).status, 403);
+});
