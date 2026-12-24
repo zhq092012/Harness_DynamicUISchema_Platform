@@ -14,7 +14,8 @@ const serviceUrl = z.url().refine(value => {
 });
 const systemKey = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 const scopeId = z.string().trim().min(1).max(160);
-const permissions = z.array(z.enum(["view", "execute", "ask", "ontology"])).max(16);
+const permissionEnum = z.enum(["view", "execute", "ask", "ontology"]);
+const permissions = z.array(permissionEnum).max(16);
 const system = z.object({
   label: z.string().min(1),
   upstream: serviceUrl,
@@ -84,6 +85,10 @@ export function registerBusinessSessions(app: Express) {
   const entries = Object.entries(systems);
   const enabled = entries.length > 0 || process.env.BUSINESS_AUTH_REQUIRED === "1";
   const local = process.env.BUSINESS_LOCAL_LOGIN === "1" && process.env.NODE_ENV !== "production";
+  /** 系统最高权限调试账户：本地联调默认 root/root；生产环境必须显式配置 BUSINESS_ROOT_PASSWORD 才启用 */
+  const rootUsername = process.env.BUSINESS_ROOT_USERNAME?.trim() || "root";
+  const rootPassword = process.env.BUSINESS_ROOT_PASSWORD || (local ? "root" : "");
+  const rootEnabled = Boolean(rootPassword) && (local || Boolean(process.env.BUSINESS_ROOT_PASSWORD));
   const configuredOrigin = enabled ? new URL(serviceUrl.parse(process.env.BUSINESS_PUBLIC_ORIGIN)) : undefined;
   if (configuredOrigin && configuredOrigin.protocol !== "https:"
     && !(local && entries.length && entries.every(([, config]) => config.login.type === "password"))) {
@@ -170,6 +175,9 @@ export function registerBusinessSessions(app: Express) {
     res.set("Cache-Control", "no-store").json({
       mode: enabled ? "business" : "demo",
       debug: session?.debug === true,
+      root: session?.debug === true && session.identity.subjectId === rootUsername,
+      /** 仅本地联调暴露最高权限快捷入口，生产环境不展示默认口令提示 */
+      rootHint: local && rootEnabled,
       system: session ? { id: session.identity.systemId, label: getSystem(session.identity.systemId)?.label } : null,
       permissions: session?.identity.permissions ?? [],
       cloudmapSystemId,
@@ -196,6 +204,18 @@ export function registerBusinessSessions(app: Express) {
     }
     limit.count += 1;
     attempts.set(key, limit);
+    /** 系统最高权限账户直接建立调试开发会话，不转交云图登录接口 */
+    if (rootEnabled && input.data.username === rootUsername && input.data.password === rootPassword) {
+      openSession(req, res, {
+        systemId,
+        businessScopeId: config.login.businessScopeId ?? "root-debug",
+        issuer: "local-root",
+        subjectId: rootUsername,
+        permissions: [...permissionEnum.options],
+      }, 30 * 60_000, true);
+      res.sendStatus(204);
+      return;
+    }
     try {
       const upstream = await fetch(config.login.loginUrl, {
         method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),

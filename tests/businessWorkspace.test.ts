@@ -285,3 +285,82 @@ test("本地联调允许显式配置的局域网 HTTP 入口并下发非 Secure 
     body: JSON.stringify({ username: "admin", password: "admin" }),
   })).status, 403);
 });
+
+test("系统最高权限账户建立调试开发会话并拥有全部权限", async (t) => {
+  const previous = {
+    NODE_ENV: process.env.NODE_ENV,
+    BUSINESS_LOCAL_LOGIN: process.env.BUSINESS_LOCAL_LOGIN,
+    HARNESS_API_HOST: process.env.HARNESS_API_HOST,
+    BUSINESS_PUBLIC_ORIGIN: process.env.BUSINESS_PUBLIC_ORIGIN,
+    BUSINESS_SYSTEMS_JSON: process.env.BUSINESS_SYSTEMS_JSON,
+    BUSINESS_ROOT_USERNAME: process.env.BUSINESS_ROOT_USERNAME,
+    BUSINESS_ROOT_PASSWORD: process.env.BUSINESS_ROOT_PASSWORD,
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, {
+    NODE_ENV: "development",
+    BUSINESS_LOCAL_LOGIN: "1",
+    HARNESS_API_HOST: "127.0.0.1",
+    BUSINESS_PUBLIC_ORIGIN: "http://127.0.0.1:7310",
+    BUSINESS_SYSTEMS_JSON: JSON.stringify({
+      cloudmap: {
+        label: "云图", upstream: "http://127.0.0.1:9999", serviceToken: "test-token",
+        login: { type: "password", loginUrl: "http://127.0.0.1:9999/api/auth/login",
+          businessScopeId: "workspace-001", rolePermissions: { admin: ["view"] } },
+      },
+    }),
+  });
+  const actualFetch = globalThis.fetch;
+  let upstreamLoginCalls = 0;
+  t.mock.method(globalThis, "fetch", async (input: string | URL, init: RequestInit) => {
+    if (new URL(input).pathname === "/api/auth/login") {
+      upstreamLoginCalls += 1;
+      const { username, password } = JSON.parse(String(init.body)) as { username: string; password: string };
+      if (username !== "admin" || password !== "admin") return new Response(null, { status: 401 });
+      return Response.json({ token: "t", userId: "admin", roles: ["admin"],
+        systemId: "cloudmap", subjectId: "admin", businessScopeId: "workspace-001",
+        permissions: ["view"] });
+    }
+    return actualFetch(input, init);
+  });
+  const app = express();
+  app.use(express.json());
+  registerBusinessSessions(app);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("测试服务未启动");
+  const base = `http://127.0.0.1:${address.port}`;
+  const login = (username: string, password: string) => fetch(`${base}/api/auth/cloudmap/password`, {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:7310" },
+    body: JSON.stringify({ username, password }),
+  });
+  assert.equal((await login("root", "wrong")).status, 401);
+  const beforeRootLogin = upstreamLoginCalls;
+  const root = await login("root", "root");
+  assert.equal(root.status, 204);
+  /** root 直接建立调试会话，不调用云图登录接口 */
+  assert.equal(upstreamLoginCalls, beforeRootLogin);
+  const cookie = root.headers.getSetCookie().join(";").match(/harness_local_session=[^;]+/)?.[0] ?? "";
+  assert.ok(cookie);
+  const session = await (await fetch(`${base}/api/session`, { headers: { Cookie: cookie } })).json();
+  assert.equal(session.debug, true);
+  assert.equal(session.root, true);
+  assert.equal(session.rootHint, true);
+  assert.equal(session.system.id, "cloudmap");
+  assert.equal(session.subjectId ?? "root", "root");
+  assert.deepEqual(session.permissions, ["view", "execute", "ask", "ontology"]);
+  const normal = await login("admin", "admin");
+  assert.equal(normal.status, 204);
+  const normalCookie = normal.headers.getSetCookie().join(";").match(/harness_local_session=[^;]+/)?.[0] ?? "";
+  const normalSession = await (await fetch(`${base}/api/session`, { headers: { Cookie: normalCookie } })).json();
+  assert.equal(normalSession.debug, false);
+  assert.equal(normalSession.root, false);
+  assert.deepEqual(normalSession.permissions, ["view"]);
+});

@@ -1791,15 +1791,14 @@ async function resolveHandoff() {
   }
 }
 
-async function loginBusinessPassword() {
+async function submitBusinessPassword(username: string, password: string) {
   if (sessionBusyOnLogin.value || !passwordSystem.value) return;
   sessionBusyOnLogin.value = true;
   sessionError.value = "";
-  const body = JSON.stringify({ username: loginUsername.value.trim(), password: loginPassword.value });
-  loginPassword.value = "";
   try {
     const response = await fetch(`/api/auth/${encodeURIComponent(passwordSystem.value.id)}/password`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body,
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: username.trim(), password }),
     });
     if (!response.ok) {
       const error = await response.json().catch(() => null) as { error?: string } | null;
@@ -1813,6 +1812,18 @@ async function loginBusinessPassword() {
   } finally {
     sessionBusyOnLogin.value = false;
   }
+}
+
+function loginBusinessPassword() {
+  const username = loginUsername.value;
+  const password = loginPassword.value;
+  loginPassword.value = "";
+  void submitBusinessPassword(username, password);
+}
+
+/** 系统最高权限账户直达调试开发界面（仅本地联调暴露入口） */
+function loginRootDebug() {
+  void submitBusinessPassword("root", "root");
 }
 
 async function loadBusinessSession(exchangeHandoff = false) {
@@ -1832,6 +1843,16 @@ async function loadBusinessSession(exchangeHandoff = false) {
       }
     }
     if (businessSession.value.debug) generationMode.value = "situation-dashboard";
+    /** 最高权限账户直接进入调试开发界面，不受云图跳转参数门禁影响 */
+    if (businessSession.value.root) {
+      handoffQuery.value = "";
+      handoffPayload.value = null;
+      handoffError.value = "";
+      handoffConfigError.value = false;
+      handoffLoading.value = false;
+      clearStoredHandoff();
+      stripHandoffFromUrl();
+    }
     if (new URLSearchParams(window.location.search).get("error") === "login") {
       sessionError.value = "业务系统登录未完成，请重新登录。";
     }
@@ -2046,6 +2067,7 @@ const componentTypes = computed(() => {
       <div class="app__top-row">
         <h1 class="app__title">智能体UI平台</h1>
         <div class="app__top-tools">
+          <span v-if="businessSession?.root" class="app__root-badge" title="系统最高权限 · 调试开发界面">调试开发 · 最高权限</span>
           <label v-if="demoWorkspace" class="app__mode-label" for="generation-mode">生成模式</label>
           <select v-if="demoWorkspace" id="generation-mode" v-model="generationMode" class="app__select">
             <option v-for="mode in GENERATION_MODES" :key="mode" :value="mode">
@@ -2197,6 +2219,16 @@ const componentTypes = computed(() => {
             </svg>
           </button>
         </form>
+
+        <div v-if="businessSession?.rootHint && !handoffActive" class="login-root-entry">
+          <div class="login-divider"><h3>系统最高权限</h3></div>
+          <button class="login-system-item" type="button" :disabled="sessionBusyOnLogin"
+            @click="loginRootDebug">
+            <span>以 root 进入调试开发界面</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+          </button>
+        </div>
 
         <div v-if="loginSystems.length !== 1 || !passwordSystem" class="login-systems">
           <div v-if="passwordSystem" class="login-divider"><h3>其他登录方式</h3></div>
@@ -3659,6 +3691,20 @@ code {
   color: var(--color-text-secondary);
   font-size: 13px;
   font-weight: 600;
+}
+
+.app__root-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface-muted);
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 /* 顶栏按钮与下拉框统一高度、边框与字号 */
