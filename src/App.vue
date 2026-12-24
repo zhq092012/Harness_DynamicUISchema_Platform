@@ -1760,7 +1760,10 @@ async function resolveHandoff() {
   handoffLoading.value = true;
   handoffError.value = "";
   try {
-    const payload = await businessJson<CloudMapHandoffPayload>(`/api/business/handoff?${handoffQuery.value}`);
+    const payload = await businessJson<CloudMapHandoffPayload>("/api/business/handoff", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.fromEntries(new URLSearchParams(handoffQuery.value))),
+    });
     handoffPayload.value = payload;
     storeHandoff(payload);
     handoffQuery.value = "";
@@ -1796,10 +1799,22 @@ async function loginBusinessPassword() {
   }
 }
 
-async function loadBusinessSession() {
+async function loadBusinessSession(exchangeHandoff = false) {
   sessionError.value = "";
   try {
     businessSession.value = await businessJson<BusinessSessionView>("/api/session");
+    if (exchangeHandoff && cloudmapSystemId.value && new URLSearchParams(handoffQuery.value).has("token")) {
+      const response = await fetch("/api/auth/cloudmap-token", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.fromEntries(new URLSearchParams(handoffQuery.value))),
+      });
+      if (response.ok) {
+        businessSession.value = await businessJson<BusinessSessionView>("/api/session");
+      } else if (!businessSession.value.system) {
+        const error = await response.json().catch(() => null);
+        sessionError.value = error?.error ?? "云图回跳登录失败，请使用云图账号登录";
+      }
+    }
     if (businessSession.value.debug) generationMode.value = "situation-dashboard";
     if (new URLSearchParams(window.location.search).get("error") === "login") {
       sessionError.value = "业务系统登录未完成，请重新登录。";
@@ -1832,6 +1847,8 @@ async function loadBusinessSession() {
 function onBusinessSessionExpired() {
   if (businessSession.value?.mode !== "business" || !businessSession.value.system) return;
   businessSession.value = { ...businessSession.value, system: null, permissions: [] };
+  handoffPayload.value = null;
+  clearStoredHandoff();
   sessionError.value = "会话已过期，请重新登录。";
 }
 
@@ -1840,8 +1857,8 @@ async function logoutBusiness() {
   try {
     const result = await fetch("/api/auth/logout", { method: "POST" });
     if (!result.ok) throw new Error();
-    const preserved = handoffQuery.value || buildCloudMapHandoffSearch(window.location.search);
-    window.location.replace(preserved ? `/?${preserved}` : "/");
+    clearStoredHandoff();
+    window.location.replace("/");
   } catch {
     sessionError.value = "退出失败，请重试。";
   } finally {
@@ -1879,9 +1896,14 @@ async function initializeStandardWorkspace(): Promise<void> {
 
 onMounted(() => {
   handoffQuery.value = buildCloudMapHandoffSearch(window.location.search);
-  loadStoredHandoff();
+  if (handoffQuery.value) {
+    stripHandoffFromUrl();
+    clearStoredHandoff();
+  } else {
+    loadStoredHandoff();
+  }
   window.addEventListener("business-session-expired", onBusinessSessionExpired);
-  void loadBusinessSession();
+  void loadBusinessSession(true);
 });
 onUnmounted(() => window.removeEventListener("business-session-expired", onBusinessSessionExpired));
 watch(isCloudMapDemo, (demo) => {
@@ -2026,7 +2048,7 @@ const componentTypes = computed(() => {
         <span class="login-spinner" aria-hidden="true"></span>
         <p v-if="sessionError" role="status">连接业务系统失败</p>
         <p v-else role="status">正在检查登录状态…</p>
-        <button v-if="sessionError" class="login-submit" type="button" @click="loadBusinessSession">
+        <button v-if="sessionError" class="login-submit" type="button" @click="loadBusinessSession(true)">
           重新连接
         </button>
       </div>

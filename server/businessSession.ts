@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import * as oidc from "openid-client";
 import { z } from "zod";
-import { buildCloudMapHandoffSearch } from "../shared/cloudmapHandoff.ts";
+import { buildCloudMapHandoffSearch, parseCloudMapHandoff } from "../shared/cloudmapHandoff.ts";
 
 const httpsUrl = z.url().refine(value => {
   const url = new URL(value);
@@ -23,12 +23,13 @@ const system = z.object({
   ontologyUrl: serviceUrl.optional(),
   /** 云图异常详情接口；配置后跳转异常 ID 会换取完整异常信息。 */
   anomalyUrl: serviceUrl.optional(),
+  tokenVerifyUrl: httpsUrl.optional(),
   login: z.discriminatedUnion("type", [
     z.object({ type: z.literal("oidc"), issuer: httpsUrl, clientId: z.string().min(1), clientSecret: z.string().min(1) }),
     z.object({ type: z.literal("handoff"), loginUrl: httpsUrl, redeemUrl: httpsUrl, clientSecret: z.string().min(1) }),
     z.object({
-      type: z.literal("password"), loginUrl: serviceUrl, businessScopeId: scopeId,
-      rolePermissions: z.record(z.string(), permissions),
+      type: z.literal("password"), loginUrl: serviceUrl, businessScopeId: scopeId.optional(),
+      rolePermissions: z.record(z.string(), permissions).default({}),
     }),
   ]),
 });
@@ -38,11 +39,25 @@ const grants = z.object({
   permissions,
 });
 const credentials = z.object({ username: z.string().trim().min(1).max(255), password: z.string().min(1).max(1024) });
-const passwordResult = z.object({ token: z.string().min(1), userId: z.string().min(1).max(255), roles: z.array(z.string()).max(64) });
+const userId = z.string().trim().min(1).max(255);
+const upstreamGrants = z.object({
+  systemId: systemKey.optional(),
+  subjectId: userId.optional(),
+  businessScopeId: scopeId.optional(),
+  permissions: z.preprocess(value => typeof value === "string" ? value.split(",").map(item => item.trim()) : value,
+    permissions.optional()),
+  username: userId.optional(),
+});
+const passwordResult = upstreamGrants.extend({
+  token: z.string().min(1), userId, roles: z.array(z.string()).max(64).default([]),
+});
+const verifiedTokenResult = upstreamGrants.extend({
+  systemId: systemKey, subjectId: userId, businessScopeId: scopeId,
+}).required({ permissions: true });
 
 export type BusinessSystem = z.infer<typeof system>;
 export type BusinessIdentity = z.infer<typeof grants> & { issuer: string; subjectId: string };
-type Session = { identity: BusinessIdentity; expiresAt: number; controller: AbortController; debug?: boolean };
+type Session = { identity: BusinessIdentity; expiresAt: number; controller: AbortController; debug?: boolean; cloudmapToken?: string };
 type Login = {
   systemId: string;
   state: string;
@@ -134,10 +149,10 @@ export function registerBusinessSessions(app: Express) {
     if (key) res.clearCookie(sessionCookie, sessionOptions);
   }
 
-  function openSession(req: Request, res: Response, identity: BusinessIdentity, ttl = sessionTtl, debug = false) {
+  function openSession(req: Request, res: Response, identity: BusinessIdentity, ttl = sessionTtl, debug = false, cloudmapToken?: string) {
     const id = randomUUID();
     closeSession(req, res);
-    sessions.set(id, { identity, expiresAt: Date.now() + ttl, controller: new AbortController(), debug });
+    sessions.set(id, { identity, expiresAt: Date.now() + ttl, controller: new AbortController(), debug, cloudmapToken });
     res.cookie(sessionCookie, id, { ...sessionOptions, maxAge: ttl });
   }
 
@@ -194,15 +209,54 @@ export function registerBusinessSessions(app: Express) {
       if (!upstream.ok) throw new Error("Upstream login unavailable");
       const user = passwordResult.parse(await upstream.json());
       const { rolePermissions } = config.login;
-      const allowed = user.roles.flatMap(role => Object.hasOwn(rolePermissions, role) ? rolePermissions[role] : []);
+      const allowed = user.permissions ?? user.roles.flatMap(role => Object.hasOwn(rolePermissions, role) ? rolePermissions[role] : []);
+      const businessScopeId = user.businessScopeId ?? config.login.businessScopeId;
+      if (user.systemId && user.systemId !== systemId) {
+        res.status(403).json({ error: "云图登录返回的系统与当前入口不符" }); return;
+      }
       if (!allowed.includes("view")) { res.status(403).json({ error: "当前账号没有工作台访问权限" }); return; }
+      if (!businessScopeId) { res.status(403).json({ error: "云图登录未提供已授权的业务空间" }); return; }
       openSession(req, res, {
-        systemId, businessScopeId: config.login.businessScopeId,
-        issuer: config.login.loginUrl, subjectId: user.userId, permissions: [...new Set(allowed)],
-      }, 30 * 60_000, local && input.data.username === "admin" && user.userId === "local-debug-admin");
+        systemId, businessScopeId,
+        issuer: config.tokenVerifyUrl ?? config.login.loginUrl,
+        subjectId: user.subjectId ?? user.userId, permissions: [...new Set(allowed)],
+      }, 30 * 60_000, local && input.data.username === "admin" && user.userId === "local-debug-admin", user.token);
       res.sendStatus(204);
     } catch {
       res.status(502).json({ error: "云图登录服务暂不可用" });
+    }
+  });
+
+  app.post("/api/auth/cloudmap-token", async (req, res) => {
+    res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+    if (!isAllowedOrigin(req.headers.origin)) { res.sendStatus(403); return; }
+    const config = cloudmapSystemId ? getSystem(cloudmapSystemId) : undefined;
+    if (!config?.tokenVerifyUrl) {
+      res.status(503).json({ error: "云图回跳令牌校验服务尚未配置，请使用云图账号登录" });
+      return;
+    }
+    const parsed = parseCloudMapHandoff(req.body ?? {}, { expectedSystemId: cloudmapSystemId });
+    if (!parsed.ok) { res.status(400).json({ error: parsed.error }); return; }
+    try {
+      const upstream = await fetch(config.tokenVerifyUrl, {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+        headers: { Authorization: `Bearer ${parsed.params.token}`, Accept: "application/json" },
+      });
+      if ([400, 401, 403].includes(upstream.status)) {
+        res.status(401).json({ error: "云图回跳令牌无效或已过期" }); return;
+      }
+      if (!upstream.ok) throw new Error("CloudMap token verification unavailable");
+      const user = verifiedTokenResult.parse(await upstream.json());
+      if (user.systemId !== cloudmapSystemId || !user.permissions.includes("view")) {
+        res.status(403).json({ error: "云图账号没有当前工作台访问权限" }); return;
+      }
+      openSession(req, res, {
+        systemId: user.systemId, subjectId: user.subjectId, businessScopeId: user.businessScopeId,
+        permissions: user.permissions, issuer: config.tokenVerifyUrl,
+      }, 30 * 60_000, false, parsed.params.token);
+      res.sendStatus(204);
+    } catch {
+      res.status(502).json({ error: "云图令牌校验服务暂不可用或返回格式错误" });
     }
   });
 

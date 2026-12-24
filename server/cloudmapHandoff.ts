@@ -84,9 +84,9 @@ async function fetchAnomalyDetails(
         anomalyIds: params.anomalyIds,
         userId: params.userId,
         username: params.username,
-        systemId: params.systemId || identity.systemId,
-        subjectId: params.subjectId,
-        businessScopeId: params.businessScopeId,
+        systemId: identity.systemId,
+        subjectId: identity.subjectId,
+        businessScopeId: identity.businessScopeId,
       }),
     });
     if (!response.ok) throw new Error(`Anomaly detail upstream responded ${response.status}`);
@@ -123,7 +123,8 @@ function pickClaims(claims: CloudMapHandoffClaims | null): CloudMapHandoffClaims
 }
 
 export function registerCloudMapHandoffRoutes(app: Express, access: BusinessAccess): void {
-  app.get("/api/business/handoff", async (req, res) => {
+  app.all("/api/business/handoff", async (req, res) => {
+    if (req.method !== "GET" && req.method !== "POST") { res.sendStatus(405); return; }
     res.set("Cache-Control", "no-store");
     if (!access.enabled || !access.cloudmapSystemId) {
       res.status(403).json({ error: "当前部署未配置云图业务系统" });
@@ -135,7 +136,9 @@ export function registerCloudMapHandoffRoutes(app: Express, access: BusinessAcce
       res.status(403).json({ error: "当前不是云图系统登录，请退出并使用云图账号登录" });
       return;
     }
-    const parsed = parseCloudMapHandoff(req.query as Record<string, unknown>, {
+    const input = req.method === "POST" ? req.body ?? {} : req.query;
+    const parsed = parseCloudMapHandoff(req.method === "POST" && session.cloudmapToken
+      ? { ...input, token: input.token || session.cloudmapToken } : input, {
       expectedSystemId: access.cloudmapSystemId,
     });
     if (!parsed.ok) {
@@ -147,16 +150,20 @@ export function registerCloudMapHandoffRoutes(app: Express, access: BusinessAcce
       res.status(403).json({ error: "云图系统配置不存在" });
       return;
     }
-    const details = await fetchAnomalyDetails(config, session.identity, parsed.params);
+    const { identity } = session;
+    const details = await fetchAnomalyDetails(config, identity, {
+      ...parsed.params, userId: identity.subjectId, username: identity.subjectId,
+      token: session.cloudmapToken ?? parsed.params.token,
+    });
     const payload: CloudMapHandoffPayload = {
       anomalyIds: parsed.params.anomalyIds,
-      userId: parsed.params.userId,
-      username: parsed.params.username,
-      systemId: parsed.params.systemId,
-      subjectId: parsed.params.subjectId,
-      businessScopeId: parsed.params.businessScopeId,
-      permissions: parsed.params.permissions,
-      claims: pickClaims(parsed.claims),
+      userId: identity.subjectId,
+      username: identity.subjectId,
+      systemId: identity.systemId,
+      subjectId: identity.subjectId,
+      businessScopeId: identity.businessScopeId,
+      permissions: identity.permissions,
+      claims: session.cloudmapToken ? null : pickClaims(parsed.claims),
       warnings: [...parsed.warnings, ...(details.warning ? [details.warning] : [])],
       detailStatus: details.status,
       anomalies: details.anomalies,

@@ -21,11 +21,44 @@ const handoffQuery = new URLSearchParams({
 function systemConfig(label: string, anomalyUrl?: string) {
   return {
     label, upstream: "https://service.example", serviceToken: "test-upstream-token",
+    tokenVerifyUrl: "https://identity.example/token-check",
     ...(anomalyUrl ? { anomalyUrl } : {}),
     login: { type: "handoff", loginUrl: "https://identity.example/login",
       redeemUrl: "https://identity.example/redeem", clientSecret: "test-redeem-token" },
   };
 }
+
+test("云图回跳只使用可信校验接口授予的身份和权限", async (t) => {
+  const env = await startApp();
+  t.after(() => env.close());
+  const actualFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input: string | URL, init?: RequestInit) => {
+    if (new URL(input).pathname !== "/token-check") return actualFetch(input, init);
+    const bearer = new Headers(init?.headers).get("authorization");
+    if (bearer !== "Bearer e30.eyJzdWIiOiJ1c2VyIn0.synthetic") return new Response(null, { status: 401 });
+    return Response.json({ systemId: "cloudmap", subjectId: "verified-user",
+      businessScopeId: "verified-workspace", permissions: ["view"] });
+  });
+  const body = { anomalyIds: "record-1", token: "e30.eyJzdWIiOiJ1c2VyIn0.synthetic",
+    userId: "url-user", businessScopeId: "url-space", permissions: "view,execute" };
+  const post = (path: string, value: unknown, cookie?: string) => fetch(env.base + path, {
+    method: "POST",
+    headers: { Origin: "https://platform.example", "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
+    body: JSON.stringify(value),
+  });
+  assert.equal((await post("/api/auth/cloudmap-token", { ...body, token: "e30.e30.invalid" })).status, 401);
+  const login = await post("/api/auth/cloudmap-token", body);
+  assert.equal(login.status, 204);
+  const cookie = login.headers.getSetCookie().at(-1)?.split(";")[0];
+  assert.ok(cookie);
+  const result = await post("/api/business/handoff", body, cookie);
+  assert.equal(result.status, 200);
+  const payload = await result.json();
+  assert.equal(payload.subjectId, "verified-user");
+  assert.equal(payload.businessScopeId, "verified-workspace");
+  assert.deepEqual(payload.permissions, ["view"]);
+  assert.equal(payload.token, undefined);
+});
 
 async function startApp(anomalyUrl?: string) {
   const previous = {

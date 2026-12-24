@@ -56,3 +56,12 @@ test("去重、权限解析与查询串重建", () => {
   assert.equal(new URLSearchParams(rebuilt).get("permissions"), "view,execute");
   assert.equal(new URLSearchParams(rebuilt).get("token"), token);
 });
+
+test("完整 URL 字符串也能解析跳转参数", () => {
+  const fullUrl = `http://192.168.52.43:7104/?${query}`;
+  assert.equal(isCloudMapHandoffQuery(fullUrl), true);
+  assert.equal(buildCloudMapHandoffSearch(fullUrl), buildCloudMapHandoffSearch(query));
+  const parsed = parseCloudMapHandoff(fullUrl, { expectedSystemId: "cloudmap" });
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) assert.equal(parsed.params.anomalyIds.length, 3);
+});

@@ -74,15 +74,26 @@ function readValue(source: URLSearchParams | Record<string, unknown>, key: strin
   return typeof value === "string" ? value : Array.isArray(value) && typeof value[0] === "string" ? value[0] : "";
 }
 
+/** 支持完整 URL、带 ? 的查询串或纯查询串。 */
+function toSearchParams(input: string | URLSearchParams | Record<string, unknown>): URLSearchParams | Record<string, unknown> {
+  if (typeof input !== "string") return input;
+  const trimmed = input.trim();
+  if (/^[a-zA-Z][a-zA-Z\d+.-]*:\/\//.test(trimmed)) {
+    try { return new URL(trimmed).searchParams; } catch { return new URLSearchParams(); }
+  }
+  const question = trimmed.indexOf("?");
+  return new URLSearchParams(question >= 0 ? trimmed.slice(question + 1) : trimmed);
+}
+
 /** 判断当前地址是否携带云图跳转的核心参数（anomalyIds 或 token）。 */
 export function isCloudMapHandoffQuery(input: string | URLSearchParams | Record<string, unknown>): boolean {
-  const source = typeof input === "string" ? new URLSearchParams(input) : input;
+  const source = toSearchParams(input);
   return Boolean(readValue(source, "anomalyIds").trim() || readValue(source, "token").trim());
 }
 
 /** 提取云图跳转参数组成新的查询串，用于登录/回调/退出时保留现场。 */
 export function buildCloudMapHandoffSearch(input: string | URLSearchParams | Record<string, unknown>): string {
-  const source = typeof input === "string" ? new URLSearchParams(input) : input;
+  const source = toSearchParams(input);
   const result = new URLSearchParams();
   for (const key of CLOUDMAP_HANDOFF_KEYS) {
     const value = readValue(source, key).trim();
@@ -96,7 +107,7 @@ export function parseCloudMapHandoff(
   input: string | URLSearchParams | Record<string, unknown>,
   options: { expectedSystemId?: string } = {},
 ): CloudMapHandoffParseResult {
-  const source = typeof input === "string" ? new URLSearchParams(input) : input;
+  const source = toSearchParams(input);
   const warnings: string[] = [];
 
   const rawIds = readValue(source, "anomalyIds").trim();
