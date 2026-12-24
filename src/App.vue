@@ -6,6 +6,13 @@
  */
 import { computed, onMounted, onUnmounted, provide, ref, watch } from "vue";
 import { businessJson, type BusinessSessionView } from "@/cloudmap/businessApi";
+import {
+  buildCloudMapHandoffSearch,
+  CLOUDMAP_HANDOFF_KEYS,
+  isCloudMapHandoffQuery,
+  parseCloudMapHandoff,
+  type CloudMapHandoffPayload,
+} from "../shared/cloudmapHandoff.ts";
 import CloudMapSdkMarkdown from "@/cloudmap/CloudMapSdkMarkdown.vue";
 import { renderMarkdown } from "@/services/markdown";
 /** Agent 客户端 */
@@ -1685,12 +1692,85 @@ const passwordSystemId = ref("");
 const loginUsername = ref("");
 const loginPassword = ref("");
 const showLoginPassword = ref(false);
+const handoffQuery = ref("");
+const handoffPayload = ref<CloudMapHandoffPayload | null>(null);
+const handoffError = ref("");
+const handoffLoading = ref(false);
+const handoffStorageKey = "harness-cloudmap-handoff";
+
 const demoWorkspace = computed(() => businessSession.value?.mode === "demo" || businessSession.value?.debug === true);
-const passwordSystem = computed(() => {
+const cloudmapSystemId = computed(() => businessSession.value?.cloudmapSystemId ?? "");
+const handoffActive = computed(() => isCloudMapHandoffQuery(handoffQuery.value) || handoffPayload.value !== null);
+const wrongSystemForHandoff = computed(() => Boolean(
+  businessSession.value?.system
+  && handoffActive.value
+  && cloudmapSystemId.value
+  && businessSession.value.system.id !== cloudmapSystemId.value,
+));
+const loginSystems = computed(() => {
   const systems = businessSession.value?.systems ?? [];
+  return handoffActive.value && cloudmapSystemId.value
+    ? systems.filter(system => system.id === cloudmapSystemId.value)
+    : systems;
+});
+const passwordSystem = computed(() => {
+  const systems = loginSystems.value;
   return systems.find(system => system.loginType === "password"
     && (system.id === passwordSystemId.value || systems.length === 1));
 });
+const handoffAnomalyCount = computed(() => {
+  const parsed = parseCloudMapHandoff(handoffQuery.value);
+  return parsed.ok ? parsed.params.anomalyIds.length : 0;
+});
+const handoffLoginLabel = computed(() =>
+  businessSession.value?.systems.find(system => system.id === cloudmapSystemId.value)?.label ?? "云图");
+
+function clearStoredHandoff() {
+  try { sessionStorage.removeItem(handoffStorageKey); } catch { /* 隐私模式忽略 */ }
+}
+function storeHandoff(payload: CloudMapHandoffPayload) {
+  try { sessionStorage.setItem(handoffStorageKey, JSON.stringify(payload)); } catch { /* 隐私模式忽略 */ }
+}
+function loadStoredHandoff() {
+  try {
+    const raw = sessionStorage.getItem(handoffStorageKey);
+    if (!raw) return;
+    const payload = JSON.parse(raw) as CloudMapHandoffPayload;
+    if (Array.isArray(payload?.anomalyIds) && Array.isArray(payload?.anomalies)) handoffPayload.value = payload;
+  } catch { clearStoredHandoff(); }
+}
+function stripHandoffFromUrl() {
+  const url = new URL(window.location.href);
+  for (const key of CLOUDMAP_HANDOFF_KEYS) url.searchParams.delete(key);
+  url.searchParams.delete("error");
+  window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+}
+function clearHandoffAndContinue() {
+  handoffQuery.value = "";
+  handoffPayload.value = null;
+  handoffError.value = "";
+  handoffLoading.value = false;
+  clearStoredHandoff();
+  stripHandoffFromUrl();
+  void initializeStandardWorkspace();
+}
+
+async function resolveHandoff() {
+  if (!handoffQuery.value || handoffLoading.value) return;
+  handoffLoading.value = true;
+  handoffError.value = "";
+  try {
+    const payload = await businessJson<CloudMapHandoffPayload>(`/api/business/handoff?${handoffQuery.value}`);
+    handoffPayload.value = payload;
+    storeHandoff(payload);
+    handoffQuery.value = "";
+    stripHandoffFromUrl();
+  } catch (cause) {
+    handoffError.value = cause instanceof Error ? cause.message : "云图跳转参数校验失败";
+  } finally {
+    handoffLoading.value = false;
+  }
+}
 
 async function loginBusinessPassword() {
   if (sessionBusyOnLogin.value || !passwordSystem.value) return;
@@ -1724,11 +1804,25 @@ async function loadBusinessSession() {
     if (new URLSearchParams(window.location.search).get("error") === "login") {
       sessionError.value = "业务系统登录未完成，请重新登录。";
     }
+    if (!businessSession.value.system) {
+      if (handoffActive.value && !businessSession.value.systems.length) {
+        handoffError.value = "当前部署未配置云图业务系统，无法接收云图跳转异常信息";
+      }
+      return;
+    }
+    if (handoffActive.value) {
+      if (cloudmapSystemId.value && businessSession.value.system.id !== cloudmapSystemId.value) return;
+      if (handoffPayload.value) return;
+      if (handoffQuery.value) {
+        void resolveHandoff();
+        return;
+      }
+    }
     if (demoWorkspace.value) void initializeStandardWorkspace();
   } catch {
     if (import.meta.env.DEV && !businessSession.value) {
       businessSession.value = { mode: "demo", system: null, permissions: [], systems: [] };
-      void initializeStandardWorkspace();
+      if (!handoffActive.value) void initializeStandardWorkspace();
       return;
     }
     sessionError.value = "无法连接平台会话服务。";
@@ -1746,7 +1840,8 @@ async function logoutBusiness() {
   try {
     const result = await fetch("/api/auth/logout", { method: "POST" });
     if (!result.ok) throw new Error();
-    window.location.replace("/");
+    const preserved = handoffQuery.value || buildCloudMapHandoffSearch(window.location.search);
+    window.location.replace(preserved ? `/?${preserved}` : "/");
   } catch {
     sessionError.value = "退出失败，请重试。";
   } finally {
@@ -1783,6 +1878,8 @@ async function initializeStandardWorkspace(): Promise<void> {
 }
 
 onMounted(() => {
+  handoffQuery.value = buildCloudMapHandoffSearch(window.location.search);
+  loadStoredHandoff();
   window.addEventListener("business-session-expired", onBusinessSessionExpired);
   void loadBusinessSession();
 });
@@ -1918,7 +2015,7 @@ const componentTypes = computed(() => {
           </button>
           <ThemePreferenceControl />
           <button v-if="businessSession?.system" type="button" class="app__btn" :disabled="sessionBusyOnLogin"
-            @click="logoutBusiness">退出 {{ businessSession.system.label }}</button>
+            @click="logoutBusiness">退出登录</button>
         </div>
       </div>
     </header>
@@ -1934,8 +2031,58 @@ const componentTypes = computed(() => {
         </button>
       </div>
     </section>
+    <section v-else-if="wrongSystemForHandoff" class="app__login" aria-label="切换云图账号">
+      <div class="login-card">
+        <div class="login-card__brand">
+          <div class="login-card__emblem" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2.5 20 6v6c0 5-3.4 8.4-8 9.5-4.6-1.1-8-4.5-8-9.5V6l8-3.5Z" />
+              <path d="m9 12 2.2 2.2L15.5 10" />
+            </svg>
+          </div>
+          <span class="login-card__eyebrow"><i class="login-card__dot"></i>账号校验</span>
+          <h2 class="login-card__title">请使用{{ handoffLoginLabel }}账号登录</h2>
+          <p class="login-card__subtitle">
+            当前登录的是「{{ businessSession.system?.label }}」，云图跳转链接要求使用{{ handoffLoginLabel }}账号登录后才能加载输入异常信息。
+          </p>
+        </div>
+        <p v-if="handoffAnomalyCount" class="login-handoff-notice" role="status">
+          待加载 {{ handoffAnomalyCount }} 条云图异常信息
+        </p>
+        <button class="login-submit" type="button" :disabled="sessionBusyOnLogin" @click="logoutBusiness">
+          <span>{{ sessionBusyOnLogin ? '退出中…' : '退出并使用云图账号登录' }}</span>
+        </button>
+        <div class="login-card__footer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="5" y="10.5" width="14" height="9.5" rx="2" />
+            <path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7" />
+          </svg>
+          <span>退出后跳转参数将保留，重新登录云图账号即可继续</span>
+        </div>
+      </div>
+    </section>
+    <section v-else-if="handoffLoading" class="app__login" aria-label="跳转参数校验">
+      <div class="login-card login-card--status">
+        <span class="login-spinner" aria-hidden="true"></span>
+        <p role="status">正在校验云图跳转参数并加载输入异常信息…</p>
+      </div>
+    </section>
+    <section v-else-if="handoffError && handoffActive" class="app__login" aria-label="跳转参数错误">
+      <div class="login-card">
+        <div class="login-card__brand">
+          <span class="login-card__eyebrow"><i class="login-card__dot"></i>跳转参数校验</span>
+          <h2 class="login-card__title">云图跳转参数无效</h2>
+          <p class="login-card__subtitle">{{ handoffError }}</p>
+        </div>
+        <button class="login-submit" type="button" @click="clearHandoffAndContinue">清除跳转参数并进入平台</button>
+        <button v-if="handoffQuery" class="login-system-item" type="button" @click="resolveHandoff">重试校验</button>
+      </div>
+    </section>
     <CloudMapWorkspace v-else-if="businessSession.system && !businessSession.debug" :key="businessSession.system.id"
-      :system-label="businessSession.system.label" :permissions="businessSession.permissions" />
+      :system-label="businessSession.system.label" :permissions="businessSession.permissions"
+      :handoff="handoffPayload" />
     <section v-else-if="!demoWorkspace" class="app__login" aria-label="业务系统登录">
       <div class="login-card">
         <div class="login-card__brand">
@@ -1947,12 +2094,18 @@ const componentTypes = computed(() => {
             </svg>
           </div>
           <span class="login-card__eyebrow"><i class="login-card__dot"></i>统一身份认证</span>
-          <h2 class="login-card__title">业务系统登录</h2>
-          <p class="login-card__subtitle">登录后即可进入智能体 UI 平台，访问已授权的业务空间</p>
+          <h2 class="login-card__title">{{ handoffActive ? `${handoffLoginLabel}账号登录` : '业务系统登录' }}</h2>
+          <p class="login-card__subtitle">
+            {{ handoffActive ? `此链接来自云图，请使用${handoffLoginLabel}账号登录后加载输入异常信息` : '登录后即可进入智能体 UI 平台，访问已授权的业务空间' }}
+          </p>
         </div>
 
+        <p v-if="handoffActive" class="login-handoff-notice" role="status">
+          来自云图的跳转{{ handoffAnomalyCount ? ` · ${handoffAnomalyCount} 条异常待加载` : '' }}，请先使用{{ handoffLoginLabel }}账号登录
+        </p>
+
         <form v-if="passwordSystem" class="app__login-form" @submit.prevent="loginBusinessPassword">
-          <div class="login-divider"><h3>{{ passwordSystem.label }}账号登录</h3></div>
+          <div class="login-divider"><h3>账号登录</h3></div>
           <label class="login-field">
             <span class="login-field__label">用户名</span>
             <span class="login-field__control">
@@ -2002,9 +2155,9 @@ const componentTypes = computed(() => {
           </button>
         </form>
 
-        <div v-if="businessSession.systems.length !== 1 || !passwordSystem" class="login-systems">
+        <div v-if="loginSystems.length !== 1 || !passwordSystem" class="login-systems">
           <div v-if="passwordSystem" class="login-divider"><h3>其他登录方式</h3></div>
-          <template v-for="system in businessSession.systems" :key="system.id">
+          <template v-for="system in loginSystems" :key="system.id">
             <button v-if="system.loginType === 'password'" class="login-system-item" type="button"
               :disabled="sessionBusyOnLogin"
               @click="passwordSystemId = system.id; loginPassword = ''; showLoginPassword = false">
@@ -2012,7 +2165,8 @@ const componentTypes = computed(() => {
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
             </button>
-            <a v-else class="login-system-item" :href="`/api/auth/${encodeURIComponent(system.id)}/start`">
+            <a v-else class="login-system-item"
+              :href="`/api/auth/${encodeURIComponent(system.id)}/start${handoffQuery ? '?' + handoffQuery : ''}`">
               <span>登录{{ system.label }}</span>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
@@ -2020,8 +2174,8 @@ const componentTypes = computed(() => {
           </template>
         </div>
 
-        <p v-if="!businessSession.systems.length" class="login-empty">
-          当前部署尚未配置业务系统。
+        <p v-if="!loginSystems.length" class="login-empty">
+          {{ handoffActive ? '当前部署尚未配置云图业务系统。' : '当前部署尚未配置业务系统。' }}
         </p>
 
         <div class="login-card__footer">
@@ -2981,6 +3135,17 @@ code {
 .login-system-item:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.login-handoff-notice {
+  margin: 0 0 18px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 40%, var(--color-border));
+  border-radius: 8px;
+  background: var(--color-primary-subtle);
+  color: var(--color-text-primary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .login-empty {

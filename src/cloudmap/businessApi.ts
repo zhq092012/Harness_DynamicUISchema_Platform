@@ -3,6 +3,7 @@ export type BusinessSessionView = {
   mode: "business" | "demo";
   system: { id: string; label: string } | null;
   permissions: string[];
+  cloudmapSystemId?: string;
   systems: Array<{ id: string; label: string; loginType: "oidc" | "handoff" | "password" }>;
 };
 

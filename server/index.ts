@@ -18,6 +18,7 @@ import { registerCloudMapWorkflowRoutes } from "./cloudmapWorkflowRoutes.js";
 import { registerDeepAnalysisProxy } from "./deepAnalysisProxy.js";
 import { registerBusinessSessions } from "./businessSession.js";
 import { registerBusinessRuns } from "./businessRuns.js";
+import { registerCloudMapHandoffRoutes } from "./cloudmapHandoff.js";
 
 loadLocalEnv();
 
@@ -33,6 +34,7 @@ app.use(express.json({ limit: "2mb" }));
 const businessAccess = registerBusinessSessions(app);
 if (!businessAccess.enabled) app.use(cors());
 const businessRuns = registerBusinessRuns(app, businessAccess);
+registerCloudMapHandoffRoutes(app, businessAccess);
 
 if (businessAccess.enabled) {
   app.use(["/api/cloudmap", "/api/harness", "/api/data"], (req, res, next) => {
@@ -141,6 +143,8 @@ app.use((req: Request, res: Response) => {
     hint: "请确认已用最新代码重启 npm run server",
     routes: [
       "GET /health",
+      "GET /api/session",
+      "GET /api/business/handoff",
       "GET /api/harness/components",
       "GET /api/harness/components/metric-card",
       "GET /api/harness/components/bar-chart",

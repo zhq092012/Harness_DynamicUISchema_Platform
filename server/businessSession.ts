@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import * as oidc from "openid-client";
 import { z } from "zod";
+import { buildCloudMapHandoffSearch } from "../shared/cloudmapHandoff.ts";
 
 const httpsUrl = z.url().refine(value => {
   const url = new URL(value);
@@ -20,6 +21,8 @@ const system = z.object({
   serviceToken: z.string().min(1),
   chatUrl: serviceUrl.optional(),
   ontologyUrl: serviceUrl.optional(),
+  /** 云图异常详情接口；配置后跳转异常 ID 会换取完整异常信息。 */
+  anomalyUrl: serviceUrl.optional(),
   login: z.discriminatedUnion("type", [
     z.object({ type: z.literal("oidc"), issuer: httpsUrl, clientId: z.string().min(1), clientSecret: z.string().min(1) }),
     z.object({ type: z.literal("handoff"), loginUrl: httpsUrl, redeemUrl: httpsUrl, clientSecret: z.string().min(1) }),
@@ -40,7 +43,14 @@ const passwordResult = z.object({ token: z.string().min(1), userId: z.string().m
 export type BusinessSystem = z.infer<typeof system>;
 export type BusinessIdentity = z.infer<typeof grants> & { issuer: string; subjectId: string };
 type Session = { identity: BusinessIdentity; expiresAt: number; controller: AbortController; debug?: boolean };
-type Login = { systemId: string; state: string; nonce: string; verifier: string; expiresAt: number };
+type Login = {
+  systemId: string;
+  state: string;
+  nonce: string;
+  verifier: string;
+  expiresAt: number;
+  returnSearch: string;
+};
 
 const loginCookie = "__Host-harness_login";
 const loginTtl = 5 * 60_000;
@@ -69,6 +79,9 @@ export function registerBusinessSessions(app: Express) {
       throw new Error("账号密码上游需要 HTTPS，HTTP 仅用于本地联调模式");
     }
   }
+  const cloudmapSystemId = process.env.BUSINESS_CLOUDMAP_SYSTEM_ID?.trim()
+    || (Object.hasOwn(systems, "cloudmap") ? "cloudmap"
+      : entries.find(([, config]) => config.label.includes("云图"))?.[0] ?? "");
   const publicOrigin = configuredOrigin?.origin ?? "";
   /** 本地联调时允许 localhost / 127.0.0.1 / ::1 等同机回环来源，避免入口地址不一致导致 403 */
   const loopbackHosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -144,6 +157,7 @@ export function registerBusinessSessions(app: Express) {
       debug: session?.debug === true,
       system: session ? { id: session.identity.systemId, label: getSystem(session.identity.systemId)?.label } : null,
       permissions: session?.identity.permissions ?? [],
+      cloudmapSystemId,
       systems: entries.map(([id, config]) => ({ id, label: config.label, loginType: config.login.type })),
     });
   });
@@ -213,8 +227,9 @@ export function registerBusinessSessions(app: Express) {
         target.searchParams.set("redirect_uri", redirectUri);
         target.searchParams.set("state", state);
       }
+      const returnSearch = buildCloudMapHandoffSearch(req.query as Record<string, unknown>);
       logins.delete(cookieValue(req, loginCookie));
-      logins.set(id, { systemId, state, nonce, verifier, expiresAt: Date.now() + loginTtl });
+      logins.set(id, { systemId, state, nonce, verifier, expiresAt: Date.now() + loginTtl, returnSearch });
       res.set("Cache-Control", "no-store").cookie(loginCookie, id, { ...cookie, maxAge: loginTtl }).redirect(target.href);
     } catch {
       res.status(502).send("业务系统登录暂时不可用");
@@ -262,7 +277,7 @@ export function registerBusinessSessions(app: Express) {
       const identity = grants.parse(raw);
       if (identity.systemId !== systemId || !identity.permissions.includes("view")) throw new Error("Access denied");
       openSession(req, res, { ...identity, issuer, subjectId: z.string().min(1).max(255).parse(subjectId) });
-      res.redirect(303, "/");
+      res.redirect(303, transaction.returnSearch ? `/?${transaction.returnSearch}` : "/");
     } catch {
       res.redirect(303, "/?error=login");
     }
@@ -286,7 +301,7 @@ export function registerBusinessSessions(app: Express) {
     return { ...session, config };
   }
 
-  return { enabled, authorize };
+  return { enabled, authorize, cloudmapSystemId, getSystem };
 }
 
 export type BusinessAccess = ReturnType<typeof registerBusinessSessions>;

@@ -10,6 +10,7 @@ import CloudMapSdkSetup from "@/cloudmap/CloudMapSdkSetup.vue";
 import ReportRenderer from "@/runtime/ReportRenderer.vue";
 import type { ReportDocument } from "@/schema/reportSchema";
 import type { DemoObservation } from "@/cloudmap/cloudMapDemo";
+import type { CloudMapHandoffPayload } from "../../shared/cloudmapHandoff.ts";
 import {
   bindingOf,
   buildSdkGraphArtifacts,
@@ -18,19 +19,51 @@ import {
   type DeepAnalysisGraphArtifact,
 } from "@/cloudmap/cloudMapDeepAnalysis";
 
-const props = defineProps<{ systemLabel?: string; permissions?: string[] }>();
+const props = defineProps<{
+  systemLabel?: string;
+  permissions?: string[];
+  handoff?: CloudMapHandoffPayload | null;
+}>();
 const deep = useCloudMapDeepAnalysis({ business: Boolean(props.permissions) });
 const activeRunId = computed(() => deep.runId.value);
 const focusedStepId = ref("");
 onMounted(() => { void deep.bootstrap(); });
 
-/** SDK 预设案例的异常直接作为本流程的输入，不再依赖战场/主题查询。 */
-const sdkObservations = computed<DemoObservation[]>(() => deep.presetAnomalies.value.map((item, index) => ({
-  id: item.id, name: item.object || `异常 ${index + 1}`, type: "预设异常",
-  regionId: item.source || "预设案例", summary: item.desc || item.id,
-  source: item.source, window: item.time, equipment: [],
-  coordinate: [-32.9 + index * 0.08, 29.8 - index * 0.04],
-})));
+/** 云图跳转传入的输入异常信息，优先于 SDK 预设案例异常。 */
+const handoffAnomalies = computed(() => props.handoff?.anomalies ?? []);
+const handoffCreating = ref(false);
+const handoffError = ref("");
+
+async function createHandoffRun(): Promise<void> {
+  if (handoffCreating.value || !handoffAnomalies.value.length) return;
+  handoffCreating.value = true;
+  handoffError.value = "";
+  try {
+    await deep.createAnomalyRun(handoffAnomalies.value, `云图输入异常（${props.handoff?.anomalyIds.length ?? 0} 条）`);
+  } catch (cause) {
+    handoffError.value = cause instanceof Error ? cause.message : "以云图输入异常创建批次失败";
+  } finally {
+    handoffCreating.value = false;
+  }
+}
+
+/** 跳转异常或 SDK 预设案例的异常直接作为本流程的输入，不再依赖战场/主题查询。 */
+const sdkObservations = computed<DemoObservation[]>(() => {
+  const items = handoffAnomalies.value.length
+    ? handoffAnomalies.value.map(item => ({ ...item, kind: "云图异常" }))
+    : deep.presetAnomalies.value.map(item => ({ ...item, kind: "预设异常" }));
+  return items.map((item, index) => ({
+    id: item.id,
+    name: item.object || item.desc || `异常 ${index + 1}`,
+    type: item.kind,
+    regionId: item.source || (item.kind === "云图异常" ? "云图输入" : "预设案例"),
+    summary: item.desc || item.id,
+    source: item.source || "云图",
+    window: item.time,
+    equipment: [],
+    coordinate: [-32.9 + index * 0.08, 29.8 - index * 0.04],
+  }));
+});
 const candidateIds = computed(() => sdkObservations.value.map((item) => item.id));
 
 const pane = ref<"step" | "deep" | "node">("step");
@@ -215,10 +248,14 @@ function closeReport(): void {
 
     <div class="demo-workbench">
       <aside class="demo-panel demo-basket" aria-label="案例、批次与异常事件">
-        <CloudMapSdkSetup :deep="deep" :permissions="permissions" />
+        <CloudMapSdkSetup :deep="deep" :permissions="permissions" :handoff="handoff"
+          :handoff-creating="handoffCreating" :handoff-error="handoffError"
+          @create-handoff="createHandoffRun" />
         <section class="demo-stack">
-          <h3>异常事件</h3>
-          <p class="demo-muted">{{ sdkObservations.length ? `来自所选案例的 ${sdkObservations.length} 条预设异常` : '选择案例并新建批次后显示' }}</p>
+          <h3>{{ handoffAnomalies.length ? '输入异常信息' : '异常事件' }}</h3>
+          <p class="demo-muted">{{ sdkObservations.length
+            ? (handoffAnomalies.length ? `来自云图跳转的 ${sdkObservations.length} 条输入异常` : `来自所选案例的 ${sdkObservations.length} 条预设异常`)
+            : '选择案例并新建批次后显示' }}</p>
           <div v-for="item in sdkObservations" :key="item.id" class="demo-basket-card"
             data-kind="anomaly" :class="{ active: focused === item.id }">
             <button type="button" @click="focusNode(item.id)">

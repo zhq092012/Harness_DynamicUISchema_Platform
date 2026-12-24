@@ -885,6 +885,17 @@ export function useCloudMapDeepAnalysis(options?: {
     return run.run_id;
   }
 
+  /** 以外部传入的异常列表（如云图跳转参数）创建批次。 */
+  async function createAnomalyRun(anomalies: unknown[], caseName?: string): Promise<string> {
+    if (bootSource.value !== "server") throw new Error("样例模式不能创建批次，请先连接联调后端");
+    const normalized = normalizePresetAnomalies(anomalies);
+    const run = await ensureClient().createRun(normalized, caseName || `云图输入异常（${normalized.length} 条）`);
+    presetAnomalies.value = normalized;
+    activePresetId.value = "";
+    startRun(run.run_id);
+    return run.run_id;
+  }
+
   async function refresh(): Promise<void> {
     if (!runId.value || !vm) return;
     const run = await ensureClient().getRun(runId.value);
@@ -1027,7 +1038,7 @@ export function useCloudMapDeepAnalysis(options?: {
   return {
     baseUrl, boot, bootSource, status, error, busy, handshaking, runId, view, stepResults, presetAnomalies, activePresetId,
     concurrency, stepDefs, contract, allStepsDone, stepProgress, currentBinding,
-    bootstrap, createRun, createPresetRun, refresh, loadResult, restore,
+    bootstrap, createRun, createPresetRun, createAnomalyRun, refresh, loadResult, restore,
     nextStep, runAll, retryStep, cancel, clear,
   };
 }

@@ -398,6 +398,21 @@ npm run dev:cloudmap:local
 
 业务部署使用 HTTPS。HTTP 登录上游只在显式设置 `BUSINESS_LOCAL_LOGIN=1` 且平台 API 绑定 `127.0.0.1` 的非生产联调模式下开放。上述启动脚本使用模拟上游地址，不会访问云图内网服务器。切换到一次性交接码时，将 `login` 配置改为下方的 `handoff`，沿用同一业务系统键和业务工作台。
 
+### 云图跳转到智能体 UI 平台（异常输入）
+
+云图跳转链接形如：
+
+```text
+https://workspace.example.com/?anomalyIds=<ID1>,<ID2>,<ID3>&token=<JWT>&userId=admin&username=admin&systemId=&subjectId=&businessScopeId=&permissions=
+```
+
+平台处理顺序：
+
+1. **未登录**：跳转后停留在登录页，仅显示云图系统的登录方式并提示待加载的异常数量；登录参数（含 `token`）在密码登录、OIDC/handoff 重定向与退出登录过程中保留，登录成功后清理浏览器地址中的敏感参数并转存会话存储。
+2. **已登录非云图系统**：阻止进入工作区，提示「退出并使用云图账号登录」；退出后保留跳转参数，重新使用云图账号登录。云图系统键由 `BUSINESS_CLOUDMAP_SYSTEM_ID` 指定，缺省为 `cloudmap`，其次匹配标签含「云图」的系统。
+3. **已登录云图系统**：`GET /api/business/handoff` 校验会话归属与参数（`anomalyIds` 非空且格式合法、去重上限 100 条、JWT 结构合法、用户标识非空、`systemId` 若非空必须等于云图系统键）。JWT 的签名由云图后端校验，平台不验签、不据此授权；平台权限始终来自本平台业务会话。
+4. **解析为输入异常信息**：将 `anomalyIds` 通过 `BUSINESS_SYSTEMS_JSON` 中云图系统的 `anomalyUrl` 换取异常详情列表（POST `{ ids, anomalyIds, userId, username, systemId, subjectId, businessScopeId }`，携带 `businessServiceHeaders` 与 `X-Handoff-Token`；URL 含 `{ids}` 时改为 GET 替换）。接口尚未就绪时返回 `detailStatus=unconfigured` 与 ID 占位，不阻断流程；前端「输入异常信息」列表与深度分析批次输入直接使用这些异常。
+
 ### 业务部署
 
 本地演示默认使用既有入口。部署业务模式时，在 Express 进程设置 `BUSINESS_AUTH_REQUIRED=1`、`BUSINESS_PUBLIC_ORIGIN=https://workspace.example.com` 和单行 `BUSINESS_SYSTEMS_JSON`。按系统 ID 配置显示名、Deep Analysis 上游、服务令牌、可选问答及本体地址和登录方式。可在同一部署注册多个采用该 SDK 工作台的系统，并为每个系统配置自己的上游和案例流程。涉及不同页面布局时，在前端为该系统接入对应的业务模板。
