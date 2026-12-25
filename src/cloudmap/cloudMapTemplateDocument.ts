@@ -49,7 +49,13 @@ export function parsePlanSections(plan: string): Map<string, string[]> {
   let buffer: string[] = [];
   const flush = () => {
     if (!current || !buffer.length) return;
-    const html = md.render(buffer.join("\n"));
+    const html = md.render(buffer.join("\n")).replace(/<table>[\s\S]*?<\/table>/g, (table) => {
+      const header = /<thead>[\s\S]*?<\/thead>/.exec(table)?.[0] ?? "";
+      const columnCount = (header.match(/<th(?:\s|>)/g) ?? []).length;
+      if (!columnCount) return table;
+      const width = `${(100 / columnCount).toFixed(2)}%`;
+      return table.replace(/<(th|td)(?=[\s>])/g, `<$1 width="${width}"`);
+    });
     const blocks = sections.get(current) ?? [];
     blocks.push(html);
     sections.set(current, blocks);
@@ -63,7 +69,7 @@ export function parsePlanSections(plan: string): Map<string, string[]> {
       buffer = [];
       continue;
     }
-    if (!line) continue;
+    if (!current && !line) continue;
     if (!current) current = "0"; // 无标题的前置正文归入第 0 章
     buffer.push(raw);
   }
@@ -77,7 +83,10 @@ const SDK_STYLE = [
   ".sdk-generated p{margin:3pt 0;color:#222}",
   ".sdk-generated h3,.sdk-generated h4{font-size:11pt;color:#0b6b7a;margin:6pt 0 3pt}",
   ".sdk-generated ul,.sdk-generated ol{margin:4pt 0 6pt;padding-left:20pt}",
-  ".sdk-generated table{border-collapse:collapse;width:100%;margin:6pt 0}",
+  ".sdk-generated table{border-collapse:collapse;width:100%;table-layout:fixed;margin:6pt 0}",
+  ".sdk-generated thead{display:table-header-group}",
+  ".sdk-generated thead tr{mso-table-header:yes}",
+  ".sdk-generated tr{page-break-inside:avoid}",
   ".sdk-generated th,.sdk-generated td{border:1px solid #999;padding:3pt 5pt;font-size:9pt;text-align:left}",
   ".sdk-batch{color:#0b6b7a;font-size:9pt;margin:2pt 0 8pt}",
 ].join("");

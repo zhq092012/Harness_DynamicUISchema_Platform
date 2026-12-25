@@ -15,7 +15,6 @@ import {
   type CloudMapDeepAnalysis,
 } from "@/cloudmap/cloudMapDeepAnalysis";
 import { buildSdkPlanDocument } from "@/cloudmap/cloudMapSdkPlanDocument";
-import { downloadTemplatedPlanDoc } from "@/cloudmap/cloudMapTemplateDocument";
 
 const props = defineProps<{
   deep: CloudMapDeepAnalysis;
@@ -33,7 +32,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   /** 在云图现有文书弹层中预览 SDK 文书；download 为该文书对应的模板下载动作。 */
-  preview: [document: ReportDocument, download?: () => Promise<void>];
+  preview: [document: ReportDocument];
   /** 在关系图中聚焦某个 SDK 步骤产物。 */
   focus: [ref: string];
   "open-result": [ref: string];
@@ -137,12 +136,7 @@ function documentContext() {
 function previewPlan(kind: "blue" | "red"): void {
   const plan = kind === "blue" ? view.value.deliverables?.blue_plan : view.value.deliverables?.red_plan;
   if (!plan) { localError.value = `${kind === "blue" ? "蓝方" : "红方"}方案尚未产出。`; return; }
-  // 蓝方 / 红方按提供的 Word 模板逐章拼接下载 .doc；下载入口收敛到预览弹窗内。
-  const download = () => downloadTemplatedPlanDoc(kind, plan, {
-    runId: runId.value,
-    caseName: caseName.value,
-  });
-  emit("preview", buildSdkPlanDocument({ ...documentContext(), kind, plan }), download);
+  emit("preview", buildSdkPlanDocument({ ...documentContext(), kind, plan }));
 }
 
 function focusStep(stepId: string): void {

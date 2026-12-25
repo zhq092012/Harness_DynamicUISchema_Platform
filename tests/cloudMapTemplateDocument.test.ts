@@ -3,6 +3,8 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildPreviewDocHtml } from "../src/cloudmap/exportPreviewDoc.ts";
+import { markdown } from "../src/services/markdown.ts";
 import {
   chapterKeyOf,
   injectPlanIntoTemplate,
@@ -39,6 +41,16 @@ const plan = [
   "索引生成正文。",
 ].join("\n");
 
+test("Word 导出保留预览中的章节和已渲染 Markdown 表格", () => {
+  const rendered = markdown.render("## 时间窗口\n\n| 基准项 | 状态 |\n| --- | --- |\n| 时刻 | 待确认 |");
+  const preview = `<article class="report-renderer"><h1>报告</h1>${rendered}</article>`;
+  const result = buildPreviewDocHtml(preview);
+  assert.ok(result.includes(preview));
+  assert.match(result, /<th>基准项<\/th>/);
+  assert.match(result, /<td>待确认<\/td>/);
+  assert.doesNotMatch(result, /\| --- \|/);
+});
+
 test("章节标题解析章号与附录", () => {
   assert.equal(chapterKeyOf("第 0 章 · 总则"), "0");
   assert.equal(chapterKeyOf("第 18 章 · 系统实现规范"), "18");
@@ -54,6 +66,20 @@ test("SDK 方案按二级标题拆成章节 HTML", () => {
   assert.ok(sections.get("3")?.[0]?.includes("生成任务正文"));
   assert.ok(sections.get("A")?.[0]?.includes("术语生成正文"));
   assert.ok(sections.get("H")?.[0]?.includes("索引生成正文"));
+});
+
+test("引用中的多个 Markdown 表格保留分隔并设置均匀列宽", () => {
+  const source = [
+    "## 第 0 章 · 总则", "> **文档属性**", ">", "> | 属性项 | 内容 |",
+    "> | --- | --- |", "> | 编号 | R-01 |", ">", "> 其他说明", ">",
+    "> | 基准项 | 蓝方定义 | 红方口径 | 三态 |", "> | --- | --- | --- | --- |",
+    "> | 时刻 | 条件触发 | 响应 | 待确认 |",
+  ].join("\n");
+  const html = parsePlanSections(source).get("0")?.[0] ?? "";
+  assert.equal((html.match(/<table>/g) ?? []).length, 2);
+  assert.match(html, /<th width="50\.00%">属性项<\/th>/);
+  assert.match(html, /<th width="25\.00%">基准项<\/th>/);
+  assert.doesNotMatch(html, /\| --- \|/);
 });
 
 test("注入保留模板骨架与表格，并把正文放到对应章节", () => {

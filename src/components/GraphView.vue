@@ -21,9 +21,11 @@ import {
 import { useFullscreenPanel } from "@/composables/useFullscreenPanel";
 import {
   buildGraphEdgeClickPayload,
+  buildGraphHighlightStates,
   buildGraphNodeClickPayload,
-  buildGraphSelectionStates,
+  GRAPH_SEARCH_MAX_DEPTH,
   graphViewG6ElementOptions,
+  matchGraphSearchNodeIds,
   resolveG6Layout,
   toG6GraphData,
 } from "@/services/graphViewG6";
@@ -65,6 +67,7 @@ export interface GraphViewProps {
   showEdgeLabels?: boolean;
   showToolbar?: boolean;
   showLegend?: boolean;
+  showInspector?: boolean;
   selectable?: boolean;
   draggable?: boolean;
   zoomable?: boolean;
@@ -80,6 +83,7 @@ const props = withDefaults(defineProps<GraphViewProps>(), {
   showEdgeLabels: true,
   showToolbar: true,
   showLegend: true,
+  showInspector: true,
   selectable: true,
   draggable: true,
   zoomable: true,
@@ -98,6 +102,10 @@ const panelRoot = ref<HTMLElement | null>(null);
 const graphRoot = ref<HTMLDivElement | null>(null);
 const graphInstance = shallowRef<G6Graph | null>(null);
 const graphStatus = ref<string>("");
+const searchQuery = ref("");
+const searchDepth = ref(1);
+const localSelectedId = ref<string | null>(null);
+const searchLevels = Array.from({ length: GRAPH_SEARCH_MAX_DEPTH }, (_, index) => index + 1);
 
 let resizeObserver: ResizeObserver | null = null;
 /** 上次 render 签名，避免 setData 后跳过布局导致节点叠在原点 */
@@ -130,15 +138,51 @@ const legendEntries = computed(() => {
 });
 
 const headerDetail = computed(() => {
-  const selected = props.selectedNodeId;
+  const selected = localSelectedId.value;
   if (!selected) return "";
-  const node = normalizedData.value.nodes.find((item) => item.id === selected);
+  const node = inspectorNode.value;
   if (!node) return `选中节点：${selected}`;
   const status =
     node.data && typeof node.data.status === "string"
       ? ` · 状态：${node.data.status}`
       : "";
   return `选中：${node.label}（${selected}）${status}`;
+});
+
+/** 高亮计算用的轻量 G6 数据（不参与布局与渲染） */
+const highlightSourceData = computed(() => toG6GraphData(normalizedData.value, {
+  showNodeLabels: false,
+  showEdgeLabels: false,
+}));
+
+const matchedSearchIds = computed(() =>
+  matchGraphSearchNodeIds(highlightSourceData.value, searchQuery.value),
+);
+
+const activeStateMap = computed(() => buildGraphHighlightStates(highlightSourceData.value, {
+  selectedNodeId: localSelectedId.value,
+  searchQuery: searchQuery.value,
+  searchDepth: searchDepth.value,
+}));
+
+const inspectorNode = computed(() => {
+  const selected = localSelectedId.value;
+  if (!selected) return null;
+  return normalizedData.value.nodes.find((item) => item.id === selected) ?? null;
+});
+
+/** 右侧节点信息面板的业务字段列表 */
+const inspectorEntries = computed(() => {
+  const data = inspectorNode.value?.data;
+  if (!data || typeof data !== "object") return [];
+  return Object.entries(data).map(([key, value]) => ({
+    key,
+    value: typeof value === "string"
+      ? value
+      : value !== null && typeof value === "object"
+        ? JSON.stringify(value)
+        : String(value ?? ""),
+  }));
 });
 
 /**
@@ -234,7 +278,7 @@ async function renderGraphView(force = false): Promise<void> {
   await graph.render();
   lastRenderSignature = signature;
   await applyViewportFit();
-  await applySelectionHighlight(graph, props.selectedNodeId ?? null);
+  await applyHighlightStates(graph, activeStateMap.value);
   graphStatus.value =
     normalizedData.value.nodes.length === 0
       ? "暂无图谱数据"
@@ -308,8 +352,9 @@ async function createGraph(): Promise<void> {
       nodeId,
       nodeDatum?.data as Record<string, unknown> | undefined,
     );
+    localSelectedId.value = nodeId;
     if (props.selectable) {
-      void applySelectionHighlight(graph, nodeId);
+      void applyHighlightStates(graph, activeStateMap.value);
     }
     emit("node-click", payload);
   });
@@ -331,8 +376,9 @@ async function createGraph(): Promise<void> {
   });
 
   graph.on("canvas:click", () => {
+    localSelectedId.value = null;
     if (props.selectable) {
-      void applySelectionHighlight(graph, null);
+      void applyHighlightStates(graph, activeStateMap.value);
     }
   });
 
@@ -341,16 +387,15 @@ async function createGraph(): Promise<void> {
 }
 
 /**
- * 高亮选中节点、直接关联节点及其关联边，其余弱化。
+ * 应用检索与选中状态到 G6 元素。
  *
  * @param graph - G6 实例
- * @param selectedNodeId - 选中 id 或 null
+ * @param stateMap - 元素状态映射
  */
-async function applySelectionHighlight(
+async function applyHighlightStates(
   graph: G6Graph,
-  selectedNodeId: string | null,
+  stateMap: Record<string, string[]>,
 ): Promise<void> {
-  const stateMap = buildGraphSelectionStates(graph.getData(), selectedNodeId);
   await graph.setElementState(stateMap, false);
 }
 
@@ -435,11 +480,15 @@ watch(canvasHeightPx, async () => {
 watch(
   () => props.selectedNodeId,
   (selectedNodeId) => {
-    const graph = graphInstance.value;
-    if (!graph) return;
-    void applySelectionHighlight(graph, selectedNodeId ?? null);
+    localSelectedId.value = selectedNodeId ?? null;
   },
 );
+
+watch(activeStateMap, (stateMap) => {
+  const graph = graphInstance.value;
+  if (!graph) return;
+  void applyHighlightStates(graph, stateMap);
+});
 
 /**
  * 将当前主题的节点/边 state 样式写入 G6 options（不调用 setNode，避免 refreshData 清空画布）。
@@ -523,11 +572,71 @@ watch(
           :aria-label="`${title} 关系图谱`"
         />
         <div v-if="showToolbar" class="graph-view__toolbar" role="toolbar">
+          <label class="graph-view__search">
+            <input
+              v-model="searchQuery"
+              type="search"
+              placeholder="检索节点名称 / ID"
+              aria-label="检索图谱节点"
+            />
+          </label>
+          <label class="graph-view__depth">
+            深度
+            <select v-model.number="searchDepth" aria-label="检索深度">
+              <option v-for="level in searchLevels" :key="level" :value="level">{{ level }} 层</option>
+            </select>
+          </label>
+          <span v-if="searchQuery.trim()" class="graph-view__search-count">
+            匹配 {{ matchedSearchIds.length }}
+          </span>
+          <button
+            v-if="searchQuery.trim()"
+            type="button"
+            class="graph-view__tool-btn"
+            @click="searchQuery = ''"
+          >清除</button>
+        </div>
+        <div v-if="showToolbar" class="graph-view__zoom-bar" role="toolbar">
           <button type="button" class="graph-view__tool-btn" @click="zoomIn">放大</button>
           <button type="button" class="graph-view__tool-btn" @click="zoomOut">缩小</button>
           <button type="button" class="graph-view__tool-btn" @click="fitView">适应</button>
         </div>
       </div>
+
+      <aside
+        v-if="showInspector && inspectorNode"
+        class="graph-view__inspector"
+        aria-label="节点信息"
+      >
+        <header class="graph-view__inspector-head">
+          <h4>节点信息</h4>
+          <button
+            type="button"
+            class="graph-view__inspector-close"
+            aria-label="关闭节点信息"
+            @click="localSelectedId = null"
+          >×</button>
+        </header>
+        <dl class="graph-view__inspector-list">
+          <div class="graph-view__inspector-row">
+            <dt>名称</dt><dd>{{ inspectorNode.label }}</dd>
+          </div>
+          <div class="graph-view__inspector-row">
+            <dt>ID</dt><dd class="graph-view__inspector-mono">{{ inspectorNode.id }}</dd>
+          </div>
+          <div class="graph-view__inspector-row">
+            <dt>类型</dt>
+            <dd>{{ GRAPH_NODE_TYPE_LABELS[inspectorNode.type ?? ""] ?? inspectorNode.type ?? "默认" }}</dd>
+          </div>
+          <div
+            v-for="entry in inspectorEntries"
+            :key="entry.key"
+            class="graph-view__inspector-row"
+          >
+            <dt>{{ entry.key }}</dt><dd>{{ entry.value }}</dd>
+          </div>
+        </dl>
+      </aside>
     </div>
   </article>
 </template>
@@ -663,12 +772,59 @@ watch(
   width: 100%;
 }
 
-.graph-view__toolbar {
+.graph-view__toolbar,
+.graph-view__zoom-bar {
   position: absolute;
   top: 8px;
-  right: 8px;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+}
+
+.graph-view__toolbar {
+  left: 8px;
+  max-width: calc(100% - 150px);
+}
+
+.graph-view__zoom-bar {
+  right: 8px;
+}
+
+.graph-view__search input,
+.graph-view__depth select {
+  font-size: 12px;
+  line-height: 20px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-sm);
+  box-sizing: border-box;
+}
+
+.graph-view__search input {
+  width: 176px;
+}
+
+.graph-view__depth {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.graph-view__depth select {
+  width: 64px;
+}
+
+.graph-view__search-count {
+  font-size: 12px;
+  color: var(--color-primary);
+  white-space: nowrap;
 }
 
 .graph-view__tool-btn {
@@ -687,5 +843,81 @@ watch(
 .graph-view__tool-btn:hover {
   border-color: var(--color-primary);
   color: var(--color-primary);
+}
+
+.graph-view__inspector {
+  width: 220px;
+  flex-shrink: 0;
+  align-self: flex-start;
+  max-height: 100%;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  font-size: 12px;
+  color: var(--color-text-primary);
+}
+
+.graph-view__inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.graph-view__inspector-head h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.graph-view__inspector-close {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 16px;
+  line-height: 16px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.graph-view__inspector-close:hover {
+  color: var(--color-primary);
+}
+
+.graph-view__inspector-list {
+  margin: 0;
+  padding: 6px 10px 8px;
+}
+
+.graph-view__inspector-row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.graph-view__inspector-row:last-child {
+  border-bottom: 0;
+}
+
+.graph-view__inspector-row dt {
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-view__inspector-row dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.graph-view__inspector-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
 }
 </style>

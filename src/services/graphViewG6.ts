@@ -127,6 +127,124 @@ export function toG6GraphData(
   };
 }
 
+/** 检索/高亮状态优先级：选中 > 关联 > 弱化 */
+const GRAPH_HIGHLIGHT_PRIORITY: Record<string, number> = {
+  selected: 3,
+  neighbor: 2,
+  inactive: 1,
+};
+
+/** 检索最大深度，与示例图谱五层关系一致 */
+export const GRAPH_SEARCH_MAX_DEPTH = 5;
+
+function setHigherState(
+  stateMap: Record<ID, string[]>,
+  id: ID,
+  state: string,
+): void {
+  const current = stateMap[id]?.[0] ?? "";
+  if ((GRAPH_HIGHLIGHT_PRIORITY[state] ?? 0) > (GRAPH_HIGHLIGHT_PRIORITY[current] ?? 0)) {
+    stateMap[id] = [state];
+  }
+}
+
+/**
+ * 按节点名称、ID、类型或业务数据检索匹配节点。
+ *
+ * @param data - G6 图数据
+ * @param query - 检索词
+ */
+export function matchGraphSearchNodeIds(data: GraphData, query: string): string[] {
+  const keyword = query.trim().toLowerCase();
+  if (!keyword) return [];
+  const matched: string[] = [];
+  for (const node of data.nodes ?? []) {
+    if (!node.id) continue;
+    const payload = node.data?.harnessPayload;
+    const searchable = [
+      node.id,
+      String(node.data?.harnessLabel ?? ""),
+      String(node.data?.harnessType ?? ""),
+      payload && typeof payload === "object" ? JSON.stringify(payload) : "",
+    ].join(" ").toLowerCase();
+    if (searchable.includes(keyword)) matched.push(node.id);
+  }
+  return matched;
+}
+
+/**
+ * 计算高亮状态映射：检索匹配节点 + 指定深度的层级关系，以及选中节点及其直接关联节点高亮。
+ *
+ * @param data - G6 图数据
+ * @param options - 选中节点、检索词与检索深度
+ */
+export function buildGraphHighlightStates(
+  data: GraphData,
+  options: {
+    selectedNodeId?: string | null;
+    searchQuery?: string;
+    searchDepth?: number;
+  },
+): Record<ID, string[]> {
+  const stateMap: Record<ID, string[]> = {};
+  for (const node of data.nodes ?? []) {
+    if (node.id) stateMap[node.id] = [];
+  }
+  for (const edge of data.edges ?? []) {
+    if (edge.id) stateMap[edge.id] = [];
+  }
+
+  const matchedIds = matchGraphSearchNodeIds(data, options.searchQuery ?? "");
+  const selectedId = options.selectedNodeId && Object.hasOwn(stateMap, options.selectedNodeId)
+    ? options.selectedNodeId
+    : null;
+  const depth = Math.max(1, Math.min(GRAPH_SEARCH_MAX_DEPTH, Math.floor(options.searchDepth ?? 1)));
+
+  const adjacency = new Map<string, Array<{ neighbor: string; edgeId: string }>>();
+  for (const edge of data.edges ?? []) {
+    if (!edge.id) continue;
+    const source = String(edge.source ?? "");
+    const target = String(edge.target ?? "");
+    if (!source || !target) continue;
+    if (!adjacency.has(source)) adjacency.set(source, []);
+    if (!adjacency.has(target)) adjacency.set(target, []);
+    adjacency.get(source)!.push({ neighbor: target, edgeId: edge.id });
+    adjacency.get(target)!.push({ neighbor: source, edgeId: edge.id });
+  }
+
+  /**
+   * 从根节点按广度优先扩展至指定深度，沿途节点与边一起高亮。
+   */
+  const expandFrom = (roots: Iterable<string>, maxDepth: number): void => {
+    const visited = new Set<string>(roots);
+    let frontier = [...roots];
+    for (let level = 0; level < maxDepth && frontier.length > 0; level += 1) {
+      const next: string[] = [];
+      for (const current of frontier) {
+        for (const link of adjacency.get(current) ?? []) {
+          setHigherState(stateMap, link.edgeId, "selected");
+          if (visited.has(link.neighbor)) continue;
+          visited.add(link.neighbor);
+          setHigherState(stateMap, link.neighbor, "neighbor");
+          next.push(link.neighbor);
+        }
+      }
+      frontier = next;
+    }
+    for (const root of roots) setHigherState(stateMap, root, "selected");
+  };
+
+  if (matchedIds.length > 0) expandFrom(matchedIds, depth);
+  if (selectedId) expandFrom([selectedId], 1);
+
+  if (matchedIds.length > 0 || selectedId) {
+    for (const id of Object.keys(stateMap)) {
+      if (stateMap[id].length === 0) stateMap[id] = ["inactive"];
+    }
+  }
+  return stateMap;
+}
+
 /**
  * 计算选中节点时的元素状态映射：选中节点、直接关联节点与关联边高亮，其余弱化。
  *
@@ -137,43 +255,7 @@ export function buildGraphSelectionStates(
   data: GraphData,
   selectedNodeId: string | null,
 ): Record<ID, string[]> {
-  const stateMap: Record<ID, string[]> = {};
-  for (const node of data.nodes ?? []) {
-    if (node.id) stateMap[node.id] = [];
-  }
-  for (const edge of data.edges ?? []) {
-    if (edge.id) stateMap[edge.id] = [];
-  }
-
-  if (!selectedNodeId || !Object.hasOwn(stateMap, selectedNodeId)) {
-    return stateMap;
-  }
-
-  const neighborIds = new Set<string>();
-  for (const edge of data.edges ?? []) {
-    if (!edge.id) continue;
-    const source = String(edge.source ?? "");
-    const target = String(edge.target ?? "");
-    if (source === selectedNodeId || target === selectedNodeId) {
-      stateMap[edge.id] = ["selected"];
-      const other = source === selectedNodeId ? target : source;
-      if (other) neighborIds.add(other);
-    } else {
-      stateMap[edge.id] = ["inactive"];
-    }
-  }
-
-  for (const node of data.nodes ?? []) {
-    if (!node.id) continue;
-    if (node.id === selectedNodeId) {
-      stateMap[node.id] = ["selected"];
-    } else if (neighborIds.has(node.id)) {
-      stateMap[node.id] = ["neighbor"];
-    } else {
-      stateMap[node.id] = ["inactive"];
-    }
-  }
-  return stateMap;
+  return buildGraphHighlightStates(data, { selectedNodeId });
 }
 
 /**

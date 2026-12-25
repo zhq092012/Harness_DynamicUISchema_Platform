@@ -65,12 +65,12 @@ export function parseSdkPlanChapters(plan: string): SdkPlanChapter[] {
       chapters.push(current);
       continue;
     }
-    if (!line) continue;
     if (!current) {
+      if (!line) continue;
       current = { heading: "第 0 章 · 方案正文", body: [] };
       chapters.push(current);
     }
-    current.body.push(raw.replace(/^#{1,6}\s*/, ""));
+    current.body.push(raw);
   }
   let loose = 0;
   return chapters.map((chapter) => ({

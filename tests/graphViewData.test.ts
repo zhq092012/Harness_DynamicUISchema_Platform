@@ -6,8 +6,10 @@ import {
   normalizeGraphViewData,
 } from "../src/services/graphViewData.ts";
 import {
+  buildGraphHighlightStates,
   buildGraphSelectionStates,
   graphViewG6ElementOptions,
+  matchGraphSearchNodeIds,
 } from "../src/services/graphViewG6.ts";
 import {
   GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA,
@@ -83,6 +85,57 @@ test("未选中或选中节点不存在时所有元素保持默认状态", () =>
   assert.deepEqual(buildGraphSelectionStates(data, "missing"), {
     a: [], b: [], e1: [],
   });
+});
+
+test("检索按节点名称/ID匹配，并按检索深度高亮层级关系", () => {
+  const data = {
+    nodes: [
+      { id: "a", data: { harnessLabel: "轨迹断点" } },
+      { id: "b", data: { harnessLabel: "一跳节点" } },
+      { id: "c", data: { harnessLabel: "二跳节点" } },
+      { id: "d", data: { harnessLabel: "三跳节点" } },
+    ],
+    edges: [
+      { id: "e1", source: "a", target: "b" },
+      { id: "e2", source: "b", target: "c" },
+      { id: "e3", source: "c", target: "d" },
+    ],
+  };
+  assert.deepEqual(matchGraphSearchNodeIds(data, "轨迹"), ["a"]);
+  assert.deepEqual(buildGraphHighlightStates(data, { searchQuery: "轨迹", searchDepth: 1 }), {
+    a: ["selected"], b: ["neighbor"], c: ["inactive"], d: ["inactive"],
+    e1: ["selected"], e2: ["inactive"], e3: ["inactive"],
+  });
+  assert.deepEqual(buildGraphHighlightStates(data, { searchQuery: "轨迹", searchDepth: 2 }), {
+    a: ["selected"], b: ["neighbor"], c: ["neighbor"], d: ["inactive"],
+    e1: ["selected"], e2: ["selected"], e3: ["inactive"],
+  });
+  assert.deepEqual(buildGraphHighlightStates(data, { searchQuery: "轨迹", searchDepth: 5 }), {
+    a: ["selected"], b: ["neighbor"], c: ["neighbor"], d: ["neighbor"],
+    e1: ["selected"], e2: ["selected"], e3: ["selected"],
+  });
+});
+
+test("检索与选中同时存在时合并高亮", () => {
+  const states = buildGraphHighlightStates({
+    nodes: [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }],
+    edges: [
+      { id: "e1", source: "a", target: "b" },
+      { id: "e2", source: "c", target: "d" },
+    ],
+  }, { selectedNodeId: "c", searchQuery: "a", searchDepth: 1 });
+  assert.deepEqual(states, {
+    a: ["selected"], b: ["neighbor"], c: ["selected"], d: ["neighbor"],
+    e1: ["selected"], e2: ["selected"],
+  });
+});
+
+test("无匹配检索结果时不弱化图谱", () => {
+  const states = buildGraphHighlightStates({
+    nodes: [{ id: "a" }, { id: "b" }],
+    edges: [{ id: "e1", source: "a", target: "b" }],
+  }, { searchQuery: "不存在" });
+  assert.deepEqual(states, { a: [], b: [], e1: [] });
 });
 
 test("关联节点具备独立高亮样式", () => {

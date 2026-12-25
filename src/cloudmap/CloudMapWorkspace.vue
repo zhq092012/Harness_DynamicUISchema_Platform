@@ -73,8 +73,6 @@ const graphPanel = ref<HTMLElement | null>(null);
 const dialog = ref<HTMLDialogElement | null>(null);
 const reader = ref<HTMLElement | null>(null);
 const report = ref<ReportDocument | null>(null);
-/** 方案预览附带的模板下载动作；存在时弹窗下载走此 .doc 拼接，否则走通用 DOCX。 */
-const reportDownload = ref<(() => Promise<void>) | null>(null);
 const exporting = ref(false);
 const exportError = ref("");
 
@@ -215,9 +213,8 @@ async function focusFlowStep(stepId: string, index: number): Promise<void> {
   graphPanel.value?.scrollTo({ left: Math.max(0, (index + 1) * columnWidth - 12), behavior: "smooth" });
 }
 
-function previewSdkDocument(value: ReportDocument, download?: () => Promise<void>): void {
+function previewSdkDocument(value: ReportDocument): void {
   report.value = value;
-  reportDownload.value = download ?? null;
   exportError.value = "";
   dialog.value?.showModal();
   void nextTick(() => { if (reader.value) reader.value.scrollTop = 0; });
@@ -228,17 +225,14 @@ function jumpToSection(id: string): void {
 }
 
 async function exportReport(): Promise<void> {
-  if ((!report.value && !reportDownload.value) || exporting.value) return;
+  if (!report.value || exporting.value) return;
   exporting.value = true;
   exportError.value = "";
   try {
-    if (reportDownload.value) {
-      // 蓝方 / 红方方案：按提供的 Word 模板逐章拼接下载 .doc
-      await reportDownload.value();
-    } else {
-      const { downloadCloudMapDemoDocx } = await import("@/cloudmap/exportCloudMapDemoDocx");
-      await downloadCloudMapDemoDocx(report.value!);
-    }
+    const preview = reader.value?.querySelector<HTMLElement>(".report-renderer");
+    if (!preview) throw new Error("报告预览尚未加载完成，请稍后重试。");
+    const { downloadPreviewDoc } = await import("@/cloudmap/exportPreviewDoc");
+    downloadPreviewDoc(preview, report.value.metadata.title);
   } catch (error) {
     exportError.value = error instanceof Error ? error.message : "文书下载失败";
   } finally {
@@ -248,7 +242,6 @@ async function exportReport(): Promise<void> {
 
 function closeReport(): void {
   report.value = null;
-  reportDownload.value = null;
   exportError.value = "";
 }
 </script>
@@ -329,8 +322,7 @@ function closeReport(): void {
           <div>
             <h2 id="demo-document-title">{{ report.metadata.title }}</h2><small>{{ report.metadata.reportNo }}</small>
           </div>
-          <button type="button" class="demo-primary" :disabled="exporting" @click="exportReport">{{ exporting ? '下载中…' :
-            reportDownload ? '下载 DOC' : '下载 DOCX' }}</button>
+          <button type="button" class="demo-primary" :disabled="exporting" @click="exportReport">{{ exporting ? '下载中…' : '下载 DOC' }}</button>
           <button type="button" @click="dialog?.close()">关闭</button>
         </header>
         <p v-if="exportError" class="demo-export-error" role="alert">{{ exportError }}</p>

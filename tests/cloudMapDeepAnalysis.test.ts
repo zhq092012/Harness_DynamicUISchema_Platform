@@ -181,6 +181,14 @@ test("SDK 章节按第 0–18 章与附录 A–H 拆分成模板同号章节", (
   assert.equal(chapters[2]?.title, "附录 A · 术语");
 });
 
+test("SDK 报告保留 Markdown 表格前后的空行和正文标题", () => {
+  const body = "### 1.1 时间窗口\n\n说明\n\n| 项目 | 状态 |\n| --- | --- |\n| 基准 | 已确认 |\n\n下一节";
+  const document = buildSdkPlanDocument({ kind: "red", plan: `## 第 1 章 · 环境\n${body}`, runId: "markdown" });
+  const block = document.sections[1]!.blocks.at(-1);
+  assert.equal(block?.type, "paragraph");
+  if (block?.type === "paragraph") assert.equal(block.content, body);
+});
+
 test("蓝方方案正文嵌套进现有 27 章模板，并保留模板表格与版本引用", () => {
   const plan = "## 第 0 章 · 总则\n## 第 3 章 · 任务\n蓝方正文\n## 附录 A · 术语\n蓝方术语";
   const document = buildSdkPlanDocument({ kind: "blue", plan, runId: "run-1", anomalyIds: ["AN-DEMO-01"] });
