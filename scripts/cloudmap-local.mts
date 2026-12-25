@@ -165,6 +165,7 @@ Object.assign(process.env, {
   HARNESS_API_HOST: loopback, HARNESS_API_PORT: String(apiPort),
   BUSINESS_LOCAL_LOGIN: "1", BUSINESS_AUTH_REQUIRED: "1", BUSINESS_PUBLIC_ORIGIN: publicOrigin,
   BUSINESS_WORKSPACE_DEMO: "1",
+  VITE_LOGISTICS_DEMO: browserPort === 7110 ? "1" : "0",
   BUSINESS_RUN_DATA_DIR: runDirectory,
   DATA_PROVIDER: "mock", HARNESS_BASE_URL: upstream, DEEP_ANALYSIS_PROXY_TARGET: upstream,
   BUSINESS_SYSTEMS_JSON: JSON.stringify({
