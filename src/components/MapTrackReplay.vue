@@ -6,7 +6,7 @@ import Map2D from "@/components/Map2D.vue";
 import SimulationTimeline from "@/components/SimulationTimeline.vue";
 import { parseMapReplay, replayPoint, replayTracks } from "../../shared/mapReplay";
 
-const props = defineProps<{ input: unknown }>();
+const props = withDefaults(defineProps<{ input: unknown; mapHeight?: number }>(), { mapHeight: 280 });
 const replay = computed(() => parseMapReplay(props.input));
 const segments = computed(() => replay.value.segments ?? []);
 const tracks = computed(() => replayTracks(segments.value));
@@ -84,7 +84,7 @@ onUnmounted(pause);
 <template>
   <p v-if="replay.error" role="alert">{{ replay.error }}</p>
   <section v-else class="map-replay" aria-label="多段轨迹回放">
-    <Map2D ref="map" title="轨迹与区域" :height="280" :center="center" :zoom="10" :min-zoom="0" :max-zoom="16"
+    <Map2D ref="map" title="轨迹与区域" :height="mapHeight" :center="center" :zoom="10" :min-zoom="0" :max-zoom="16"
       :tracks="tracks" :geojson="markers" :regions="regions" :show-regions="!!regions"
       :show-world-boundary="false" :show-world-fill="false" />
     <ul class="map-replay__legend" aria-label="轨迹分段颜色">

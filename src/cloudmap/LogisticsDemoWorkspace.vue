@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { logisticsAnomalies, logisticsStages, logisticsTasks, type LogisticsTask } from "./logisticsDemoData";
 import MapTrackReplay from "@/components/MapTrackReplay.vue";
 import CloudMapSdkMarkdown from "@/cloudmap/CloudMapSdkMarkdown.vue";
@@ -9,6 +9,7 @@ import type { CloudMapHandoffPayload } from "../../shared/cloudmapHandoff";
 defineProps<{ permissions?: string[]; systemLabel?: string; handoff?: CloudMapHandoffPayload | null }>();
 
 type TaskStatus = "waiting" | "running" | "approval" | "done" | "rejected";
+type NodeStatus = "done" | "ready" | "running" | "approval" | "rejected" | "waiting";
 interface TaskResult {
   status: TaskStatus;
   parameter: string;
@@ -38,7 +39,7 @@ const activeId = ref(runs.value[0]?.id ?? "");
 const selectedAnomalies = ref<string[]>([]);
 const selectedTaskId = ref(logisticsTasks[0].id);
 const replayId = ref("");
-const tab = ref<"detail" | "schedule">("detail");
+const centerView = ref<"stages" | "schedule">("stages");
 const parameter = ref("");
 const note = ref("");
 const chosenInputs = ref<string[]>([]);
@@ -69,6 +70,14 @@ const inputCandidates = computed(() => task.value.depends.flatMap(id => {
   return (upstream?.selected ?? []).map(value => ({ id: `${id}:${value}`, label: `${logisticsTasks.find(item => item.id === id)?.name} · ${value}` }));
 }));
 const ready = (item: LogisticsTask) => Boolean(run.value && item.depends.every(id => run.value?.tasks[id]?.status === "done" && run.value.tasks[id].selected.length));
+const statusKey = (item: LogisticsTask): NodeStatus => {
+  const status = run.value?.tasks[item.id]?.status;
+  if (status === "done") return "done";
+  if (status === "running") return "running";
+  if (status === "approval") return "approval";
+  if (status === "rejected") return "rejected";
+  return ready(item) ? "ready" : "waiting";
+};
 const label = (item: LogisticsTask) => {
   const status = run.value?.tasks[item.id]?.status;
   return status === "running" ? "运行中" : status === "approval" ? "待审批" : status === "done" ? "已完成" : status === "rejected" ? "已驳回" : ready(item) ? "可执行" : "未就绪";
@@ -83,6 +92,7 @@ const scheduleNodes = computed(() => logisticsTasks.map(item => ({
   x: item.stage * 170 + 12,
   y: logisticsTasks.filter(entry => entry.stage === item.stage).findIndex(entry => entry.id === item.id) * 74 + 40,
 })));
+const scheduleCanvasWidth = computed(() => logisticsStages.length * 170 + 162);
 const scheduleEdges = computed(() => scheduleNodes.value.flatMap(to => to.task.depends.flatMap(id => {
   const from = scheduleNodes.value.find(node => node.task.id === id);
   if (!from) return [];
@@ -92,6 +102,22 @@ const scheduleEdges = computed(() => scheduleNodes.value.flatMap(to => to.task.d
   const endY = to.y + 28;
   return [{ id: `${id}-${to.task.id}`, path: `M ${startX} ${startY} C ${startX + 35} ${startY}, ${endX - 35} ${endY}, ${endX} ${endY}` }];
 })));
+const scheduleHighlight = computed(() => {
+  const id = selectedTaskId.value;
+  const current = logisticsTasks.find(item => item.id === id);
+  const nodes = new Set<string>([id]);
+  const edges = new Set<string>();
+  for (const upstream of current?.depends ?? []) {
+    nodes.add(upstream);
+    edges.add(`${upstream}-${id}`);
+  }
+  for (const downstream of logisticsTasks) {
+    if (!downstream.depends.includes(id)) continue;
+    nodes.add(downstream.id);
+    edges.add(`${id}-${downstream.id}`);
+  }
+  return { nodes, edges };
+});
 const groups = (stage: number) => {
   const list: { key: string; title: string; tasks: LogisticsTask[] }[] = [];
   for (const item of logisticsTasks.filter(entry => entry.stage === stage)) {
@@ -117,7 +143,7 @@ function newRun() {
   activeId.value = item.id;
   selectedTaskId.value = logisticsTasks[0].id;
 }
-function focus(id: string) { selectedTaskId.value = id; tab.value = "detail"; }
+function focus(id: string) { selectedTaskId.value = id; }
 function invalidateDescendants(target: Run, id: string) {
   const affected = new Set([id]);
   for (const entry of logisticsTasks) {
@@ -178,6 +204,11 @@ async function downloadReport() {
   const { downloadPreviewDoc } = await import("@/cloudmap/exportPreviewDoc");
   downloadPreviewDoc(reportElement.value, "物流配送异常评估报告");
 }
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape" && replayId.value) replayId.value = "";
+}
+onMounted(() => window.addEventListener("keydown", onKeydown));
+onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>
@@ -187,32 +218,54 @@ async function downloadReport() {
   </div>
   <main v-else class="logistics">
     <aside class="setup">
-      <h2>物流配送异常演示</h2>
-      <button @click="showOriginalDemo = true">打开原演示</button>
-      <p>选择需要分析的轨迹异常</p>
-      <label v-for="item in logisticsAnomalies" :key="item.id" class="anomaly">
-        <input v-model="selectedAnomalies" type="checkbox" :value="item.id">
-        <span><strong>{{ item.name }}</strong><small>{{ item.time }} · {{ item.order }}<br>{{ item.detail }}</small><button type="button" @click.prevent="replayId = item.id">查看轨迹</button></span>
-      </label>
-      <button :disabled="!selectedAnomalies.length" @click="newRun">新建分析</button>
-      <label class="history">历史运行
-        <select v-model="activeId"><option value="">请选择</option><option v-for="item in runs" :key="item.id" :value="item.id">{{ item.created }} · {{ item.anomalies.length }} 条异常</option></select>
-      </label>
-      <p v-if="run">本次分析 {{ run.anomalies.join('、') }}</p>
-      <p class="hint">本地 Mock 演示 · 本浏览器标签页内保存</p>
+      <div class="setup__head">
+        <h2>物流配送异常演示</h2>
+        <button @click="showOriginalDemo = true">打开原演示</button>
+        <p>选择需要分析的轨迹异常</p>
+      </div>
+      <div class="setup__list">
+        <label v-for="item in logisticsAnomalies" :key="item.id" class="anomaly" :class="{ 'anomaly--selected': selectedAnomalies.includes(item.id) }">
+          <input v-model="selectedAnomalies" type="checkbox" :value="item.id">
+          <span><strong>{{ item.name }}</strong><small>{{ item.time }} · {{ item.order }}<br>{{ item.detail }}</small><button type="button" class="anomaly__replay" @click.prevent="replayId = item.id">查看轨迹</button></span>
+        </label>
+      </div>
+      <div class="setup__footer">
+        <button class="setup__create" :disabled="!selectedAnomalies.length" @click="newRun">新建分析</button>
+        <label class="history">历史运行
+          <select v-model="activeId"><option value="">请选择</option><option v-for="item in runs" :key="item.id" :value="item.id">{{ item.created }} · {{ item.anomalies.length }} 条异常</option></select>
+        </label>
+        <p v-if="run">本次分析 {{ run.anomalies.join('、') }}</p>
+        <p class="hint">本地 Mock 演示 · 本浏览器标签页内保存</p>
+      </div>
     </aside>
     <section class="main-panel">
-      <h2>阶段任务</h2>
-      <p v-if="!run" class="hint">选择异常并新建分析后，选择可执行任务开始。</p>
-      <div class="stages">
+      <div class="main-panel__head">
+        <div>
+          <h2>{{ centerView === 'stages' ? '阶段任务' : 'Agent 调度' }}</h2>
+          <p v-if="!run && centerView === 'stages'" class="hint">选择异常并新建分析后，选择可执行任务开始。</p>
+        </div>
+        <button type="button" class="view-toggle" @click="centerView = centerView === 'stages' ? 'schedule' : 'stages'">
+          {{ centerView === 'stages' ? 'Agent 调度' : '阶段流程' }}
+        </button>
+      </div>
+      <template v-if="centerView === 'schedule'">
+        <div class="schedule-scroll" aria-label="Agent 调度流程图">
+          <div class="schedule-canvas" :style="{ width: `${scheduleCanvasWidth}px` }">
+            <svg class="schedule-lines" :width="scheduleCanvasWidth" height="430" aria-hidden="true"><defs><marker id="logistics-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#789" /></marker><marker id="logistics-arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#3b82f6" /></marker></defs><path v-for="edge in scheduleEdges" :key="edge.id" :class="['schedule-edge', { 'schedule-edge--highlight': scheduleHighlight.edges.has(edge.id), 'schedule-edge--dim': !scheduleHighlight.edges.has(edge.id) }]" :d="edge.path" :marker-end="scheduleHighlight.edges.has(edge.id) ? 'url(#logistics-arrow-active)' : 'url(#logistics-arrow)'" /></svg>
+            <strong v-for="(stage, index) in logisticsStages" :key="stage" class="schedule-heading" :style="{ left: `${index * 170 + 12}px` }">{{ stage }}</strong>
+            <button v-for="node in scheduleNodes" :key="node.task.id" class="schedule-node" :class="[`status-${statusKey(node.task)}`, { 'schedule-node--active': node.task.id === selectedTaskId, 'schedule-node--related': scheduleHighlight.nodes.has(node.task.id) && node.task.id !== selectedTaskId, 'schedule-node--dim': !scheduleHighlight.nodes.has(node.task.id) }]" :style="{ left: `${node.x}px`, top: `${node.y}px` }" @click="focus(node.task.id)"><span class="node-name">{{ node.task.name }}</span><small class="status-tag"><i class="status-dot" aria-hidden="true" />{{ label(node.task) }}</small></button>
+          </div>
+        </div>
+      </template>
+      <div v-else class="stages">
         <section v-for="(stage, index) in logisticsStages" :key="stage" class="stage">
           <h3 :class="{ current: currentStage === index && run }">{{ stage }} <span v-if="index < 6">→</span></h3>
           <div v-for="(group, groupIndex) in groups(index)" :key="group.key">
             <div v-if="groupIndex" class="arrow">↓</div>
             <div :class="{ parallel: group.title }">
               <small v-if="group.title">{{ group.title }} · 可并行</small>
-              <button v-for="item in group.tasks" :key="item.id" class="node" :class="{ active: selectedTaskId === item.id }" @click="focus(item.id)">
-                {{ item.name }}<small>{{ label(item) }}</small>
+              <button v-for="item in group.tasks" :key="item.id" class="node" :class="[{ active: selectedTaskId === item.id }, `status-${statusKey(item)}`]" @click="focus(item.id)">
+                <span class="node-name">{{ item.name }}</span><small class="status-tag"><i class="status-dot" aria-hidden="true" />{{ label(item) }}</small>
               </button>
             </div>
           </div>
@@ -220,21 +273,10 @@ async function downloadReport() {
       </div>
     </section>
     <aside class="inspector">
-      <div v-if="replay" class="replay"><button @click="replayId = ''">关闭轨迹</button><h3>{{ replay.name }}</h3><MapTrackReplay :key="replay.id" :input="replay.mapReplay" /></div>
-      <div class="tabs"><button :class="{ active: tab === 'detail' }" @click="tab = 'detail'">节点详情</button><button :class="{ active: tab === 'schedule' }" @click="tab = 'schedule'">Agent 调度</button></div>
-      <template v-if="tab === 'schedule'">
-        <h3>全阶段调度关系</h3>
-        <div class="schedule-scroll" aria-label="Agent 调度流程图">
-          <div class="schedule-canvas">
-            <svg class="schedule-lines" width="1200" height="430" aria-hidden="true"><defs><marker id="logistics-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#789" /></marker></defs><path v-for="edge in scheduleEdges" :key="edge.id" :d="edge.path" fill="none" stroke="#789" stroke-width="1.2" marker-end="url(#logistics-arrow)" /></svg>
-            <strong v-for="(stage, index) in logisticsStages" :key="stage" class="schedule-heading" :style="{ left: `${index * 170 + 12}px` }">{{ stage }}</strong>
-            <button v-for="node in scheduleNodes" :key="node.task.id" class="schedule-node" :class="{ running: run?.tasks[node.task.id]?.status === 'running' }" :style="{ left: `${node.x}px`, top: `${node.y}px` }" @click="focus(node.task.id)">{{ node.task.name }}<small>{{ label(node.task) }}</small></button>
-          </div>
-        </div>
-      </template>
-      <template v-else>
-        <h3>{{ logisticsStages[task.stage] }} · {{ task.name }}</h3>
-        <p>Mock Agent · {{ label(task) }}</p>
+      <div class="inspector__head"><h2>节点详情</h2></div>
+      <div class="detail-scroll">
+        <h3 class="inspector__title">{{ logisticsStages[task.stage] }} · {{ task.name }}</h3>
+        <p>Mock Agent · <span class="status-tag" :class="`status-tag--${statusKey(task)}`"><i class="status-dot" aria-hidden="true" />{{ label(task) }}</span></p>
         <p v-if="!run" class="hint">请先新建分析。</p>
         <template v-else>
           <p v-if="!ready(task)" class="hint">等待依赖任务完成并通过审批。</p>
@@ -262,23 +304,72 @@ async function downloadReport() {
           <p v-if="error" role="alert" class="error">{{ error }}</p>
           <details v-if="result?.history.length"><summary>执行记录</summary><p v-for="history in result.history" :key="history.revision">版本 {{ history.revision }} · {{ history.parameter }} · {{ history.note || '无说明' }}<br>{{ history.decision || '无审批记录' }}</p></details>
         </template>
-      </template>
+      </div>
     </aside>
   </main>
+  <Teleport to="body">
+    <div v-if="replay" class="replay-mask" @click.self="replayId = ''">
+      <div class="replay-dialog" role="dialog" aria-modal="true" :aria-label="`轨迹回放 - ${replay.name}`">
+        <header class="replay-dialog__head">
+          <h3>{{ replay.name }}</h3>
+          <button type="button" @click="replayId = ''">关闭轨迹</button>
+        </header>
+        <MapTrackReplay :key="replay.id" :input="replay.mapReplay" :map-height="360" />
+      </div>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
-.logistics { display:grid; grid-template-columns:260px minmax(0,1fr) 340px; gap:10px; min-height:calc(100vh - 85px); padding:10px; color:var(--color-text-primary); }
-.setup,.main-panel,.inspector { background:var(--color-surface); border:1px solid var(--color-border); border-radius:6px; padding:12px; min-width:0; }
-.setup,.inspector { overflow:auto; max-height:calc(100vh - 100px); }
+.original-demo { display:flex; flex-direction:column; flex:1; min-height:0; gap:8px; }
+.logistics { display:grid; grid-template-columns:260px minmax(0,1fr) 340px; gap:10px; flex:1; min-height:0; padding:10px; color:var(--color-text-primary); box-sizing:border-box; }
+.setup,.main-panel,.inspector { background:var(--color-surface); border:1px solid var(--color-border); border-radius:6px; padding:12px; min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden; box-sizing:border-box; }
+.setup__head,.main-panel__head,.inspector__head,.inspector__title { flex-shrink:0; }
+.setup__head { padding-bottom:10px; margin-bottom:10px; border-bottom:1px solid var(--color-border); }
+.setup__head p,.main-panel__head p { margin:6px 0 0; }
+.main-panel__head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding-bottom:10px; margin-bottom:10px; border-bottom:1px solid var(--color-border); }
+.main-panel__head h2 { margin-bottom:0; }
+.view-toggle { flex-shrink:0; padding:3px 10px; font-size:11px; line-height:16px; border-color:var(--color-primary); color:var(--color-primary); }
+.inspector__head { border-bottom:1px solid var(--color-border); padding-bottom:10px; margin-bottom:12px; }
+.inspector__head h2 { margin:0; }
+.setup__list { flex:1; min-height:0; overflow:auto; padding:4px 2px 0 0; }
+.setup__footer { flex-shrink:0; border-top:1px solid var(--color-border); padding-top:10px; }
+.setup__footer .setup__create { width:100%; }
+.setup__footer .history { margin:10px 0; }
+.setup__footer p { margin:6px 0 0; }
 h2 { font-size:16px; margin:0 0 12px; } h3 { font-size:14px; } h4 { margin:16px 0 8px; } p,small { font-size:12px; }
 button,select,textarea { background:var(--color-surface-muted); color:inherit; border:1px solid var(--color-border-strong); border-radius:4px; padding:7px; }
 button { cursor:pointer; } button:disabled { opacity:.45; cursor:not-allowed; } input { accent-color:#3b82f6; }
-.anomaly,.choice { display:flex; align-items:flex-start; gap:7px; margin:8px 0; font-size:12px; } .anomaly { border:1px solid var(--color-border); padding:8px; border-radius:4px; } .anomaly small,.schedule-task small { display:block; margin-top:5px; color:var(--color-text-secondary); }
+.anomaly,.choice { display:flex; align-items:flex-start; gap:7px; margin:8px 0; font-size:12px; } .anomaly { border:1px solid var(--color-border); padding:8px; border-radius:4px; transition:background .15s, border-color .15s; } .anomaly--selected { background:var(--color-info-surface); border-color:var(--color-primary); } .anomaly small,.schedule-task small { display:block; margin-top:5px; color:var(--color-text-secondary); }
+.anomaly__replay { display:inline-block; margin-top:8px; padding:2px 9px; font-size:11px; line-height:16px; }
 .history,.field { display:block; margin:12px 0; font-size:12px; } .history select,.field select,.field textarea { display:block; width:100%; box-sizing:border-box; margin-top:5px; }
-.hint { color:var(--color-text-secondary); } .error { color:#f66; } .stages { display:flex; overflow:auto; min-height:70vh; } .stage { flex:0 0 190px; padding:0 10px; border-right:1px dashed var(--color-border-strong); } .stage h3 { min-height:30px; } .stage h3 span { float:right; } .current { color:#3b82f6; }
-.parallel { border:1px solid var(--color-border-strong); border-radius:6px; padding:6px; } .parallel>small { color:var(--color-text-secondary); } .node,.schedule-task { display:block; width:100%; text-align:left; margin:6px 0; } .node small { display:block; color:var(--color-text-secondary); } .node.active,.tabs .active { border-color:#3b82f6; } .arrow { text-align:center; color:var(--color-text-secondary); }
-.tabs,.actions { display:flex; gap:6px; } .tabs button { flex:1; } .schedule-stage { border-bottom:1px solid var(--color-border); padding-bottom:8px; } details { margin-top:16px; font-size:12px; }
-.schedule-scroll { overflow:auto; } .schedule-canvas { position:relative; width:1200px; height:430px; } .schedule-lines { position:absolute; inset:0; pointer-events:none; } .schedule-heading { position:absolute; top:5px; font-size:12px; } .schedule-node { position:absolute; width:130px; height:56px; text-align:left; font-size:11px; } .schedule-node small { display:block; } .schedule-node.running { border-color:#3b82f6; background:#1e3a5f; }
-@media(max-width:1000px) { .logistics { grid-template-columns:200px minmax(0,1fr); } .inspector { grid-column:1 / -1; max-height:none; } }
+.hint { color:var(--color-text-secondary); } .error { color:#f66; }
+.stages { display:flex; flex:1; min-height:0; overflow:auto; align-items:stretch; }
+.stage { flex:0 0 190px; padding:0 10px; border-right:1px dashed var(--color-border-strong); box-sizing:border-box; } .stage h3 { min-height:30px; } .stage h3 span { float:right; } .current { color:#3b82f6; }
+.parallel { border:1px solid var(--color-border-strong); border-radius:6px; padding:6px; } .parallel>small { color:var(--color-text-secondary); } .node,.schedule-task { display:block; width:100%; text-align:left; margin:6px 0; } .node { display:flex; align-items:center; gap:6px; padding:5px 7px; } .node.active { border-color:#3b82f6; } .node-name { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .arrow { text-align:center; color:var(--color-text-secondary); }
+.actions { display:flex; gap:6px; } .inspector__title { margin:0 0 8px; }
+.schedule-scroll,.detail-scroll { flex:1; min-height:0; overflow:auto; }
+.schedule-canvas { position:relative; height:100%; min-height:430px; } .schedule-lines { position:absolute; inset:0; pointer-events:none; } .schedule-edge { fill:none; stroke:#789; stroke-width:1.2; } .schedule-edge--highlight { stroke:var(--color-primary); stroke-width:2.4; } .schedule-edge--dim { opacity:.18; } .schedule-heading { position:absolute; top:5px; font-size:12px; } .schedule-node { position:absolute; display:flex; align-items:center; gap:6px; width:130px; height:56px; text-align:left; font-size:10.5px; padding:5px 7px; box-sizing:border-box; transition:opacity .15s, border-color .15s, box-shadow .15s; } .schedule-node.status-running { border-color:#3b82f6; background:#1e3a5f; } .schedule-node--active { border-color:var(--color-primary); box-shadow:0 0 0 2px color-mix(in srgb, var(--color-primary) 30%, transparent); } .schedule-node--related { border-color:var(--color-primary); } .schedule-node--dim { opacity:.28; }
+.status-tag { display:inline-flex; align-items:center; gap:5px; margin:0; padding:1px 7px; border-radius:999px; font-size:11px; line-height:16px; font-weight:500; white-space:nowrap; border:1px solid transparent; }
+.status-dot { width:6px; height:6px; border-radius:50%; flex-shrink:0; background:var(--color-text-muted); }
+.status-done .status-tag,.status-tag--done { color:var(--color-success); background:var(--color-success-surface); border-color:var(--color-success); }
+.status-ready .status-tag,.status-tag--ready { color:var(--color-primary); background:var(--color-info-surface); border-color:var(--color-primary); }
+.status-running .status-tag,.status-tag--running { color:var(--color-info); background:var(--color-info-surface); border-color:var(--color-info); }
+.status-approval .status-tag,.status-tag--approval { color:var(--color-warning); background:var(--color-warning-surface); border-color:var(--color-warning); }
+.status-rejected .status-tag,.status-tag--rejected { color:var(--color-danger); background:var(--color-danger-surface); border-color:var(--color-danger); }
+.status-waiting .status-tag,.status-tag--waiting { color:var(--color-text-muted); background:var(--color-surface-muted); border-color:var(--color-border); }
+.status-done .status-dot,.status-tag--done .status-dot { background:var(--color-success); }
+.status-ready .status-dot,.status-tag--ready .status-dot { background:var(--color-primary); }
+.status-running .status-dot,.status-tag--running .status-dot { background:var(--color-info); }
+.status-approval .status-dot,.status-tag--approval .status-dot { background:var(--color-warning); }
+.status-rejected .status-dot,.status-tag--rejected .status-dot { background:var(--color-danger); }
+.status-waiting .status-dot,.status-tag--waiting .status-dot { background:var(--color-text-muted); }
+.node .status-tag,.schedule-node .status-tag { flex:0 0 52px; width:52px; box-sizing:border-box; justify-content:center; font-size:9px; line-height:14px; padding:0 3px; gap:3px; }
+.status-dot { width:5px; height:5px; }
+details { margin-top:16px; font-size:12px; }
+.replay-mask { position:fixed; inset:0; z-index:2000; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(2,6,23,.72); box-sizing:border-box; }
+.replay-dialog { width:min(1100px,94vw); max-height:94vh; overflow:auto; background:var(--color-surface); color:var(--color-text-primary); border:1px solid var(--color-border-strong); border-radius:10px; padding:16px; box-shadow:0 24px 64px rgba(0,0,0,.45); box-sizing:border-box; }
+.replay-dialog__head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.replay-dialog__head h3 { margin:0; font-size:16px; }
+@media(max-width:1000px) { .logistics { grid-template-columns:200px minmax(0,1fr); grid-template-rows:minmax(0,1fr) minmax(260px,45vh); } .inspector { grid-column:1 / -1; } }
 </style>
