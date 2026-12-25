@@ -11,13 +11,9 @@ import {
 } from "../src/agent/harnessResponseDiagnostics.js";
 import { readHarnessDiagnostics } from "../src/agent/extractUiSchemaText.js";
 import { parseGenerationMode, resolvePreferBusinessReport } from "../shared/agent/generationMode.ts";
-import {
-  buildAgentMcpGoalContext,
-  mergeGoalWithAgentMcpContext,
-} from "./agentMcpGoalContext.ts";
-import { resolveAgentMcpMode } from "./agentMcpMode.ts";
+import { hasRegistryBindings, wantsInlineSchemaData } from "../shared/agent/inlineSchemaData.ts";
+import { parseUiSchemaStructure } from "../src/schema/uiSchema.ts";
 import { composeHarnessGoal } from "./composeAgentGoal.js";
-import { resolveActiveDataProviderKind } from "./providers/providerConfig.ts";
 import {
   asRecord,
   chatTimeoutMs,
@@ -300,44 +296,21 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     await handleCloudMapChat(res, baseUrl.base, conversationId, messageText, body as AgentChatBody & { selectedContext?: unknown });
     return;
   }
-  let agentMcpMode;
-  try {
-    agentMcpMode = resolveAgentMcpMode();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    res.status(503).json({
-      conversationId,
-      error: message,
-      currentSchemaForwarded: false,
-    });
-    return;
-  }
-  const runtimeDataProvider = resolveActiveDataProviderKind();
+  const inlineData = generationMode !== "assistant-chat" && wantsInlineSchemaData(messageText);
 
   const preferBusinessReport = resolvePreferBusinessReport({
     generationMode,
     message: messageText,
   });
-  const baseGoal = composeHarnessGoal(messageText, body.currentSchema, {
-    generationMode,
-    agentMcpMode,
-  });
-  const mcpContext = await buildAgentMcpGoalContext(agentMcpMode);
-  const goal = mergeGoalWithAgentMcpContext(baseGoal, mcpContext);
+  const goal = composeHarnessGoal(messageText, body.currentSchema, { generationMode });
   const schemaEmbedded = goal !== body.message.trim();
   const reportGoalHints = goal.includes("get_business_report_definition");
 
   const chatUrl = `${baseUrl.base}/api/conversations/${encodeURIComponent(conversationId)}/chat`;
   console.log(
-    `[agent-proxy] chat conversation=${conversationId} agentMcpMode=${agentMcpMode} runtimeDataProvider=${runtimeDataProvider} localAgentMcpPrefetch=${mcpContext.localAgentMcpPrefetchSucceeded} catalogOrigin=${mcpContext.catalogOrigin ?? "-"} generationMode=${generationMode ?? "-"} preferReport=${preferBusinessReport} reportGoalHints=${reportGoalHints} currentSchemaEmbeddedInGoal=${schemaEmbedded} goalLength=${goal.length}${mcpContext.prefetchError ? ` prefetchError=${mcpContext.prefetchError.slice(0, 120)}` : ""}`,
+    `[agent-proxy] chat conversation=${conversationId} generationMode=${generationMode ?? "-"} preferReport=${preferBusinessReport} reportGoalHints=${reportGoalHints} currentSchemaEmbeddedInGoal=${schemaEmbedded} goalLength=${goal.length}`,
   );
 
-  const agentMcpDiagnostics = {
-    agentMcpMode,
-    runtimeDataProvider,
-    localAgentMcpPrefetch: mcpContext.localAgentMcpPrefetchSucceeded,
-    catalogOrigin: mcpContext.catalogOrigin,
-  };
 
   // 发送聊天请求
   const fetched = await fetchHarness(chatUrl, {
@@ -367,7 +340,6 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
       error: readUpstreamError(parsed.body) ?? `Harness HTTP ${fetched.response.status}`,
       metadata: readHarnessDiagnostics(parsed.body),
       currentSchemaForwarded: false,
-      ...agentMcpDiagnostics,
     });
     return;
   }
@@ -416,7 +388,6 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
       businessReportToolInTrace: calledBusinessReportTool,
       traceTools,
       harnessToolCalls: traceTools,
-      ...agentMcpDiagnostics,
     });
     return;
   }
@@ -443,12 +414,17 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
       metadata: resolved.metadata,
       currentSchemaForwarded: schemaEmbedded,
       harnessToolCalls: traceTools,
-      ...agentMcpDiagnostics,
     });
     return;
   }
 
   if (resolved.artifactType === "business-report" && resolved.reportDocument) {
+    const components = resolved.reportDocument.sections.flatMap(section => section.blocks.flatMap(block =>
+      block.type === "component" ? [block.component] : []));
+    if (inlineData && hasRegistryBindings(components)) {
+      res.status(422).json({ conversationId, error: "内嵌数据报告仍引用了外部数据源，请在 props 提供已有数据。" });
+      return;
+    }
     res.status(200).json({
       conversationId,
       success: true,
@@ -462,12 +438,19 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
       metadata: resolved.metadata,
       currentSchemaForwarded: schemaEmbedded,
       harnessToolCalls: traceTools,
-      ...agentMcpDiagnostics,
     });
     return;
   }
 
   if (resolved.artifactType === "ui-schema" && resolved.uiSchemaText) {
+    if (inlineData) {
+      const parsedSchema = parseUiSchemaStructure(resolved.uiSchemaText);
+      if (!parsedSchema.success || hasRegistryBindings(parsedSchema.data.components)) {
+        const error = parsedSchema.success ? "内嵌数据页面仍引用了外部数据源，请在 props 提供已有数据。" : parsedSchema.errors.join("；");
+        res.status(422).json({ conversationId, error });
+        return;
+      }
+    }
     let uiSchema: Record<string, unknown>;
     try {
       uiSchema = JSON.parse(resolved.uiSchemaText) as Record<string, unknown>;
@@ -476,7 +459,6 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
         conversationId,
         error: "UI Schema JSON 解析失败",
         currentSchemaForwarded: schemaEmbedded,
-        ...agentMcpDiagnostics,
       });
       return;
     }
@@ -496,7 +478,6 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
       metadata: resolved.metadata,
       currentSchemaForwarded: schemaEmbedded,
       harnessToolCalls: traceTools,
-      ...agentMcpDiagnostics,
     });
     return;
   }
@@ -505,7 +486,6 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     conversationId,
     error: "产物解析成功但缺少可返回内容",
     currentSchemaForwarded: schemaEmbedded,
-    ...agentMcpDiagnostics,
   });
 }
 

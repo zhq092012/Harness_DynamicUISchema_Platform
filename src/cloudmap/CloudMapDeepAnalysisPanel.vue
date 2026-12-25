@@ -210,6 +210,8 @@ function focusStep(stepId: string): void {
       <button v-if="!permissions || permissions.includes('execute')" type="button" class="da-btn"
         :disabled="!view.autoRunning && !busy" @click="stop">请求停止</button>
       <button type="button" class="da-btn" :disabled="!runId" @click="refresh">刷新状态</button>
+      <button v-if="allStepsDone && hasDeliverables" type="button" class="da-btn da-btn--primary"
+        @click="previewPlan('blue')">查看详细报告</button>
     </div>
 
     <div class="da-steps" role="list" aria-label="步骤执行状态">
@@ -264,6 +266,7 @@ function focusStep(stepId: string): void {
     <template v-else>
     <section v-if="hasDeliverables" class="da-deliverables">
       <h4>最终产出 · 点击预览查看并下载</h4>
+      <p class="da-muted">预览采用 ReportDocument 报告模板，支持目录跳转与 DOCX 导出。</p>
       <div v-for="item in [
         ['blue_plan', '蓝方方案', 'blue'],
         ['red_plan', '红方方案', 'red'],

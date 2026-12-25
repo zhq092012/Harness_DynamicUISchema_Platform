@@ -1,7 +1,7 @@
 import cors from "cors";
 import express, { type Request, type Response } from "express";
 import { loadLocalEnv } from "./loadEnv.js";
-import { loadProviderRuntimeConfig } from "./providers/providerConfig.js";
+import { resolveDataProviderKind } from "./providers/providerConfig.js";
 import { registerAgentProxy } from "./agentProxy.js";
 import { registerHarnessSessionsProxy } from "./harnessSessionsProxy.js";
 import { registerDataRoutes } from "./registerDataRoutes.js";
@@ -21,6 +21,7 @@ import { registerBusinessRuns } from "./businessRuns.js";
 import { registerCloudMapHandoffRoutes } from "./cloudmapHandoff.js";
 
 loadLocalEnv();
+const dataProvider = resolveDataProviderKind();
 
 /** API 监听端口（可用环境变量 HARNESS_API_PORT 覆盖） */
 const PORT = Number(process.env.HARNESS_API_PORT ?? 3001);
@@ -92,7 +93,7 @@ app.get("/api/harness/data-sources", (_req: Request, res: Response) => {
   res.type("application/json").status(200).json(dataSourceManifest);
 });
 
-/** Agent 用 DataSource 契约（含禁止别名与推荐 bindings；MCP 未接时与 GET /api/data/catalog 静态回退一致） */
+/** Agent 使用的本地 Mock 数据源契约。 */
 app.get("/api/harness/data-source-catalog", (_req: Request, res: Response) => {
   res.type("application/json").status(200).json(buildStaticDataSourceCatalog(dataSourceManifest.sources));
 });
@@ -160,7 +161,6 @@ app.use((req: Request, res: Response) => {
       "GET /api/data/status",
       "GET /api/data/registry",
       "POST /api/data/refresh",
-      "GET /api/data/tools",
       "GET /api/data/catalog",
       "GET /api/harness/data-sources",
       "GET /api/harness/data-source-catalog",
@@ -198,20 +198,7 @@ app.listen(PORT, HOST, () => {
   console.log(
     `[server] DataSource ids: ${dataSourceManifest.sources.map((s) => s.id).join(", ")}`,
   );
-  console.log(
-    `[server] Business data: DATA_PROVIDER=${process.env.DATA_PROVIDER?.trim() || "mcp (default)"}`,
-  );
-  try {
-    const mcp = loadProviderRuntimeConfig().mcp;
-    const httpHint =
-      mcp.transport === "streamable-http"
-        ? ` url=${mcp.http.url || "(missing)"} auth=${mcp.http.headers?.Authorization ? "yes" : "no"}`
-        : ` command=${mcp.stdio.command}`;
-    console.log(`[server] MCP transport: ${mcp.transport}${httpHint}`);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(`[server] MCP config error: ${message}`);
-  }
+  console.log(`[server] Business data: DATA_PROVIDER=${dataProvider}`);
   console.log(`[server] Local: http://127.0.0.1:${PORT}/api/harness/data-sources`);
   console.log(`[server] Agent proxy: POST /api/harness/agent/chat`);
   console.log(`[server] Sessions: GET /api/harness/sessions`);

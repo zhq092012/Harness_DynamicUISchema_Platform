@@ -1,5 +1,6 @@
 import type { FeatureCollection } from "geojson";
 import type { LineLayerSpecification, Map } from "maplibre-gl";
+import { parseMapReplay, replayTracks } from "../../shared/mapReplay.ts";
 import {
   BUSINESS_POINT_LAYER_ID,
   businessFeatureSelectedExpression,
@@ -55,7 +56,24 @@ export function normalizeBusinessTrackGeoJson(input: unknown): FeatureCollection
     (input as FeatureCollection).type === "FeatureCollection" &&
     Array.isArray((input as FeatureCollection).features)
   ) {
-    return input as FeatureCollection;
+    const collection = input as FeatureCollection;
+    if (!collection.features.some(feature => feature.geometry?.type === "MultiLineString")) return collection;
+    return { ...collection, features: collection.features.flatMap(feature => {
+      if (feature.geometry?.type !== "MultiLineString") return [feature];
+      const parsed = parseMapReplay({ mode: "geojson", geojson: feature.geometry });
+      if (!parsed.segments) return [];
+      return replayTracks([...parsed.segments]).features.map(line => ({
+        ...line, id: undefined, properties: {
+          ...feature.properties,
+          id: feature.properties?.id ?? feature.id,
+          segmentColor: feature.properties?.segmentColor ?? line.properties?.segmentColor,
+        },
+      }));
+    }) };
+  }
+  if (input) {
+    const parsed = parseMapReplay({ mode: "geojson", geojson: input });
+    if (parsed.segments) return replayTracks([...parsed.segments]);
   }
   return EMPTY_TRACK_COLLECTION;
 }
@@ -93,7 +111,7 @@ export function fingerprintTrackCollection(collection: FeatureCollection): strin
       geom && geom.type === "LineString"
         ? flattenLineCoordinates(geom.coordinates)
         : "";
-    parts.push(`${id}|${kind}|${name}|${coord}`);
+    parts.push(`${id}|${kind}|${name}|${feature.properties?.segmentColor ?? ""}|${coord}`);
   }
   return `${collection.features.length}:${parts.join(";")}`;
 }
@@ -111,7 +129,7 @@ function buildTrackLinePaint(
 ): NonNullable<LineLayerSpecification["paint"]> {
   const selected = businessFeatureSelectedExpression(selectedFeatureId);
   return {
-    "line-color": ["case", selected, "#f59e0b", "rgba(59, 130, 246, 0.55)"],
+    "line-color": ["case", selected, "#f59e0b", ["to-color", ["get", "segmentColor"], "rgba(59, 130, 246, 0.55)"]],
     "line-width": ["case", selected, 4, 2],
     "line-opacity": 1,
   } as unknown as NonNullable<LineLayerSpecification["paint"]>;

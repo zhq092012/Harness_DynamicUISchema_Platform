@@ -27,6 +27,7 @@
     "shared/**/*.ts",
     "server/**/*.ts",
     "scripts/**/*.mts",
+    "scripts/**/*.ts",
     "vite.config.ts"
   ]
 }

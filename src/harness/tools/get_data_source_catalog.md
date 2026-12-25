@@ -1,4 +1,4 @@
-# DataSource 契约工具（MCP / Demo HTTP）
+# 本地 Mock DataSource 契约（HTTP）
 
 ## 工具基本信息
 
@@ -35,10 +35,9 @@
 | 最大输出     | `8000` 字符                                               |
 | 响应取值路径 | `catalog`（若需整包含 `catalogOrigin` 则留空）             |
 
-- `DATA_PROVIDER=mcp` 且 MCP 可用时：响应 `catalogOrigin: "mcp"`，body 来自 harness-mcp-server Tool。
 - `DATA_PROVIDER=mock` 时：响应 `catalogOrigin: "demo-static"`，与下述 B 契约对齐。
 
-### B. Demo 内置静态契约（不依赖 MCP）
+### B. Demo 内置静态契约
 
 | 字段         | 值                                                                      |
 | ------------ | ----------------------------------------------------------------------- |

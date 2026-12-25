@@ -1,7 +1,7 @@
 /**
  * GraphView G6 服务
  */
-import type { GraphData, EdgeData, NodeData } from "@antv/g6";
+import type { GraphData, EdgeData, ID, NodeData } from "@antv/g6";
 import {
   buildG6LayoutOptions,
   resolveGraphNodeFill,
@@ -128,6 +128,55 @@ export function toG6GraphData(
 }
 
 /**
+ * 计算选中节点时的元素状态映射：选中节点、直接关联节点与关联边高亮，其余弱化。
+ *
+ * @param data - G6 图数据
+ * @param selectedNodeId - 选中节点 id 或 null
+ */
+export function buildGraphSelectionStates(
+  data: GraphData,
+  selectedNodeId: string | null,
+): Record<ID, string[]> {
+  const stateMap: Record<ID, string[]> = {};
+  for (const node of data.nodes ?? []) {
+    if (node.id) stateMap[node.id] = [];
+  }
+  for (const edge of data.edges ?? []) {
+    if (edge.id) stateMap[edge.id] = [];
+  }
+
+  if (!selectedNodeId || !Object.hasOwn(stateMap, selectedNodeId)) {
+    return stateMap;
+  }
+
+  const neighborIds = new Set<string>();
+  for (const edge of data.edges ?? []) {
+    if (!edge.id) continue;
+    const source = String(edge.source ?? "");
+    const target = String(edge.target ?? "");
+    if (source === selectedNodeId || target === selectedNodeId) {
+      stateMap[edge.id] = ["selected"];
+      const other = source === selectedNodeId ? target : source;
+      if (other) neighborIds.add(other);
+    } else {
+      stateMap[edge.id] = ["inactive"];
+    }
+  }
+
+  for (const node of data.nodes ?? []) {
+    if (!node.id) continue;
+    if (node.id === selectedNodeId) {
+      stateMap[node.id] = ["selected"];
+    } else if (neighborIds.has(node.id)) {
+      stateMap[node.id] = ["neighbor"];
+    } else {
+      stateMap[node.id] = ["inactive"];
+    }
+  }
+  return stateMap;
+}
+
+/**
  * 构建 G6 Graph 初始化选项中的 node/edge 状态样式。
  */
 export function graphViewG6ElementOptions(): {
@@ -147,6 +196,16 @@ export function graphViewG6ElementOptions(): {
           haloStrokeOpacity: 0.15,
           labelFontSize: theme.nodeLabelFontSize,
           labelFontWeight: 600,
+        },
+        neighbor: {
+          stroke: theme.selectedStroke,
+          lineWidth: theme.selectedLineWidth,
+          halo: true,
+          haloStroke: theme.selectedStroke,
+          haloLineWidth: 6,
+          haloStrokeOpacity: 0.08,
+          labelFontSize: theme.nodeLabelFontSize,
+          labelFontWeight: 500,
         },
         inactive: {
           fillOpacity: theme.inactiveNodeOpacity,

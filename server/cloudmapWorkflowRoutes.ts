@@ -1,14 +1,11 @@
 /**
  * 云图 Workflow HTTP。
- * 浏览器只访问这些路由。MCP 调用留在 WorkflowService。
+ * 提供旧版工作流记录的读取与选择。
  */
 import type { Express, Response } from "express";
 import { WorkflowRuleError, WorkflowService } from "./cloudmap/workflowService.ts";
 import { FileWorkflowRepository, defaultWorkflowStorePath } from "./cloudmap/workflowRepository.ts";
 import type { WorkflowStage } from "./cloudmap/workflowModel.ts";
-import { getDefaultMcpSession, withTimeout } from "./providers/mcp/mcpClientSession.ts";
-import { extractJsonPayloadFromMcpResult } from "./providers/mcp/parseMcpToolResult.ts";
-import { loadProviderRuntimeConfig } from "./providers/providerConfig.ts";
 
 const STAGES = new Set<WorkflowStage>(["INTENT_ANALYSIS", "BLUE_PLAN", "RED_PLAN", "RISK_ASSESSMENT"]);
 
@@ -51,18 +48,9 @@ export function registerCloudMapWorkflowRoutes(
  * 进程内默认服务。文件库只用于开发恢复，不替代生产数据库。
  */
 export function createDefaultWorkflowService(): WorkflowService {
-  return new WorkflowService(new FileWorkflowRepository(defaultWorkflowStorePath()), callCloudMapTool);
-}
-
-/**
- * @param name - 已注册工具名
- * @param args - 工具入参
- */
-async function callCloudMapTool(name: string, args: Record<string, unknown>): Promise<unknown> {
-  const config = loadProviderRuntimeConfig();
-  const session = getDefaultMcpSession(config);
-  const result = await withTimeout(session.callTool(name, args), config.mcp.timeoutMs, name);
-  return extractJsonPayloadFromMcpResult(result);
+  return new WorkflowService(new FileWorkflowRepository(defaultWorkflowStorePath()), async () => {
+    throw new WorkflowRuleError("旧版阶段执行已停用，请使用云图深度分析工作区", 410);
+  });
 }
 
 /**

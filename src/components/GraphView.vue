@@ -2,7 +2,6 @@
 import {
   Graph,
   type Graph as G6Graph,
-  type ID,
   type LayoutOptions,
 } from "@antv/g6";
 import {
@@ -23,6 +22,7 @@ import { useFullscreenPanel } from "@/composables/useFullscreenPanel";
 import {
   buildGraphEdgeClickPayload,
   buildGraphNodeClickPayload,
+  buildGraphSelectionStates,
   graphViewG6ElementOptions,
   resolveG6Layout,
   toG6GraphData,
@@ -341,7 +341,7 @@ async function createGraph(): Promise<void> {
 }
 
 /**
- * 高亮选中节点及其关联边，其余弱化。
+ * 高亮选中节点、直接关联节点及其关联边，其余弱化。
  *
  * @param graph - G6 实例
  * @param selectedNodeId - 选中 id 或 null
@@ -350,32 +350,7 @@ async function applySelectionHighlight(
   graph: G6Graph,
   selectedNodeId: string | null,
 ): Promise<void> {
-  const data = graph.getData();
-  const stateMap: Record<ID, string[]> = {};
-
-  for (const node of data.nodes ?? []) {
-    if (node.id) stateMap[node.id] = [];
-  }
-  for (const edge of data.edges ?? []) {
-    if (edge.id) stateMap[edge.id] = [];
-  }
-
-  if (selectedNodeId) {
-    stateMap[selectedNodeId] = ["selected"];
-    for (const edge of data.edges ?? []) {
-      if (!edge.id) continue;
-      if (edge.source === selectedNodeId || edge.target === selectedNodeId) {
-        stateMap[edge.id] = ["selected"];
-        continue;
-      }
-      stateMap[edge.id] = ["inactive"];
-    }
-    for (const node of data.nodes ?? []) {
-      if (!node.id || node.id === selectedNodeId) continue;
-      stateMap[node.id] = ["inactive"];
-    }
-  }
-
+  const stateMap = buildGraphSelectionStates(graph.getData(), selectedNodeId);
   await graph.setElementState(stateMap, false);
 }
 

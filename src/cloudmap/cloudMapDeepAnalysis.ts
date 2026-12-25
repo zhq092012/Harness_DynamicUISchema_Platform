@@ -193,6 +193,7 @@ export interface SdkPresetAnomaly {
   time: string;
   object: string;
   desc: string;
+  mapReplay?: unknown;
 }
 
 /** 单步执行结果（来自 step_done）。 */
@@ -402,6 +403,7 @@ function normalizePresetAnomalies(items: unknown[]): SdkPresetAnomaly[] {
       time: String(item.time ?? ""),
       object: String(item.object ?? "未标注区域"),
       desc: String(item.desc ?? item.description ?? ""),
+      ...(item.mapReplay === undefined ? {} : { mapReplay: item.mapReplay }),
     };
   });
 }

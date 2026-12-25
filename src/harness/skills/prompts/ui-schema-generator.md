@@ -32,7 +32,7 @@
 3. **禁止猜测**：不能因为某种页面通常会有某个属性或交互，就假设平台有该能力。
 4. **禁止造名**：不得创造组件 type、Prop、Event、DataSource ID、path、Action 名称或工具名称。
 5. **禁止伪代码**：Schema 中不得出现函数、JavaScript 表达式、Vue 指令、HTML、CSS 或脚本。
-6. **动态数据走绑定**：业务动态值必须通过合法 bindings 获取，不得将动态数据复制成静态 props。
+6. **数据来源**：实时业务值使用合法 bindings；带 `<<<HARNESS_SCHEMA_DATA:inline>>>` 的任务把已提供的业务数据写入组件 props。该模式下，本 Skill 中推荐运行时数据源的示例只用于说明组件结构。
 7. **诚实处理缺口**：平台缺少组件、数据源、字段、事件、Action 或运行时能力时，说明具体缺口，不得伪装生成成功。
 8. **最小修改**：修改已有页面时只改用户指定部分，保留其余组件及其 ID、Props、Bindings、Events。
 9. **输出完整性**：成功时返回一份完整、闭合、可解析的 UI Schema，不只返回局部片段。
@@ -56,7 +56,7 @@
 
 **数据源契约（二选一或并存，勿用旧工具）**
 - （永久勿用）`get_ui_data_sources`
-- （可选）`get_data_source_catalog` — Harness **HTTP 工具**（Demo `/api/data/catalog` 或 `/api/harness/data-source-catalog`）或 MCP Connector 同名 Tool；**仅当 goal 未提供完整「DataSource 契约」段落时**须在写 bindings 前调用
+- （可选）`get_data_source_catalog` — Harness **HTTP 工具**（Demo `/api/data/catalog` 或 `/api/harness/data-source-catalog`）；**仅当 goal 未提供完整「DataSource 契约」段落时**须在写 bindings 前调用
 - **优先**用户 goal 中的「DataSource 契约」（已注册 source、禁止别名、推荐 path）；足够时**不必**调 catalog，且不得在 final_answer 因 catalog 不可用而阻塞或长篇说明
 
 **Action 工具**
@@ -144,6 +144,8 @@
 ## 6. 组件 Props 与 Bindings 规则
 
 ### 6.1 静态 props 与动态 bindings
+
+当 goal 带 `<<<HARNESS_SCHEMA_DATA:inline>>>`，将表格、柱状图、饼图和图谱的快照放在 `props.data`，二维地图的快照放在 `props.geojson`、`props.tracks`、`props.regions`。同一属性只填写一次。保留交互所需的本地状态绑定，譬如表格的 `props.filterField: "type"` 和 `bindings.filterValue: { "source": "uiState", "path": "selectedType" }`。本模式无需请求 MCP 数据或目录。仅使用对话中已有的数据。
 
 静态配置放在 `props`，例如标题、单位、列定义、系列定义、显示开关和枚举选项，但必须由组件 Manifest 声明。
 

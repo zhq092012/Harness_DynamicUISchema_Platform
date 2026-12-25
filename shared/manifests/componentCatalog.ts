@@ -369,6 +369,14 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
         bindable: true,
         description: "当前高亮行的 rowKey 值（注意不是 selectedRow）",
       },
+      filterField: {
+        type: "string", required: false, bindable: false,
+        description: "本地筛选使用的行字段，例如 type",
+      },
+      filterValue: {
+        type: "string", required: false, bindable: true,
+        description: "本地筛选值，可绑定 uiState.selectedType，空值显示全部",
+      },
       rowKey: {
         type: "string",
         required: false,
@@ -539,6 +547,10 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
         required: false,
         bindable: true,
         description: "当前选中卫星 id，绑定 uiState.selectedSatelliteId",
+      },
+      enableBusinessFeatureClick: {
+        type: "boolean", required: false, bindable: false,
+        description: "允许带有业务 ID 的点和轨迹触发 feature-click",
       },
       regions: {
         type: "object",

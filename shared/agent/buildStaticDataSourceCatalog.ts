@@ -4,7 +4,7 @@ import {
 } from "./dataSourceGoalHints.ts";
 
 /**
- * DataSource 清单中单条 source 的摘要形状（与 MCP catalog 对齐的子集）。
+ * DataSource 清单中单条 source 的摘要形状（静态目录的字段子集）。
  */
 export interface CatalogSourceEntry {
   /** bindings.source */
@@ -15,7 +15,7 @@ export interface CatalogSourceEntry {
 }
 
 /**
- * demo 内置 DataSource 契约（MCP 不可用时的 HTTP 回退）。
+ * demo 内置 DataSource 契约（本地 Mock 的 HTTP 目录）。
  */
 export interface StaticDataSourceCatalog {
   version: string;

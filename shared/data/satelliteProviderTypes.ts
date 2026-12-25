@@ -129,7 +129,7 @@ export interface DataRefreshMeta {
 }
 
 /** Provider 种类 */
-export type DataProviderKind = "mock" | "mcp";
+export type DataProviderKind = "mock";
 
 /**
  * 统一业务数据 Provider（服务端实现；浏览器不直接调用）。

@@ -6,6 +6,10 @@ import {
   normalizeGraphViewData,
 } from "../src/services/graphViewData.ts";
 import {
+  buildGraphSelectionStates,
+  graphViewG6ElementOptions,
+} from "../src/services/graphViewG6.ts";
+import {
   GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA,
   parseUiSchema,
 } from "../src/schema/uiSchema.ts";
@@ -46,6 +50,45 @@ test("force 布局使用 d3-force 并开启 preventOverlap", () => {
   assert.equal(options.type, "d3-force");
   assert.equal(options.preventOverlap, true);
   assert.equal(options.width, 800);
+});
+
+test("选中节点时直接关联节点与关联边一起高亮，其余弱化", () => {
+  const states = buildGraphSelectionStates({
+    nodes: [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }],
+    edges: [
+      { id: "e1", source: "a", target: "b" },
+      { id: "e2", source: "c", target: "a" },
+      { id: "e3", source: "b", target: "d" },
+    ],
+  }, "a");
+  assert.deepEqual(states, {
+    a: ["selected"],
+    b: ["neighbor"],
+    c: ["neighbor"],
+    d: ["inactive"],
+    e1: ["selected"],
+    e2: ["selected"],
+    e3: ["inactive"],
+  });
+});
+
+test("未选中或选中节点不存在时所有元素保持默认状态", () => {
+  const data = {
+    nodes: [{ id: "a" }, { id: "b" }],
+    edges: [{ id: "e1", source: "a", target: "b" }],
+  };
+  assert.deepEqual(buildGraphSelectionStates(data, null), {
+    a: [], b: [], e1: [],
+  });
+  assert.deepEqual(buildGraphSelectionStates(data, "missing"), {
+    a: [], b: [], e1: [],
+  });
+});
+
+test("关联节点具备独立高亮样式", () => {
+  const nodeStates = graphViewG6ElementOptions().node.state as Record<string, Record<string, unknown>>;
+  assert.equal(nodeStates.neighbor?.stroke, nodeStates.selected?.stroke);
+  assert.equal(nodeStates.neighbor?.halo, true);
 });
 
 test("GRAPH_VIEW Schema 通过语义校验", () => {

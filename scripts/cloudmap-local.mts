@@ -5,6 +5,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import express from "express";
 import { build, preview } from "vite";
+import {
+  buildLocalCorridorGraph, localAnomalies, localStage, localStatus, localSteps,
+  type LocalRun,
+} from "./cloudmapLocalDemoData.ts";
 
 const host = "127.0.0.1";
 const browserPort = Number(process.env.CLOUDMAP_LOCAL_BROWSER_PORT || 7310);
@@ -15,59 +19,33 @@ const mock = express();
 mock.use(express.json());
 const scope = process.env.CLOUDMAP_LOCAL_SCOPE_ID?.trim() || "archive-lab";
 const serviceToken = "cloudmap-local-upstream";
-const sample = [
-  { id: "r1", type: "资料记录", time: "2026-12-24", object: "档案 A", desc: "已归档" },
-  { id: "r2", type: "资料记录", time: "2026-12-24", object: "档案 B", desc: "待归档" },
-];
-const steps = [
-  { step_id: "review", name: "资料核对", calls: 1, outputs: ["records"], requires: [] },
-  { step_id: "summary", name: "汇总", calls: 1, outputs: ["summary"], requires: ["records"] },
-];
 
 const table = {
-  id: "records-table", type: "table", title: "资料核对清单",
+  id: "records-table", type: "table", title: "轨迹异常核对清单",
   data: {
-    columns: [{ key: "name", label: "档案" }, { key: "status", label: "状态" }],
-    rows: sample.map(item => ({ id: item.id, name: item.object, status: item.desc })),
+    columns: [
+      { key: "id", label: "编号" }, { key: "type", label: "类型" },
+      { key: "name", label: "异常对象" }, { key: "severity", label: "级别" },
+    ],
+    rows: localAnomalies.slice(0, 15).map(item => ({
+      id: item.id, type: item.type, name: item.object, severity: item.severity,
+    })),
   },
 };
 const chart = {
-  id: "records-chart", type: "chart", title: "档案状态统计",
-  data: { kind: "bar", categories: ["已归档", "待归档"], series: [{ name: "数量", values: [1, 1] }] },
-};
-const graph = {
-  id: "records-graph", type: "graph", title: "档案归属图谱",
+  id: "records-chart", type: "chart", title: "异常类型统计",
   data: {
-    nodes: [
-      { id: "r1", label: "档案 A", type: "record", entityRef: "record-a" },
-      { id: "directory", label: "目录一", type: "directory", entityRef: "directory-1" },
-    ],
-    edges: [{ id: "e1", source: "r1", target: "directory", type: "归属" }],
+    kind: "bar",
+    categories: [...new Set(localAnomalies.map(item => item.type))],
+    series: [{ name: "数量", values: [...new Set(localAnomalies.map(item => item.type))]
+      .map(type => localAnomalies.filter(item => item.type === type).length) }],
   },
 };
-type Run = { name: string; anomalies: unknown[]; revisions: Map<string, number> };
-const runs = new Map<string, Run>();
-
-function stage(run: Run, stepId: string) {
-  const review = stepId === "review";
-  const key = review ? "records" : "summary";
-  const revision = run.revisions.get(stepId) ?? 0;
-  return {
-    step_id: stepId, status: "done",
-    outputs: { [key]: review ? "已核对两条档案记录。" : "已归档和待归档各一条。" },
-    presentations: { [key]: { version: 1, revision, blocks: review ? [table, chart, graph] : [chart] } },
-  };
-}
-
-function status(id: string, run: Run) {
-  const current = steps.find(step => !run.revisions.has(step.step_id));
-  return {
-    run_id: id, case_name: run.name, anomalies: run.anomalies,
-    status: current ? "ready" : "done", current_step: current?.step_id ?? "",
-    done_calls: run.revisions.size, total_calls: steps.length,
-    steps: steps.map(step => ({ ...step, status: run.revisions.has(step.step_id) ? "done" : "pending" })),
-  };
-}
+const graph = {
+  id: "records-graph", type: "graph", title: "轨迹异常五层关联图谱",
+  data: buildLocalCorridorGraph(),
+};
+const runs = new Map<string, LocalRun>();
 
 mock.post("/api/auth/login", (req, res) => {
   const { username, password } = req.body ?? {};
@@ -91,29 +69,36 @@ mock.use((req, res, next) => {
 });
 
 const prefix = "/api/deep-analysis";
-const presets = [{ id: "archive-check", case_name: "档案核对样例", count: sample.length }];
+const presets = [{ id: "trajectory-anomaly", case_name: "轨迹异常深度分析样例", count: localAnomalies.length }];
 mock.get(`${prefix}/bootstrap`, (_req, res) => res.json({
-  service: "cloudmap-local-mock", presets, steps, contract: { total_steps: steps.length, total_calls: steps.length },
+  service: "cloudmap-local-mock", presets, steps: localSteps,
+  contract: { total_steps: localSteps.length, total_calls: localSteps.length },
 }));
 mock.get(`${prefix}/preset`, (req, res) => {
   if (req.query.id !== presets[0].id) { res.sendStatus(404); return; }
-  res.json({ ...presets[0], anomalies: sample });
+  res.json({ ...presets[0], anomalies: localAnomalies });
 });
 mock.post(`${prefix}/runs`, (req, res) => {
   const id = `local_${randomUUID()}`;
-  const run: Run = { name: req.body.case_name, anomalies: req.body.anomalies, revisions: new Map() };
+  const run: LocalRun = { name: req.body.case_name, anomalies: req.body.anomalies, revisions: new Map() };
   runs.set(id, run);
-  res.status(201).json(status(id, run));
+  res.status(201).json(localStatus(id, run));
 });
 mock.get(`${prefix}/runs/:id`, (req, res) => {
   const run = runs.get(req.params.id);
   if (!run) { res.sendStatus(404); return; }
-  res.json(status(req.params.id, run));
+  res.json(localStatus(req.params.id, run));
 });
 mock.get(`${prefix}/runs/:id/result`, (req, res) => {
   const run = runs.get(req.params.id);
   if (!run) { res.sendStatus(404); return; }
-  res.json({ stages: steps.filter(step => run.revisions.has(step.step_id)).map(step => stage(run, step.step_id)) });
+  const completed = localSteps.every(step => run.revisions.has(step.step_id));
+  const result = {
+    stages: localSteps.filter(step => run.revisions.has(step.step_id)).map(step => localStage(run, step.step_id)),
+    deliverables: completed ? localStage(run, localSteps.at(-1)!.step_id).deliverables
+      : { blue_plan: "", red_plan: "", assessment: {} },
+  };
+  res.json(result);
 });
 
 for (const action of ["run", "retry", "run-all"] as const) {
@@ -121,17 +106,17 @@ for (const action of ["run", "retry", "run-all"] as const) {
   mock.post(`${prefix}/runs/:id${suffix}`, (req, res) => {
     const params = req.params as { id: string; step?: string };
     const run = runs.get(params.id);
-    const selected = steps.filter(step => action === "run-all" ? !run?.revisions.has(step.step_id) : step.step_id === params.step);
+    const selected = localSteps.filter(step => action === "run-all" ? !run?.revisions.has(step.step_id) : step.step_id === params.step);
     if (!run || (!selected.length && action !== "run-all")) { res.sendStatus(404); return; }
     res.type("text/event-stream");
     res.flushHeaders();
     for (const step of selected) {
       run.revisions.set(step.step_id, (run.revisions.get(step.step_id) ?? 0) + 1);
-      const event = { type: "step_done", ...stage(run, step.step_id), next_step: status(params.id, run).current_step };
+      const event = { type: "step_done", ...localStage(run, step.step_id), next_step: localStatus(params.id, run).current_step };
       res.write(`data: ${JSON.stringify(event)}\n\n`);
     }
     if (action === "run-all") {
-      res.write(`data: ${JSON.stringify({ type: "run_all_done", ...status(params.id, run) })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: "run_all_done", ...localStatus(params.id, run) })}\n\n`);
     }
     res.end();
   });
@@ -139,14 +124,14 @@ for (const action of ["run", "retry", "run-all"] as const) {
 mock.post(`${prefix}/runs/:id/cancel`, (_req, res) => res.json({ status: "cancelled" }));
 mock.post("/node-questions", (req, res) => res.json({
   answer: req.body.outputKey === "records"
-    ? "本次核对了两条档案。档案 A 已归档到目录一，档案 B 待归档。"
-    : "汇总结果为已归档一条、待归档一条。",
-  presentation: { version: 1, revision: req.body.revision ?? 0, blocks: [table] },
+    ? "本次核对 32 条轨迹异常，其中高风险 10 条，集中在核心走廊交接区与北枢纽遮挡区。"
+    : "已按 12 类模式、3 条时空走廊与 4 类数据源完成五层关联分析。",
+  presentation: { version: 1, revision: req.body.revision ?? 0, blocks: [table, chart] },
 }));
 mock.post("/entities", (req, res) => {
   const node = graph.data.nodes.find(node => node.entityRef === req.body.entityRef);
   if (!node) { res.sendStatus(404); return; }
-  res.json({ label: node.label, description: "本地联调用的档案实体。" });
+  res.json({ label: node.label, description: "本地轨迹异常联调用的实体节点。" });
 });
 
 const mockServer = mock.listen(0, host);
@@ -165,7 +150,7 @@ Object.assign(process.env, {
   BUSINESS_LOCAL_LOGIN: "1", BUSINESS_AUTH_REQUIRED: "1", BUSINESS_PUBLIC_ORIGIN: browserOrigin,
   BUSINESS_WORKSPACE_DEMO: "1",
   BUSINESS_RUN_DATA_DIR: runDirectory,
-  DATA_PROVIDER: "mock", AGENT_MCP_MODE: "harness", HARNESS_BASE_URL: upstream, DEEP_ANALYSIS_PROXY_TARGET: upstream,
+  DATA_PROVIDER: "mock", HARNESS_BASE_URL: upstream, DEEP_ANALYSIS_PROXY_TARGET: upstream,
   BUSINESS_SYSTEMS_JSON: JSON.stringify({
     cloudmap: {
       label: "云图", upstream, serviceToken, chatUrl: `${upstream}/node-questions`, ontologyUrl: `${upstream}/entities`,
@@ -182,7 +167,7 @@ try {
   const portInUse = await fetch(`${target.origin}/health`, { signal: AbortSignal.timeout(500) }).then(() => true, () => false);
   if (portInUse) throw new Error(`本地联调 API 端口 ${apiPort} 已被占用`);
   await import("../server/index.ts");
-  const proxy = Object.fromEntries(["/api/session", "/api/auth", "/api/business", "/api/deep-analysis", "/api/health", "/api/harness", "/api/data", "/api/cloudmap"]
+  const proxy = Object.fromEntries(["/api/session", "/api/auth", "/api/business", "/api/deep-analysis", "/api/health", "/api/harness", "/api/data", "/api/cloudmap", "/offline_tiles", "/geo"]
     .map(key => [key, { target: apiOrigin }]));
   const outDir = join(runDirectory, "browser");
   const config = { configLoader: "runner" as const, build: { outDir } };

@@ -13,7 +13,7 @@
 
 返回 demo 服务端 **DataSource Manifest**（字段 path 与说明），对应 `server/dataSourceManifest.ts` 与 `GET /api/harness/data-sources`。
 
-> **生成 UI Schema 时请勿再依赖本工具。** 优先使用用户 goal 中的 DataSource 契约段落；若挂载 **harness-mcp-server**，须调用 MCP **`get_data_source_catalog`**（权威 JSON，含 `forbiddenSourceAliases`、`recommendedBindings`、`clientDerivedSources`）。业务数值一律由 `/api/data/registry`（MCP `get_registry_snapshot`）注入，本工具不含实时数据。
+> 生成 UI Schema 时优先使用 goal 中的 DataSource 契约，或通过 /api/data/catalog 查看静态字段和绑定路径。业务数值由 /api/data/registry 提供本地 Mock 快照。
 
 ## 参数
 
@@ -51,13 +51,13 @@
 - `simulationState`、`simulationMapView`（动态仿真）
 - `uiState`、`mapLayerState`
 
-**禁止别名**（勿作 `bindings.source`）：`satelliteList`、`satelliteTypeDistribution` 等（详见 MCP catalog / `shared/agent/dataSourceGoalHints.ts`）。
+**禁止别名**（勿作 `bindings.source`）：`satelliteList`、`satelliteTypeDistribution` 等（详见 静态目录 / `shared/agent/dataSourceGoalHints.ts`）。
 
-**勿绑 MCP 拉取**：`uiState`、`satelliteView`、`simulationMapView` 为客户端派生或交互状态。
+**客户端派生数据**：`uiState`、`satelliteView`、`simulationMapView` 为客户端派生或交互状态。
 
 ## 使用场景
 
-旧版 Agent 兼容、本地核对接口；新任务请改 MCP catalog 或 goal 契约。
+旧版 Agent 兼容、本地核对接口；新任务请改 静态目录 或 goal 契约。
 
 ## 信息边界
 

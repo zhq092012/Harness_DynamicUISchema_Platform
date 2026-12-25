@@ -6,21 +6,21 @@ import { describe, test } from "node:test";
 import { loadLocalEnv } from "../server/loadEnv.ts";
 
 describe("loadLocalEnv", () => {
-  test("默认用 .env 覆盖已有 MCP_TRANSPORT", () => {
+  test("默认用 .env 覆盖已有 DATA_PROVIDER", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "load-env-"));
     const envPath = path.join(dir, ".env");
-    fs.writeFileSync(envPath, "MCP_TRANSPORT=streamable-http\n", "utf8");
+    fs.writeFileSync(envPath, "DATA_PROVIDER=mock\n", "utf8");
 
-    const original = process.env.MCP_TRANSPORT;
-    process.env.MCP_TRANSPORT = "stdio";
+    const original = process.env.DATA_PROVIDER;
+    process.env.DATA_PROVIDER = "old-value";
     try {
       loadLocalEnv(envPath);
-      assert.equal(process.env.MCP_TRANSPORT, "streamable-http");
+      assert.equal(process.env.DATA_PROVIDER, "mock");
     } finally {
       if (original === undefined) {
-        delete process.env.MCP_TRANSPORT;
+        delete process.env.DATA_PROVIDER;
       } else {
-        process.env.MCP_TRANSPORT = original;
+        process.env.DATA_PROVIDER = original;
       }
       fs.rmSync(dir, { recursive: true, force: true });
     }

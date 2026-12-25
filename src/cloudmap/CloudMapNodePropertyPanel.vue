@@ -7,6 +7,7 @@ import { computed, onUnmounted, ref, watch } from "vue";
 import CloudMapSdkMarkdown from "@/cloudmap/CloudMapSdkMarkdown.vue";
 import CloudMapPresentationBlocks from "@/cloudmap/CloudMapPresentationBlocks.vue";
 import CloudMapNodeQuestions from "@/cloudmap/CloudMapNodeQuestions.vue";
+import MapTrackReplay from "@/components/MapTrackReplay.vue";
 import { businessJson } from "@/cloudmap/businessApi";
 import type { DemoObservation } from "@/cloudmap/cloudMapDemo";
 import { bindingOf, type DeepAnalysisGraphArtifact } from "@/cloudmap/cloudMapDeepAnalysis";
@@ -15,6 +16,7 @@ const props = defineProps<{
   node: DeepAnalysisGraphArtifact | DemoObservation | null;
   runId?: string;
   permissions?: string[];
+  mapReplay?: unknown;
 }>();
 
 const sdkNode = computed(() => props.node && "stepId" in props.node
@@ -121,6 +123,7 @@ async function showEntity(blockId: string, entityRef: string) {
         <h5>原始 Markdown</h5>
         <CloudMapSdkMarkdown :source="observation.summary || '（该异常暂无摘要）'" />
       </section>
+      <MapTrackReplay v-if="observation && mapReplay !== undefined" :key="observation.id" :input="mapReplay" />
 
       <nav v-if="canAsk" class="node-prop__tabs" aria-label="节点内容">
         <button type="button" :aria-pressed="tab === 'result'" @click="tab = 'result'">结果</button>

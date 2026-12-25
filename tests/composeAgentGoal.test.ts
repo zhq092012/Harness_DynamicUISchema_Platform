@@ -9,6 +9,13 @@ import {
   REPORT_SESSION_CONTEXT_END,
 } from "../server/composeAgentGoal.ts";
 
+test("内嵌数据请求使用直接传值的约定", () => {
+  const goal = composeHarnessGoal("生成表格，Schema 直接带数据", null, { generationMode: "data-dashboard" });
+  assert.match(goal, /HARNESS_SCHEMA_DATA:inline/);
+  assert.match(goal, /props\.data/);
+  assert.doesNotMatch(goal, /get_data_source_catalog/);
+});
+
 test("没有当前 Schema 且无模式推断时 goal 只有用户原文", () => {
   assert.equal(composeHarnessGoal("把页面标题改成「测试」", null), "把页面标题改成「测试」");
 });

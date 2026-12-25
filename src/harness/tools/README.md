@@ -25,11 +25,9 @@
 | `get_ui_actions` | [get_ui_actions.md](./get_ui_actions.md) | `/api/harness/actions` |
 | `get_business_report_definition` | [get_business_report_definition.md](./get_business_report_definition.md) | `/api/harness/business-report-definition` |
 
-## MCP 业务数据（stdio，非本目录 HTTP 工具）
+## 本地 Mock 数据
 
-由 demo 服务端 `McpDataProvider` 调用，浏览器经 `/api/data/registry` 刷新：
-
-- `get_registry_snapshot`、`get_satellite_list`、`get_satellite_metrics` 等见项目根 [README.md](../../../README.md)。
+浏览器通过 /api/data/registry 读取本地数据快照。目录接口提供注册的数据源与字段定义。
 
 ## 代码单一事实来源
 

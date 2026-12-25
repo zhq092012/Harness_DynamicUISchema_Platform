@@ -14,6 +14,7 @@ import type { CloudMapHandoffPayload } from "../../shared/cloudmapHandoff.ts";
 import {
   bindingOf,
   buildSdkGraphArtifacts,
+  DEEP_ANALYSIS_STEP_BINDINGS,
   DEEP_ANALYSIS_STEP_ORDER,
   useCloudMapDeepAnalysis,
   type DeepAnalysisGraphArtifact,
@@ -154,9 +155,14 @@ watch(activeRunId, () => {
 function graphNodeKind(entry: { item: unknown; column: number }): string {
   if (!entry.item || typeof entry.item !== "object") return "anomaly";
   if ("stepIndex" in entry.item && typeof (entry.item as DeepAnalysisGraphArtifact).stepId === "string") {
-    const localStage = bindingOf((entry.item as DeepAnalysisGraphArtifact).stepId).localStage;
-    return ["anomaly", "target-profile", "corridor", "plan-analysis", "converge", "blue", "red", "assessment"]
-      [Math.max(0, Math.min(7, localStage + 1))];
+    const stepId = (entry.item as DeepAnalysisGraphArtifact).stepId;
+    const kinds = ["anomaly", "target-profile", "corridor", "plan-analysis", "converge", "blue", "red", "assessment"];
+    // 自定义步骤（如本地联调的 5 层轨迹异常流程）按列分配类别色，避免全部落到 anomaly。
+    if (!Object.hasOwn(DEEP_ANALYSIS_STEP_BINDINGS, stepId)) {
+      return kinds[Math.max(1, Math.min(7, entry.column))];
+    }
+    const localStage = bindingOf(stepId).localStage;
+    return kinds[Math.max(0, Math.min(7, localStage + 1))];
   }
   return "anomaly";
 }
@@ -312,6 +318,7 @@ function closeReport(): void {
         <CloudMapDeepAnalysisPanel v-else-if="pane === 'deep'" section="analysis" class="demo-inspector-pane"
           data-pane="deep" :deep="deep" :permissions="permissions" @preview="previewSdkDocument" @focus="focus($event, false)" />
         <CloudMapNodePropertyPanel v-else class="demo-inspector-pane" data-pane="node" :node="focusedNode"
+          :map-replay="deep.presetAnomalies.value.find(item => item.id === focused)?.mapReplay"
           :run-id="activeRunId" :permissions="permissions" />
       </aside>
     </div>

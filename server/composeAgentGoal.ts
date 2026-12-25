@@ -13,8 +13,8 @@ import {
   resolvePreferBusinessReport,
 } from "../shared/agent/generationMode.ts";
 import { isGreenfieldUiSchemaPageRequest } from "../shared/agent/uiSchemaGoalMode.ts";
+import { INLINE_SCHEMA_DATA_TAG, wantsInlineSchemaData } from "../shared/agent/inlineSchemaData.ts";
 import { shouldPreferBusinessReportIntent } from "../src/schema/reportIntent.js";
-import type { AgentMcpMode } from "./agentMcpMode.ts";
 import { dataSourceManifest } from "./dataSourceManifest.js";
 
 /** 当前 Schema 数据块起始标记（仅页面模式增量修改）。 */
@@ -42,10 +42,9 @@ const REGISTERED_DATA_SOURCE_IDS = dataSourceManifest.sources.map((item) => item
 /**
  * 编入 goal 的 DataSource 契约（不依赖 get_ui_data_sources）。
  *
- * @param agentMcpMode - Agent MCP 模式
  */
-function buildDataSourceGoalSection(agentMcpMode: AgentMcpMode = "code"): string {
-  return formatDataSourceGoalSection(REGISTERED_DATA_SOURCE_IDS, agentMcpMode);
+function buildDataSourceGoalSection(): string {
+  return formatDataSourceGoalSection(REGISTERED_DATA_SOURCE_IDS);
 }
 
 /**
@@ -54,8 +53,6 @@ function buildDataSourceGoalSection(agentMcpMode: AgentMcpMode = "code"): string
 export interface ComposeHarnessGoalOptions {
   /** 用户在前端选择的业务模式；显式时优先于自然语言正则。 */
   generationMode?: GenerationMode;
-  /** Agent MCP 执行模式；仅影响 DataSource 契约文案，不触发 MCP 调用。 */
-  agentMcpMode?: AgentMcpMode;
 }
 
 /**
@@ -262,9 +259,21 @@ export function composeHarnessGoal(
   const goal = message.trim();
   const explicitMode = options?.generationMode;
   const assistantChatOnly = explicitMode === "assistant-chat";
-  const agentMcpMode = options?.agentMcpMode ?? "code";
-  const dataSourceSection = buildDataSourceGoalSection(agentMcpMode);
+  const dataSourceSection = buildDataSourceGoalSection();
   const { preferReport, modeTag, pageHintsMode } = resolveGoalModeRouting(explicitMode, goal);
+  if (!assistantChatOnly && wantsInlineSchemaData(goal)) {
+    return [
+      goal, "", ...modeTag, INLINE_SCHEMA_DATA_TAG,
+      preferReport
+        ? HARNESS_ARTIFACT_MODE_REPORT + ' 输出 version:"1.0"、type:"business-report" 的完整 ReportDocument。'
+        : '输出 version:"1.0" 的完整 UI Schema，包含 title 和 components。',
+      "使用对话中已提供的数据。表格、柱状图和饼图用 props.data（对象数组），图谱用 props.data（nodes 和 edges），二维地图用 props.geojson、props.tracks、props.regions（GeoJSON），报告组件沿用同样的 props。",
+      "本轮不调用 MCP 查询数据或 DataSource Catalog。联动只绑定 uiState、mapLayerState 或 simulationState 等已注册的本地状态，不为内嵌字段重复写 bindings。缺少真实数据时说明缺口，不编造业务数据。",
+      "柱状图或饼图筛选内嵌表格时，表格使用 props.filterField 指定行字段，并把 bindings.filterValue 绑定到 uiState.selectedType。",
+      ...(currentSchema == null ? [] : [CURRENT_SCHEMA_DATA_BEGIN, JSON.stringify(currentSchema), CURRENT_SCHEMA_DATA_END]),
+      "最终回答只输出一份完整 JSON 产物。",
+    ].join("\n");
+  }
 
   // 如果用户明确要求报告，则构建报告提示
   const reportHints = preferReport

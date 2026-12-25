@@ -371,7 +371,7 @@ export function ensureBusinessRegionLayers(
       id: BUSINESS_REGION_LINE_LAYER_ID,
       type: "line",
       source: BUSINESS_REGIONS_SOURCE_ID,
-      filter: POLYGON_GEOMETRY_FILTER as LineLayerSpecification["filter"],
+      filter: ["in", ["geometry-type"], ["literal", ["Polygon", "MultiPolygon", "LineString", "MultiLineString"]]],
       paint: buildRegionLinePaint(selected),
       layout: { visibility: style.showRegions ? "visible" : "none" },
     };

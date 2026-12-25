@@ -9,7 +9,7 @@ import {
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
-import type { Feature, FeatureCollection } from "geojson";
+import type { Feature, FeatureCollection, LineString, MultiLineString } from "geojson";
 import {
   computed,
   nextTick,
@@ -108,8 +108,8 @@ export interface Map2DProps {
   worldFillOpacity?: number;
   /** 业务空间数据（BindingEngine 注入，非 DataSource 直读） */
   geojson?: FeatureCollection;
-  /** 卫星轨迹 LineString FeatureCollection（BindingEngine 注入） */
-  tracks?: FeatureCollection;
+  /** 轨迹 GeoJSON，支持线要素集合、单条线或多段线。 */
+  tracks?: FeatureCollection | Feature<LineString | MultiLineString> | LineString | MultiLineString;
   /** 是否显示卫星轨迹线 */
   showSatelliteTracks?: boolean;
   /** 是否显示业务点圆点 */
@@ -122,7 +122,7 @@ export interface Map2DProps {
   selectedFeatureIds?: string[];
   /** 为 true 时，带 id 的业务点和轨迹都可以点击，不只限 kind=satellite。 */
   enableBusinessFeatureClick?: boolean;
-  /** 监视区域 GeoJSON（Polygon / MultiPolygon） */
+  /** 区域和等高线 GeoJSON（Polygon / MultiPolygon / LineString / MultiLineString） */
   regions?: FeatureCollection;
   /** 是否显示区域填充与边界 */
   showRegions?: boolean;

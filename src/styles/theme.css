@@ -300,3 +300,17 @@
   --color-debug-bg: #0b0e18;
   --color-debug-text: #f1f5f9;
 }
+
+/* Element Plus 表格的 current-row 默认取 --el-color-primary-light-9（浅底），
+   与暗色主题的浅色文字冲突；统一改为语义色，保证选中行与悬浮行可读 */
+[data-theme="dark"] .el-table,
+[data-theme="dark-navy"] .el-table {
+  --el-table-bg-color: var(--color-surface-muted);
+  --el-table-tr-bg-color: var(--color-surface-raised);
+  --el-table-header-bg-color: var(--color-surface-muted);
+  --el-table-text-color: var(--color-text-primary);
+  --el-table-header-text-color: var(--color-text-secondary);
+  --el-table-row-hover-bg-color: var(--color-surface-hover);
+  --el-table-current-row-bg-color: var(--color-primary-subtle);
+  --el-table-border-color: var(--color-border);
+}

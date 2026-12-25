@@ -185,9 +185,10 @@ function onResetClick(): void {
   flex-direction: column;
   gap: 0.75rem;
   padding: 1rem 1.25rem;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--color-border);
   border-radius: 8px;
-  background: #fff;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
 }
 
 .simulation-timeline__header {
@@ -201,13 +202,13 @@ function onResetClick(): void {
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--color-text-primary);
 }
 
 .simulation-timeline__clock {
   font-variant-numeric: tabular-nums;
   font-size: 0.875rem;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .simulation-timeline__slider {
@@ -223,9 +224,10 @@ function onResetClick(): void {
 
 .simulation-timeline__btn {
   padding: 0.35rem 0.85rem;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--color-border-strong);
   border-radius: 6px;
-  background: #f8fafc;
+  background: var(--color-surface-muted);
+  color: var(--color-text-primary);
   cursor: pointer;
   font-size: 0.875rem;
 }
@@ -246,6 +248,8 @@ function onResetClick(): void {
 .simulation-timeline__speed select {
   padding: 0.25rem 0.5rem;
   border-radius: 4px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface-muted);
+  color: var(--color-text-primary);
 }
 </style>

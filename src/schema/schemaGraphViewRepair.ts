@@ -78,7 +78,7 @@ export function planGraphViewUpdate(baseline: UISchema): AuthorizedOperationPlan
           layout: "force",
         },
         bindings: {
-          data: { source: "satelliteTopologyGraph", path: "graph" },
+          ...(target.props.data === undefined ? { data: { source: "satelliteTopologyGraph", path: "graph" } } : {}),
           selectedNodeId: { source: "uiState", path: "selectedGraphNodeId" },
         },
         events: {

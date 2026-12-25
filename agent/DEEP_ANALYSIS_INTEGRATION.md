@@ -378,6 +378,8 @@ npm run dev:cloudmap:local
 
 如果 Windows 下 `npm` 启动器报权限错误，项目依赖已安装时可用 `node --import tsx scripts/cloudmap-local.mts` 启动同一脚本。
 
+新建「档案核对样例」批次后，点击异常列表里的「档案 A（轨迹点插值）」和「档案 B（原始 GeoJSON）」，在右侧「节点属性」查看彩色分段、区域及回放时间轴。`mapReplay.mode` 取 `points` 时提供 `segments[].points[]`，每点包含 `coordinate: [经度, 纬度]` 和 `time`。取 `geojson` 时提供线几何、线要素或要素集合，可在 `properties.times` 中为每个顶点提供毫秒值或 ISO 时间，多段线使用二维数组。全部省略时间时按顶点顺序播放。`regions` 使用 GeoJSON 要素集合，闭合多边形表示区域，线要素表示等高线。
+
 ### 现有账号密码接口兼容配置
 
 `BUSINESS_SYSTEMS_JSON` 中的系统键固定平台的 `systemId`。将对应系统的 `login` 配置为：

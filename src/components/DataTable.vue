@@ -35,6 +35,10 @@ export interface DataTableProps {
   selectedRowId?: string;
   /** 行唯一键字段名，默认 id */
   rowKey?: string;
+  /** 从内嵌行数据读取的筛选字段 */
+  filterField?: string;
+  /** 空值表示显示全部行 */
+  filterValue?: string | null;
 }
 
 const props = withDefaults(defineProps<DataTableProps>(), {
@@ -61,13 +65,11 @@ const tableRef = ref<TableInstance | null>(null);
  * 派生表格数据，读取每行字段以建立对 Mock 就地更新的响应。
  */
 const tableData = computed(() =>
-  props.data.map((row) => {
-  const copy = { ...row };
-  for (const key of Object.keys(row)) {
-    void row[key];
-  }
-  return copy;
-  }),
+  props.data.filter((row) => {
+    const { filterField, filterValue } = props;
+    return !filterField || filterValue == null || filterValue === "" ||
+      (Object.hasOwn(row, filterField) && String(row[filterField]) === filterValue);
+  }).map((row) => ({ ...row })),
 );
 
 watch(
@@ -119,7 +121,7 @@ async function syncTableCurrentRow(): Promise<void> {
   table.setCurrentRow(row);
 }
 
-watch(() => props.selectedRowId, () => {
+watch(() => [props.selectedRowId, props.filterField, props.filterValue], () => {
   void syncTableCurrentRow();
 });
 
@@ -192,8 +194,10 @@ function onClearFilterClick(): void {
   color: var(--color-text-primary);
 }
 
-.data-table__el :deep(.data-table__row--selected > td) {
+.data-table__el :deep(.data-table__row--selected > td),
+.data-table__el :deep(.el-table__body tr.current-row > td.el-table__cell) {
   background-color: var(--color-primary-subtle) !important;
+  color: var(--color-text-primary);
 }
 
 .data-table__el :deep(.el-table__row) {

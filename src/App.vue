@@ -5,6 +5,7 @@
  * - 联调/示例：见 composables/app（Mock 面板、数据源切换、本地示例 Schema）。
  */
 import { computed, onMounted, onUnmounted, provide, ref, watch } from "vue";
+import { hasRegistryBindings, wantsInlineSchemaData } from "../shared/agent/inlineSchemaData";
 import { businessJson, type BusinessSessionView } from "@/cloudmap/businessApi";
 import {
   buildCloudMapHandoffSearch,
@@ -626,7 +627,7 @@ const mockLab = useAppMockLab({
   applySchemaFromText,
 });
 
-/** 数据源 Mock/MCP 切换与 Registry 刷新 */
+/** 本地 Mock 数据与 Registry 刷新 */
 const dataProviderLab = useAppDataProviderLab({
   syncMockFormFromDataSources: mockLab.syncMockFormFromDataSources,
 });
@@ -667,31 +668,17 @@ const {
 } = mockLab;
 
 /**
- * 数据源提供者实验室：Mock/MCP 切换、Registry 刷新、MCP tools/list、catalog
+ * 本地 Mock 数据与目录联调
  */
 const {
   dataServiceStatus,
   dataRefreshBusy,
   dataRefreshError,
-  providerSwitchBusy,
-  providerSwitchMessage,
-  runtimeProviderSwitchSupported,
-  mcpToolNames,
-  mcpToolsBusy,
-  mcpToolsError,
   catalogOrigin,
   catalogBusy,
   catalogError,
-  configuredDataProvider,
-  lastEffectiveDataProvider,
   businessDataEffectPreview,
-  isDataProviderDegraded,
   loadDataServiceStatus,
-  onSelectDataProvider,
-  onResetDataProviderToEnv,
-  isConfiguredProviderActive,
-  isEffectiveProviderActive,
-  onListMcpTools,
   onFetchDataCatalog,
   onRefreshBusinessData,
 } = dataProviderLab;
@@ -724,7 +711,7 @@ const {
 /**
  * 监听右侧 Mock 面板激活。
  * 回调不返回清理函数。
- * 作用：切到 Mock 时刷新 Provider 状态供切换与高亮展示。
+ * 作用：切到 Mock 时刷新数据服务状态。
  */
 watch(activeRightPanel, (panel) => {
   if (panel === "mock") {
@@ -1432,7 +1419,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
       result.assistantMessage ??
       `Agent 未返回有效 Schema（模式: ${result.adapterMode}）`;
     /** 如果基准 Schema 存在，则修复 */
-    if (useBaselineForCommit && baselineSchema) {
+    if (!wantsInlineSchemaData(message) && useBaselineForCommit && baselineSchema) {
       const fallback = repairFromBaselineIntentOnly(baselineSchema, message, {
         toolCalls: result.metadata?.toolCalls,
         currentSchemaEmbeddedInGoal: result.currentSchemaEmbeddedInGoal,
@@ -1450,7 +1437,7 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
         return;
       }
       /** 如果修复失败，则设置拒绝的 Schema 文本为空 */
-    } else if (shouldPreferGraphViewIntent(message)) {
+    } else if (!wantsInlineSchemaData(message) && shouldPreferGraphViewIntent(message)) {
       const preset = buildGraphViewOnlyPageSchema();
       const committedSchemaText = JSON.stringify(preset, null, 2);
       schemaText.value = committedSchemaText;
@@ -1904,7 +1891,6 @@ async function initializeStandardWorkspace(): Promise<void> {
   /** 加载数据源状态 */
   await loadDataServiceStatus();
   /** 刷新业务数据 */
-  void onRefreshBusinessData();
   /** 获取当前会话 id */
   const active = sessionStore.value.activeConversationId;
   /** 如果当前会话 id 存在且合法，则设置 Harness 会话 id */
@@ -1998,6 +1984,21 @@ const componentCount = computed(() => activeSchema.value?.components.length ?? 0
 const activeReportDocument = computed(() =>
   lastReportParseResult.value?.success ? lastReportParseResult.value.data : null,
 );
+
+const needsRegistryData = computed(() => {
+  if (!demoWorkspace.value || isCloudMapDemo.value) return false;
+  if (renderArtifact.value === "ui-schema") return hasRegistryBindings(activeSchema.value?.components ?? []);
+  if (renderArtifact.value === "business-report") {
+    const components = activeReportDocument.value?.sections.flatMap(section =>
+      section.blocks.flatMap(block => block.type === "component" ? [block.component] : [])) ?? [];
+    return hasRegistryBindings(components);
+  }
+  return false;
+});
+
+watch(needsRegistryData, (needed) => {
+  if (needed) void onRefreshBusinessData();
+});
 
 /** 报告验证摘要 */
 const reportValidationSummary = computed(() => {
@@ -2676,54 +2677,9 @@ const componentTypes = computed(() => {
           </div>
 
           <div class="app__data-provider" aria-label="业务数据来源">
-            <h4 class="app__mock-subtitle">业务数据来源（Mock / MCP）</h4>
-            <p v-if="!runtimeProviderSwitchSupported" class="app__data-error app__provider-unsupported" role="alert">
-              当前 <code>npm run server</code> 进程较旧，无法在页面切换 Mock/MCP。请停止终端中的 server
-              后重新执行 <code>npm run server</code>，再打开本抽屉重试。
-            </p>
-            <div class="app__provider-switch" role="group" aria-label="切换服务端 Provider">
-              <button type="button" class="app__btn app__btn--chip app__provider-option"
-                :class="{ 'app__btn--active': isConfiguredProviderActive('mock') }"
-                :disabled="providerSwitchBusy || dataRefreshBusy || !runtimeProviderSwitchSupported"
-                @click="onSelectDataProvider('mock')">
-                Mock 本地演示
-              </button>
-              <button type="button" class="app__btn app__btn--chip app__provider-option"
-                :class="{ 'app__btn--active': isConfiguredProviderActive('mcp') }"
-                :disabled="providerSwitchBusy || dataRefreshBusy || !runtimeProviderSwitchSupported"
-                @click="onSelectDataProvider('mcp')">
-                MCP 远程服务
-              </button>
-            </div>
-            <p class="app__patch-note app__provider-meta">
-              当前配置：<strong>{{ configuredDataProvider ?? "—" }}</strong>
-              · 环境变量默认：<code>{{ dataServiceStatus?.envProvider ?? "—" }}</code>
-              <template v-if="dataServiceStatus?.providerOverride">
-                · <span class="app__provider-override">已临时覆盖环境变量</span>
-                <button type="button" class="app__link-btn" :disabled="providerSwitchBusy || dataRefreshBusy"
-                  @click="onResetDataProviderToEnv">
-                  恢复环境默认
-                </button>
-              </template>
-            </p>
-            <div v-if="lastEffectiveDataProvider || businessDataEffectPreview.refreshedAt" class="app__provider-effect"
-              aria-live="polite">
-              <p class="app__provider-effect-title">切换 / 刷新后的数据效果</p>
-              <div class="app__provider-badges">
-                <span class="app__provider-badge"
-                  :class="{ 'app__provider-badge--active': isEffectiveProviderActive('mock') }">
-                  写入 Mock
-                </span>
-                <span class="app__provider-badge"
-                  :class="{ 'app__provider-badge--active': isEffectiveProviderActive('mcp') }">
-                  写入 MCP
-                </span>
-              </div>
-              <p v-if="isDataProviderDegraded" class="app__data-error app__provider-degraded" role="status">
-                已配置 {{ configuredDataProvider }}，但实际写入
-                {{ lastEffectiveDataProvider }}（MCP_FALLBACK_TO_MOCK 或 MCP 不可用）。
-                若需要纯 Mock，请点上方「Mock 本地演示」切换配置（需新版 server）。
-              </p>
+            <h4 class="app__mock-subtitle">本地 Mock 数据</h4>
+            <p class="app__patch-note">数据来源 <code>{{ dataServiceStatus?.envProvider ?? "mock" }}</code></p>
+            <div class="app__provider-effect" aria-live="polite">
               <ul class="app__provider-metrics">
                 <li>卫星总数 <strong>{{ businessDataEffectPreview.total }}</strong></li>
                 <li>正常 <strong>{{ businessDataEffectPreview.normal }}</strong></li>
@@ -2732,36 +2688,19 @@ const componentTypes = computed(() => {
                 <li>列表行数 <strong>{{ businessDataEffectPreview.inventoryRows }}</strong></li>
               </ul>
               <p v-if="businessDataEffectPreview.refreshedAt" class="app__patch-note">
-                最近刷新：<code>{{ businessDataEffectPreview.refreshedAt }}</code>
+                最近刷新 <code>{{ businessDataEffectPreview.refreshedAt }}</code>
               </p>
             </div>
-            <p v-if="providerSwitchMessage" class="app__provider-msg" role="status">
-              {{ providerSwitchMessage }}
-            </p>
-            <p class="app__patch-note">
-              切换后自动调用 <code>POST /api/data/refresh</code> 写入 DataSource，右侧预览区图表/卡片会立即更新。
-              <template v-if="dataServiceStatus?.mcpTransport">
-                MCP 传输：<code>{{ dataServiceStatus.mcpTransport }}</code>
-              </template>
-            </p>
             <div class="app__actions">
               <button type="button" class="app__btn" :disabled="dataRefreshBusy" @click="onRefreshBusinessData">
-                {{ dataRefreshBusy ? "刷新中…" : "从数据源刷新业务数据" }}
-              </button>
-              <button v-if="configuredDataProvider === 'mcp'" type="button" class="app__btn" :disabled="mcpToolsBusy"
-                @click="onListMcpTools">
-                {{ mcpToolsBusy ? "列举中…" : "MCP tools/list" }}
+                {{ dataRefreshBusy ? "刷新中…" : "刷新本地 Mock 数据" }}
               </button>
               <button type="button" class="app__btn" :disabled="catalogBusy" @click="onFetchDataCatalog">
-                {{ catalogBusy ? "拉取中…" : "DataSource catalog" }}
+                {{ catalogBusy ? "读取中…" : "数据源目录" }}
               </button>
             </div>
-            <p v-if="catalogOrigin" class="app__patch-note">Catalog 来源：<code>{{ catalogOrigin }}</code></p>
+            <p v-if="catalogOrigin" class="app__patch-note">目录来源 <code>{{ catalogOrigin }}</code></p>
             <p v-if="catalogError" class="app__data-error" role="alert">{{ catalogError }}</p>
-            <p v-if="mcpToolNames.length > 0" class="app__patch-note">
-              MCP 工具（{{ mcpToolNames.length }}）：<code>{{ mcpToolNames.join(", ") }}</code>
-            </p>
-            <p v-if="mcpToolsError" class="app__data-error" role="alert">{{ mcpToolsError }}</p>
             <p v-if="dataRefreshError" class="app__data-error" role="alert">{{ dataRefreshError }}</p>
           </div>
         </template>
@@ -3973,27 +3912,6 @@ code {
   padding-top: 16px;
 }
 
-.app__provider-switch {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 10px 0 8px;
-}
-
-.app__provider-option {
-  min-width: 9.5rem;
-  justify-content: center;
-}
-
-.app__provider-meta {
-  margin-top: 4px;
-}
-
-.app__provider-override {
-  color: var(--color-warning, #b45309);
-  font-weight: 600;
-}
-
 .app__link-btn {
   margin-left: 8px;
   padding: 0;
@@ -4018,34 +3936,6 @@ code {
   background: var(--color-surface-muted);
 }
 
-.app__provider-effect-title {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.app__provider-badges {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.app__provider-badge {
-  font-size: 11px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--color-border-strong);
-  color: var(--color-text-muted);
-  background: var(--color-surface);
-}
-
-.app__provider-badge--active {
-  border-color: var(--color-primary);
-  background: var(--color-primary-subtle);
-  color: var(--color-text-primary);
-  font-weight: 600;
-}
-
 .app__provider-metrics {
   margin: 0;
   padding-left: 18px;
@@ -4059,17 +3949,6 @@ code {
   font-size: 12px;
   color: var(--color-primary);
   line-height: 1.45;
-}
-
-.app__provider-degraded {
-  margin: 0 0 8px;
-  font-size: 12px;
-}
-
-.app__provider-unsupported {
-  margin: 8px 0 10px;
-  font-size: 12px;
-  line-height: 1.5;
 }
 
 .app__data-error {
