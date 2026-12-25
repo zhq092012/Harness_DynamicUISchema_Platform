@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import express from "express";
 import { build, preview } from "vite";
@@ -10,11 +10,27 @@ import {
   type LocalRun,
 } from "./cloudmapLocalDemoData.ts";
 
-const host = "127.0.0.1";
+/** 演示入口监听地址：默认 0.0.0.0，允许局域网访问 7310 */
+const host = process.env.CLOUDMAP_LOCAL_HOST?.trim() || "0.0.0.0";
+const loopback = "127.0.0.1";
 const browserPort = Number(process.env.CLOUDMAP_LOCAL_BROWSER_PORT || 7310);
 const apiPort = Number(process.env.CLOUDMAP_LOCAL_API_PORT || 7311);
-const browserOrigin = `http://${host}:${browserPort}`;
-const apiOrigin = `http://${host}:${apiPort}`;
+const browserOrigin = `http://${loopback}:${browserPort}`;
+const apiOrigin = `http://${loopback}:${apiPort}`;
+
+/** 列出本机非回环 IPv4 地址，供局域网访问与登录 Origin 校验使用 */
+function localIpv4Addresses(): string[] {
+  const ips: string[] = [];
+  for (const list of Object.values(networkInterfaces())) {
+    for (const net of list ?? []) {
+      if (net.family === "IPv4" && !net.internal) ips.push(net.address);
+    }
+  }
+  return [...new Set(ips)];
+}
+const lanIps = localIpv4Addresses();
+const publicOrigin = process.env.CLOUDMAP_LOCAL_PUBLIC_ORIGIN?.trim()
+  || (lanIps[0] ? `http://${lanIps[0]}:${browserPort}` : browserOrigin);
 const mock = express();
 mock.use(express.json());
 const scope = process.env.CLOUDMAP_LOCAL_SCOPE_ID?.trim() || "archive-lab";
@@ -134,7 +150,7 @@ mock.post("/entities", (req, res) => {
   res.json({ label: node.label, description: "本地轨迹异常联调用的实体节点。" });
 });
 
-const mockServer = mock.listen(0, host);
+const mockServer = mock.listen(0, loopback);
 await once(mockServer, "listening");
 const address = mockServer.address();
 if (!address || typeof address === "string") throw new Error("本地模拟服务未启动");
@@ -146,8 +162,8 @@ process.once("exit", () => {
 });
 Object.assign(process.env, {
   NODE_ENV: "development", LOAD_ENV_NO_OVERRIDE: "1",
-  HARNESS_API_HOST: host, HARNESS_API_PORT: String(apiPort),
-  BUSINESS_LOCAL_LOGIN: "1", BUSINESS_AUTH_REQUIRED: "1", BUSINESS_PUBLIC_ORIGIN: browserOrigin,
+  HARNESS_API_HOST: loopback, HARNESS_API_PORT: String(apiPort),
+  BUSINESS_LOCAL_LOGIN: "1", BUSINESS_AUTH_REQUIRED: "1", BUSINESS_PUBLIC_ORIGIN: publicOrigin,
   BUSINESS_WORKSPACE_DEMO: "1",
   BUSINESS_RUN_DATA_DIR: runDirectory,
   DATA_PROVIDER: "mock", HARNESS_BASE_URL: upstream, DEEP_ANALYSIS_PROXY_TARGET: upstream,
@@ -173,7 +189,9 @@ try {
   const config = { configLoader: "runner" as const, build: { outDir } };
   await build(config);
   await preview({ ...config, preview: { host, port: browserPort, strictPort: true, proxy } });
-  console.log(`\n云图演示：${browserOrigin}\n云图账号 cloudmap / cloudmap\n业务空间：${scope}\n`);
+  console.log(`\n云图演示：${browserOrigin}（监听 ${host}:${browserPort}）`);
+  for (const ip of lanIps) console.log(`局域网访问：http://${ip}:${browserPort}`);
+  console.log(`云图账号 cloudmap / cloudmap\n业务空间：${scope}\n`);
   process.once("SIGINT", () => process.exit(0));
   process.once("SIGTERM", () => process.exit(0));
 } catch (error) {

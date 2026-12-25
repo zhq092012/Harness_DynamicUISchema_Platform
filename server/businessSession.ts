@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { networkInterfaces } from "node:os";
 import type { Express, Request, Response } from "express";
 import * as oidc from "openid-client";
 import { z } from "zod";
@@ -104,8 +105,15 @@ export function registerBusinessSessions(app: Express) {
     || (Object.hasOwn(systems, "cloudmap") ? "cloudmap"
       : entries.find(([, config]) => config.label.includes("云图"))?.[0] ?? "");
   const publicOrigin = configuredOrigin?.origin ?? "";
-  /** 本地联调时允许 localhost / 127.0.0.1 / ::1 等同机回环来源，避免入口地址不一致导致 403 */
-  const loopbackHosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+  /** 本地联调时允许同机回环与本机 IPv4 来源（含 0.0.0.0 监听），避免入口地址不一致导致 403 */
+  const localHosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+  if (local) {
+    for (const list of Object.values(networkInterfaces())) {
+      for (const net of list ?? []) {
+        if (net.family === "IPv4" && !net.internal) localHosts.add(net.address);
+      }
+    }
+  }
   function isAllowedOrigin(origin: string | undefined): boolean {
     if (!origin) return false;
     if (origin === publicOrigin) return true;
@@ -114,8 +122,8 @@ export function registerBusinessSessions(app: Express) {
       const candidate = new URL(origin);
       return candidate.protocol === "http:"
         && candidate.port === configuredOrigin.port
-        && loopbackHosts.has(candidate.hostname)
-        && loopbackHosts.has(configuredOrigin.hostname);
+        && localHosts.has(candidate.hostname)
+        && (localHosts.has(configuredOrigin.hostname) || configuredOrigin.hostname === "0.0.0.0");
     } catch {
       return false;
     }
