@@ -66,8 +66,12 @@ const sdkObservations = computed<DemoObservation[]>(() => {
   }));
 });
 const candidateIds = computed(() => sdkObservations.value.map((item) => item.id));
+/** 左侧异常勾选：作为流程输入的异常选择入口。 */
+const selectedAnomalies = ref<string[]>([]);
+watch(sdkObservations, list => { selectedAnomalies.value = list.map(item => item.id); }, { immediate: true });
 
 const pane = ref<"step" | "deep" | "node">("step");
+const stepPanel = ref<InstanceType<typeof CloudMapDeepAnalysisPanel> | null>(null);
 const focused = ref("");
 const graphPanel = ref<HTMLElement | null>(null);
 const dialog = ref<HTMLDialogElement | null>(null);
@@ -203,6 +207,19 @@ function focusNode(id: string): void {
   pane.value = "node";
 }
 
+/** 步骤面板 Agent 编排联动中间关系图。 */
+async function focusStepFromOrchestration(stepId: string): Promise<void> {
+  const index = flowSteps.value.findIndex(item => item.id === stepId);
+  await focusFlowStep(stepId, Math.max(0, index));
+}
+
+/** 分析关系图顶部「Agent 编排」：打开步骤面板的编排弹框。 */
+async function openOrchestration(): Promise<void> {
+  pane.value = "step";
+  await nextTick();
+  stepPanel.value?.openOrchestration();
+}
+
 /** 顶部流程按钮：切换到步骤页并滚动到对应阶段列。 */
 async function focusFlowStep(stepId: string, index: number): Promise<void> {
   pane.value = "step";
@@ -261,32 +278,38 @@ function closeReport(): void {
           :handoff-creating="handoffCreating" :handoff-error="handoffError"
           @create-handoff="createHandoffRun" />
         <section class="demo-stack">
-          <h3>{{ handoffAnomalies.length ? '输入异常信息' : '异常事件' }}</h3>
+          <h3>{{ handoffAnomalies.length ? '输入异常信息' : '异常事件' }}
+            <small v-if="sdkObservations.length">已选 {{ selectedAnomalies.length }} / {{ sdkObservations.length }}</small></h3>
           <p class="demo-muted">{{ sdkObservations.length
             ? (handoffAnomalies.length ? `来自云图跳转的 ${sdkObservations.length} 条输入异常` : `来自所选案例的 ${sdkObservations.length} 条预设异常`)
             : '选择案例并新建批次后显示' }}</p>
-          <div v-for="item in sdkObservations" :key="item.id" class="demo-basket-card"
-            data-kind="anomaly" :class="{ active: focused === item.id }">
+          <label v-for="item in sdkObservations" :key="item.id" class="demo-basket-card"
+            data-kind="anomaly" :class="{ active: focused === item.id, selected: selectedAnomalies.includes(item.id) }">
+            <input v-model="selectedAnomalies" type="checkbox" :value="item.id" @click.stop>
             <button type="button" @click="focusNode(item.id)">
               <strong>{{ item.name }}</strong><small>{{ item.id }} · {{ item.type }}</small>
             </button>
-          </div>
+          </label>
         </section>
       </aside>
 
       <section class="demo-panel demo-graph" aria-label="分析关系图">
         <div class="demo-graph-head">
-          <h3>分析关系图</h3><button type="button"
-            @click="graphPanel?.scrollTo({ left: 0, top: 0, behavior: 'smooth' })">回到输入</button>
+          <h3>分析关系图</h3>
+          <div class="demo-graph-head__actions">
+            <button type="button" class="demo-graph-head__orch" @click="openOrchestration">Agent 编排</button>
+            <button type="button"
+              @click="graphPanel?.scrollTo({ left: 0, top: 0, behavior: 'smooth' })">回到输入</button>
+          </div>
         </div>
         <div ref="graphPanel" class="demo-graph-scroll" tabindex="0" aria-label="可滚动的分析图">
           <div class="demo-graph-canvas" :style="{ width: graph.width + 'px', height: graph.height + 'px' }">
+            <span v-for="index in graph.visibleColumns - 1" :key="'sep' + index" class="demo-column-separator"
+              :style="{ left: index * columnWidth + 'px' }" aria-hidden="true" />
             <strong v-for="(label, index) in graphLabels.slice(0, graph.visibleColumns)" :key="label"
               class="demo-column-label" :style="{ left: index * columnWidth + 16 + 'px' }">{{ label }}</strong>
-            <svg class="demo-edges" :width="graph.width" :height="graph.height" aria-hidden="true">
-              <path v-for="edge in graph.edges" :key="edge.id" :d="edge.path"
-                :class="{ related: graphRelated.has(edge.source) && graphRelated.has(edge.target) }" />
-            </svg>
+            <span v-for="index in graph.visibleColumns - 1" :key="'arrow' + index" class="demo-column-arrow"
+              :style="{ left: index * columnWidth - 7 + 'px' }" aria-hidden="true">→</span>
             <button v-for="entry in graph.nodes" :key="entry.id" type="button" class="demo-graph-card"
               :class="{ active: focused === entry.id, related: graphRelated.has(entry.id) }"
               :data-kind="graphNodeKind(entry)"
@@ -305,9 +328,11 @@ function closeReport(): void {
           <button type="button" data-pane="deep" :aria-pressed="pane === 'deep'" @click="pane = 'deep'">运行日志</button>
           <button type="button" data-pane="node" :aria-pressed="pane === 'node'" @click="pane = 'node'">节点属性</button>
         </div>
-        <CloudMapDeepAnalysisPanel v-if="pane === 'step'" section="step" class="demo-inspector-pane" data-pane="step"
+        <CloudMapDeepAnalysisPanel v-if="pane === 'step'" ref="stepPanel" section="step" class="demo-inspector-pane" data-pane="step"
           :deep="deep" :permissions="permissions" :focused-step-id="focusedStepId"
-          @preview="previewSdkDocument" @focus="focus($event, false)" @open-result="focusNode" />
+          :anomaly-ids="selectedAnomalies"
+          @preview="previewSdkDocument" @focus="focus($event, false)" @open-result="focusNode"
+          @focus-step="focusStepFromOrchestration" />
         <CloudMapDeepAnalysisPanel v-else-if="pane === 'deep'" section="analysis" class="demo-inspector-pane"
           data-pane="deep" :deep="deep" :permissions="permissions" @preview="previewSdkDocument" @focus="focus($event, false)" />
         <CloudMapNodePropertyPanel v-else class="demo-inspector-pane" data-pane="node" :node="focusedNode"
@@ -477,6 +502,13 @@ function closeReport(): void {
   font-size: 14px;
 }
 
+.demo-panel h3 small {
+  margin-left: 6px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 400;
+}
+
 .demo-panel h4 {
   font-size: 12px;
 }
@@ -521,14 +553,27 @@ function closeReport(): void {
 }
 
 .demo-basket-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 6px;
   border: 1px solid var(--color-border);
   border-left: 2px solid var(--color-warning, #bd7718);
   border-radius: 5px;
   background: var(--color-surface-muted);
+  cursor: pointer;
 }
+
+.demo-basket-card>input { flex: none; margin: 4px 0 0; accent-color: var(--color-primary); }
+.demo-basket-card>button { flex: 1; min-width: 0; }
 
 .demo-basket-card.active {
   border-color: var(--demo-accent);
+}
+
+.demo-basket-card.selected {
+  background: var(--color-info-surface);
+  border-color: var(--color-primary);
 }
 
 .demo-basket-card>button,
@@ -571,6 +616,17 @@ button.demo-basket-card {
   border-bottom: 1px solid var(--color-border);
 }
 
+.demo-graph-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.demo-graph-head__orch {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
 .demo-graph-scroll {
   flex: 1;
   min-height: 0;
@@ -590,21 +646,22 @@ button.demo-basket-card {
   color: var(--color-text-secondary);
 }
 
-.demo-edges {
+.demo-column-separator {
   position: absolute;
-  inset: 0;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed color-mix(in srgb, var(--color-border-strong) 70%, var(--color-text-secondary));
   pointer-events: none;
+  opacity: .7;
 }
 
-.demo-edges path {
-  fill: none;
-  stroke: var(--color-border-strong);
-  stroke-width: 2;
-}
-
-.demo-edges path.related {
-  stroke: var(--demo-accent);
-  stroke-width: 3;
+.demo-column-arrow {
+  position: absolute;
+  top: 15px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 16px;
+  pointer-events: none;
 }
 
 .cloudmap-demo .demo-graph-card {
@@ -805,13 +862,6 @@ button.demo-basket-card {
   color: var(--color-accent);
 }
 
-[data-theme="dark-navy"] .demo-edges path {
-  stroke: var(--graph-edge-stroke);
-}
-
-[data-theme="dark-navy"] .demo-edges path.related {
-  stroke: var(--color-accent);
-}
 
 [data-theme="dark-navy"] .cloudmap-demo button:not(.demo-primary):is(.active, [aria-pressed="true"]),
 [data-theme="dark-navy"] .demo-basket-card.active {

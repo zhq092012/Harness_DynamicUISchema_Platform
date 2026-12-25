@@ -4,7 +4,7 @@
  * 自动模式调用 SDK runAll，手动模式点一次调 SDK nextStep；
  * 每步的返回信息（输入依赖、输出 key、agent 调用、错误）在此展示。
  */
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import CloudMapSdkMarkdown from "@/cloudmap/CloudMapSdkMarkdown.vue";
 import type { ReportDocument } from "@/schema/reportSchema";
 import type { DemoArtifact } from "@/cloudmap/cloudMapDemo";
@@ -15,6 +15,12 @@ import {
   type CloudMapDeepAnalysis,
 } from "@/cloudmap/cloudMapDeepAnalysis";
 import { buildSdkPlanDocument } from "@/cloudmap/cloudMapSdkPlanDocument";
+import {
+  buildStepOrchestration,
+  highlightStepOrchestration,
+  inputCandidatesForStep,
+  type StepLike,
+} from "@/cloudmap/cloudMapStepOrchestration";
 
 const props = defineProps<{
   deep: CloudMapDeepAnalysis;
@@ -28,6 +34,8 @@ const props = defineProps<{
   query?: DemoQuerySnapshot;
   /** 现有产物，用于文书模板的版本链。 */
   artifacts?: readonly DemoArtifact[];
+  /** 左侧异常勾选结果，用于文书上下文。 */
+  anomalyIds?: readonly string[];
 }>();
 
 const emit = defineEmits<{
@@ -36,6 +44,8 @@ const emit = defineEmits<{
   /** 在关系图中聚焦某个 SDK 步骤产物。 */
   focus: [ref: string];
   "open-result": [ref: string];
+  /** 聚焦某个步骤列（Agent 编排联动中间关系图）。 */
+  "focus-step": [stepId: string];
 }>();
 
 const {
@@ -129,7 +139,7 @@ function documentContext() {
     caseName: caseName.value,
     query: props.query,
     artifacts: props.artifacts,
-    anomalyIds: anomalyIds.value,
+    anomalyIds: props.anomalyIds ?? anomalyIds.value,
   };
 }
 
@@ -145,6 +155,90 @@ function focusStep(stepId: string): void {
   const firstKey = Object.keys(result?.outputs ?? {})[0] ?? Object.keys(result?.presentations ?? {})[0];
   emit("focus", firstKey ? sdkArtifactRef(stepId, firstKey) : sdkArtifactRef(stepId, ""));
 }
+
+/** 演示交互：输入选择、审批、Agent 编排（本地态，与 SDK 执行并存）。 */
+const chosenInputs = ref<Record<string, string[]>>({});
+const approvalNotes = ref<Record<string, string>>({});
+const approvals = ref<Record<string, "approved" | "rejected">>({});
+const showOrchestration = ref(false);
+const orchestrationStepId = ref("");
+
+const stepLikes = computed<StepLike[]>(() => {
+  const statusById = new Map(steps.value.map(item => [item.step_id, item.status]));
+  return stepDefs.value.map(item => ({
+    step_id: item.step_id,
+    name: item.name,
+    requires: item.requires,
+    outputs: item.outputs,
+    status: statusById.get(item.step_id),
+  }));
+});
+const orchestration = computed(() => buildStepOrchestration(stepLikes.value));
+const activeOrchestrationStepId = computed(() =>
+  orchestrationStepId.value || selectedStepId.value || orchestration.value.nodes[0]?.step_id || "");
+const orchestrationHighlight = computed(() => highlightStepOrchestration(orchestration.value, activeOrchestrationStepId.value));
+const orchNodeWidth = 260;
+const orchNodeHeight = 54;
+const orchRowGap = 44;
+const orchGraph = computed(() => {
+  const nodes = orchestration.value.nodes.map((step, index) => ({
+    ...step,
+    x: 24,
+    y: 16 + index * (orchNodeHeight + orchRowGap),
+  }));
+  const positions = new Map(nodes.map(node => [node.step_id, node]));
+  const edges = orchestration.value.edges.flatMap(edge => {
+    const from = positions.get(edge.from);
+    const to = positions.get(edge.to);
+    if (!from || !to) return [];
+    const startX = from.x + orchNodeWidth / 2;
+    const startY = from.y + orchNodeHeight;
+    const endX = to.x + orchNodeWidth / 2;
+    const endY = to.y;
+    const middle = (startY + endY) / 2;
+    return [{
+      id: edge.id, from: edge.from, to: edge.to,
+      path: `M ${startX} ${startY} C ${startX} ${middle}, ${endX} ${middle}, ${endX} ${endY}`,
+    }];
+  });
+  return {
+    nodes, edges,
+    width: orchNodeWidth + 48,
+    height: nodes.length * (orchNodeHeight + orchRowGap) + 16,
+  };
+});
+const selectedInputCandidates = computed(() => inputCandidatesForStep(stepLikes.value, selectedStepId.value));
+const selectedChosenInputs = computed<string[]>({
+  get: () => chosenInputs.value[selectedStepId.value] ?? selectedInputCandidates.value.map(item => item.key),
+  set: value => { chosenInputs.value[selectedStepId.value] = value; },
+});
+const selectedApproval = computed(() => approvals.value[selectedStepId.value]);
+const selectedApprovalNote = computed<string>({
+  get: () => approvalNotes.value[selectedStepId.value] ?? "",
+  set: value => { approvalNotes.value[selectedStepId.value] = value; },
+});
+
+function pickOrchestrationStep(stepId: string): void {
+  orchestrationStepId.value = stepId;
+  focusStep(stepId);
+  emit("focus-step", stepId);
+}
+function decideApproval(approve: boolean): void {
+  approvals.value[selectedStepId.value] = approve ? "approved" : "rejected";
+}
+function approvalLabel(value?: "approved" | "rejected"): string {
+  return value === "approved" ? "审批通过" : value === "rejected" ? "已驳回" : "待审批";
+}
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape" && showOrchestration.value) showOrchestration.value = false;
+}
+onMounted(() => window.addEventListener("keydown", onKeydown));
+onUnmounted(() => window.removeEventListener("keydown", onKeydown));
+
+/** 供工作区顶部「Agent 编排」按钮打开弹框。 */
+defineExpose({
+  openOrchestration: () => { showOrchestration.value = true; },
+});
 </script>
 
 <template>
@@ -230,6 +324,21 @@ function focusStep(stepId: string): void {
         <dt>现有输出</dt><dd>{{ selectedBinding.outputMapping }}</dd>
         <dt>执行结果</dt><dd>{{ selectedResult ? statusLabel(selectedResult.status) : '尚无返回' }}</dd>
       </dl>
+      <template v-if="selectedInputCandidates.length">
+        <h5>执行输入选择</h5>
+        <label v-for="item in selectedInputCandidates" :key="item.key" class="da-choice">
+          <input v-model="selectedChosenInputs" type="checkbox" :value="item.key">
+          <span>{{ item.key }} · {{ item.from }}</span>
+        </label>
+      </template>
+      <section class="da-approval">
+        <h5>审批 <small>{{ approvalLabel(selectedApproval) }}</small></h5>
+        <textarea v-model="selectedApprovalNote" rows="2" placeholder="填写审批说明" class="da-textarea" />
+        <div class="da-actions">
+          <button type="button" class="da-btn" :class="{ 'da-btn--primary': selectedApproval === 'approved' }" @click="decideApproval(true)">审批通过</button>
+          <button type="button" class="da-btn" :class="{ 'da-btn--primary': selectedApproval === 'rejected' }" @click="decideApproval(false)">驳回</button>
+        </div>
+      </section>
       <template v-if="selectedResult">
         <p class="da-muted">耗时 {{ selectedResult.elapsed }}s · 下一阶段 {{ selectedResult.nextStep || '完成' }}</p>
         <p v-if="selectedResult.failed.length || selectedResult.missing.length" class="da-note da-note--warn">
@@ -280,6 +389,39 @@ function focusStep(stepId: string): void {
     </details>
     </template>
   </section>
+  <Teleport to="body">
+    <div v-if="showOrchestration && orchGraph.nodes.length" class="da-orch-mask" @click.self="showOrchestration = false">
+      <div class="da-orch-dialog" role="dialog" aria-modal="true" aria-label="Agent 编排关系图">
+        <header class="da-orch-head">
+          <div>
+            <h3>Agent 编排</h3>
+            <small>点击步骤高亮直接上级、下级与连线</small>
+          </div>
+          <button type="button" class="da-btn" @click="showOrchestration = false">关闭</button>
+        </header>
+        <div class="da-orch-scroll">
+          <div class="da-orch-canvas" :style="{ width: orchGraph.width + 'px', height: orchGraph.height + 'px' }">
+            <svg class="da-orch-lines" :width="orchGraph.width" :height="orchGraph.height" aria-hidden="true">
+              <defs>
+                <marker id="da-orch-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#789" /></marker>
+                <marker id="da-orch-arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#3b82f6" /></marker>
+              </defs>
+              <path v-for="edge in orchGraph.edges" :key="edge.id" :d="edge.path"
+                :class="{ highlight: orchestrationHighlight.edges.has(edge.id), dim: !orchestrationHighlight.edges.has(edge.id) }"
+                :marker-end="orchestrationHighlight.edges.has(edge.id) ? 'url(#da-orch-arrow-active)' : 'url(#da-orch-arrow)'" />
+            </svg>
+            <button v-for="(step, index) in orchGraph.nodes" :key="step.step_id" type="button" class="da-orch-node"
+              :class="{ active: activeOrchestrationStepId === step.step_id, related: orchestrationHighlight.nodes.has(step.step_id) && activeOrchestrationStepId !== step.step_id, dim: !orchestrationHighlight.nodes.has(step.step_id) }"
+              :style="{ left: step.x + 'px', top: step.y + 'px', width: orchNodeWidth + 'px', height: orchNodeHeight + 'px' }"
+              @click="pickOrchestrationStep(step.step_id)">
+              <span class="da-orch-node__index">{{ index + 1 }}</span>
+              <span>{{ step.name }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -310,7 +452,7 @@ function focusStep(stepId: string): void {
   border: 1px solid var(--color-border); border-radius: 5px;
 }
 .da-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.da-steps { display: grid; align-content: start; gap: 4px; flex: 1 1 auto; min-height: 240px; overflow: auto; }
+.da-steps { display: grid; align-content: start; gap: 4px; flex: 1 1 auto; min-height: 120px; overflow: auto; }
 .da-step {
   display: flex; gap: 8px; align-items: center; text-align: left; width: 100%;
   font: inherit; color: var(--color-text-primary); background: var(--color-surface);
@@ -342,4 +484,26 @@ function focusStep(stepId: string): void {
 .da-events { color: var(--color-text-secondary); flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .da-events ol { margin: 5px 0 0; padding-left: 18px; flex: 1; min-height: 0; overflow: auto; }
 code { font-size: 11px; overflow-wrap: anywhere; }
+.da-approval h5, .da-detail h5 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.da-approval small { color: var(--color-text-secondary); font-weight: 400; }
+.da-choice { display: flex; align-items: center; gap: 6px; font-size: 11px; padding: 2px 0; overflow-wrap: anywhere; }
+.da-approval { display: grid; gap: 5px; border-top: 1px solid var(--color-border); padding-top: 7px; }
+.da-textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 11px; padding: 5px; color: var(--color-text-primary); background: var(--color-surface-muted); border: 1px solid var(--color-border); border-radius: 5px; resize: vertical; }
+.da-orch-mask { position: fixed; inset: 0; z-index: 2100; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(2, 6, 23, .72); box-sizing: border-box; }
+.da-orch-dialog { width: min(520px, 92vw); height: min(680px, 88vh); display: flex; flex-direction: column; background: var(--color-surface); color: var(--color-text-primary); border: 1px solid var(--color-border-strong); border-radius: 10px; padding: 16px; box-shadow: 0 24px 64px rgba(0, 0, 0, .45); box-sizing: border-box; }
+.da-orch-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--color-border); }
+.da-orch-head h3 { font-size: 16px; }
+.da-orch-head small { display: block; margin-top: 4px; color: var(--color-text-secondary); font-size: 11px; }
+.da-orch-scroll { flex: 1; min-height: 0; overflow: auto; background: var(--color-surface-muted); border-radius: 6px; display: flex; justify-content: center; }
+.da-orch-canvas { position: relative; flex: none; }
+.da-orch-lines { position: absolute; inset: 0; pointer-events: none; }
+.da-orch-lines path { fill: none; stroke: #789; stroke-width: 1.2; }
+.da-orch-lines path.highlight { stroke: var(--color-primary); stroke-width: 2.4; }
+.da-orch-lines path.dim { opacity: .18; }
+.da-orch-node { position: absolute; display: flex; align-items: center; gap: 6px; padding: 4px 8px; text-align: left; font: inherit; font-size: 11px; color: var(--color-text-primary); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 5px; cursor: pointer; transition: opacity .15s, border-color .15s, box-shadow .15s; }
+.da-orch-node span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.da-orch-node__index { color: var(--color-text-secondary); flex: none; }
+.da-orch-node.active { border-color: var(--color-primary); box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-primary) 30%, transparent); }
+.da-orch-node.related { border-color: var(--color-primary); }
+.da-orch-node.dim { opacity: .28; }
 </style>
