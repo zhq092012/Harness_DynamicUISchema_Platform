@@ -10,6 +10,7 @@ import CloudMapSdkSetup from "@/cloudmap/CloudMapSdkSetup.vue";
 import ReportRenderer from "@/runtime/ReportRenderer.vue";
 import type { ReportDocument } from "@/schema/reportSchema";
 import type { DemoObservation } from "@/cloudmap/cloudMapDemo";
+import { stepAccent } from "@/cloudmap/stepAccent";
 import type { CloudMapHandoffPayload } from "../../shared/cloudmapHandoff.ts";
 import {
   bindingOf,
@@ -90,7 +91,8 @@ const flowSteps = computed(() => {
   const source = runtime.length ? runtime : deep.stepDefs.value;
   return source.map((step, index) => ({
     id: step.step_id, name: step.name,
-    status: runtime.length ? step.status ?? "pending" : "pending", index,
+    status: runtime.length ? step.status ?? "pending" : "pending",
+    index,
   }));
 });
 
@@ -267,7 +269,8 @@ function closeReport(): void {
   <main class="cloudmap-workspace cloudmap-demo" aria-label="云图深度分析 · 15 步编排">
     <nav class="demo-steps demo-flow" aria-label="15 步流程">
       <button v-for="step in flowSteps" :key="step.id" type="button" :data-status="step.status"
-        :class="{ active: deep.view.value.currentStep === step.id }" @click="focusFlowStep(step.id, step.index)">
+        :class="{ active: deep.view.value.currentStep === step.id }"
+        @click="focusFlowStep(step.id, step.index)">
         <span>{{ step.index + 1 }}</span><strong>{{ step.name }}</strong><small>{{ statusLabel(step.status) }}</small>
       </button>
     </nav>
@@ -307,13 +310,13 @@ function closeReport(): void {
             <span v-for="index in graph.visibleColumns - 1" :key="'sep' + index" class="demo-column-separator"
               :style="{ left: index * columnWidth + 'px' }" aria-hidden="true" />
             <strong v-for="(label, index) in graphLabels.slice(0, graph.visibleColumns)" :key="label"
-              class="demo-column-label" :style="{ left: index * columnWidth + 16 + 'px' }">{{ label }}</strong>
+              class="demo-column-label" :style="{ left: index * columnWidth + 16 + 'px', '--col-color': stepAccent(index) }">{{ label }}</strong>
             <span v-for="index in graph.visibleColumns - 1" :key="'arrow' + index" class="demo-column-arrow"
               :style="{ left: index * columnWidth - 7 + 'px' }" aria-hidden="true">→</span>
             <button v-for="entry in graph.nodes" :key="entry.id" type="button" class="demo-graph-card"
               :class="{ active: focused === entry.id, related: graphRelated.has(entry.id) }"
               :data-kind="graphNodeKind(entry)"
-              :style="{ left: entry.x + 'px', top: entry.y + 'px', width: cardWidth + 'px' }"
+              :style="{ left: entry.x + 'px', top: entry.y + 'px', width: cardWidth + 'px', '--card-color': stepAccent(entry.column) }"
               :aria-pressed="focused === entry.id" @click="focusNode(entry.id)">
               <small>{{ 'level' in entry.item ? entry.item.level : entry.item.type }}</small>
               <strong :title="graphNodeTitle(entry.item)">{{ graphNodeDisplay(entry.item) }}</strong>
@@ -386,7 +389,7 @@ function closeReport(): void {
   display: flex;
   flex-direction: column;
   color: var(--color-text-primary);
-  gap: 9px;
+  gap: 10px;
   font-size: 13px;
 }
 
@@ -396,33 +399,57 @@ function closeReport(): void {
 
 .cloudmap-demo button {
   font: inherit;
-  color: inherit;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: 5px;
+  font-weight: var(--el-font-weight-primary);
+  color: var(--el-button-text-color);
+  background: var(--el-button-bg-color);
+  border: 1px solid var(--el-button-border-color);
+  border-radius: var(--el-border-radius-base);
   padding: 6px 9px;
   cursor: pointer;
+  transition: color .1s, border-color .1s, background-color .1s;
 }
 
 .cloudmap-demo :deep(.report-renderer) {
   font-size: 14px;
 }
 
-.cloudmap-demo button:hover:not(:disabled),
+.cloudmap-demo button:hover:not(:disabled) {
+  color: var(--el-button-hover-text-color);
+  background: var(--el-button-hover-bg-color);
+  border-color: var(--el-button-hover-border-color);
+}
+
+.cloudmap-demo button:active:not(:disabled) {
+  color: var(--el-button-active-text-color);
+  background: var(--el-button-active-bg-color);
+  border-color: var(--el-button-active-border-color);
+}
+
 .cloudmap-demo button.active {
-  border-color: var(--demo-accent);
+  border-color: var(--el-button-active-border-color);
 }
 
 .cloudmap-demo button:disabled {
-  opacity: 0.5;
-  cursor: default;
+  color: var(--el-button-disabled-text-color);
+  background: var(--el-button-disabled-bg-color);
+  border-color: var(--el-button-disabled-border-color);
+  cursor: not-allowed;
 }
 
 .cloudmap-demo .demo-primary {
-  color: #fff;
-  background: var(--demo-accent);
-  border-color: var(--demo-accent);
-  font-weight: 650;
+  --el-button-text-color: var(--el-color-white);
+  --el-button-bg-color: var(--el-color-primary);
+  --el-button-border-color: var(--el-color-primary);
+  --el-button-hover-text-color: var(--el-color-white);
+  --el-button-hover-bg-color: var(--el-color-primary-light-3);
+  --el-button-hover-border-color: var(--el-color-primary-light-3);
+  --el-button-active-text-color: var(--el-color-white);
+  --el-button-active-bg-color: var(--el-color-primary-dark-2);
+  --el-button-active-border-color: var(--el-color-primary-dark-2);
+  --el-button-disabled-text-color: var(--el-color-white);
+  --el-button-disabled-bg-color: var(--el-color-primary-light-5);
+  --el-button-disabled-border-color: var(--el-color-primary-light-5);
+  font-weight: var(--el-font-weight-primary);
 }
 
 .demo-graph-head {
@@ -432,50 +459,80 @@ function closeReport(): void {
   gap: 8px;
 }
 
+/* 顶部步骤条：细进度导航，只让当前步与异常态带强调色，避免 15 个等权蓝色 chip */
 .demo-steps {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(112px, 1fr);
-  gap: 5px;
+  grid-auto-columns: minmax(104px, 1fr);
+  gap: 0;
   overflow-x: auto;
+  border-bottom: 1px solid var(--color-border);
 }
-
-.demo-flow button[data-status="done"] span { border-color: var(--color-success, #2e7d32); }
-.demo-flow button[data-status="error"] span,
-.demo-flow button[data-status="partial"] span { border-color: var(--color-danger, #c62828); }
-.demo-flow button[data-status="running"] span { border-color: var(--color-primary); }
 
 .demo-steps button {
   display: grid;
-  grid-template-columns: 22px 1fr;
-  gap: 3px;
+  grid-template-columns: 16px 1fr;
+  gap: 6px;
   text-align: left;
   align-items: center;
+  padding: 6px 8px 7px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.demo-steps button:hover:not(:disabled) {
+  border-color: transparent;
+  border-bottom-color: var(--color-border-strong);
+  background: var(--color-surface-muted);
+  color: var(--color-text-primary);
 }
 
 .demo-steps button.active {
-  background: color-mix(in srgb, var(--demo-accent) 12%, var(--color-surface));
+  border-color: transparent;
+  border-bottom-color: var(--demo-accent);
+  background: color-mix(in srgb, var(--demo-accent) 8%, transparent);
+  color: var(--color-text-title);
+  font-weight: 600;
 }
 
 .demo-steps button span {
-  grid-row: span 2;
-  align-self: start;
-  width: 18px;
-  height: 18px;
-  border: 1px solid var(--color-border-strong);
+  grid-row: 1;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--seq-color-outline);
   border-radius: 50%;
   text-align: center;
-  font-size: 11px;
-  line-height: 17px;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--seq-color-dim);
+}
+
+.demo-steps button:is([data-status="running"], [data-status="busy"]) span {
+  color: var(--seq-color-bright);
+  border-color: var(--seq-color);
 }
 
 .demo-steps button.active span {
-  background: var(--demo-accent);
-  border-color: var(--demo-accent);
-  color: #fff;
+  background: var(--seq-color);
+  border-color: var(--seq-color);
+  color: #08222b;
+  font-weight: 700;
 }
 
-.demo-steps button small,
+.demo-steps button small {
+  grid-column: 2;
+  font-size: 10px;
+  color: var(--color-text-muted);
+}
+
+.demo-steps button[data-status="done"] small { color: var(--el-color-success); }
+.demo-steps button:is([data-status="running"], [data-status="busy"]) small { color: var(--el-color-primary); }
+.demo-steps button:is([data-status="error"], [data-status="partial"]) small { color: var(--el-color-danger); }
+
 .demo-muted,
 .demo-source small {
   color: var(--color-text-secondary);
@@ -483,28 +540,30 @@ function closeReport(): void {
 
 .demo-workbench {
   display: grid;
-  grid-template-columns: minmax(220px, 0.75fr) minmax(280px, 2fr) minmax(300px, 1.35fr);
-  gap: 6px;
+  grid-template-columns: minmax(220px, 0.68fr) minmax(300px, 2.2fr) minmax(300px, 1.25fr);
+  gap: 10px;
   flex: 1;
   min-height: 0;
 }
 
 .demo-panel {
   background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: 7px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 8px;
   min-width: 0;
   min-height: 0;
   overflow: auto;
+  box-shadow: var(--shadow-sm);
 }
 
 .demo-panel h3 {
   font-size: 14px;
+  font-weight: 600;
 }
 
 .demo-panel h3 small {
   margin-left: 6px;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   font-size: 11px;
   font-weight: 400;
 }
@@ -517,8 +576,8 @@ function closeReport(): void {
 .demo-inspector {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px;
+  gap: 12px;
+  padding: 12px;
 }
 
 .demo-tabs {
@@ -534,8 +593,9 @@ function closeReport(): void {
 }
 
 .demo-tabs button[aria-pressed="true"] {
-  border-color: var(--demo-accent);
-  color: var(--demo-accent);
+  border-color: var(--el-color-primary-light-5);
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
 }
 
 .demo-stack {
@@ -555,16 +615,15 @@ function closeReport(): void {
 .demo-basket-card {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  padding: 5px 6px;
-  border: 1px solid var(--color-border);
-  border-left: 2px solid var(--color-warning, #bd7718);
-  border-radius: 5px;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 6px;
   background: var(--color-surface-muted);
   cursor: pointer;
 }
 
-.demo-basket-card>input { flex: none; margin: 4px 0 0; accent-color: var(--color-primary); }
+.demo-basket-card>input { flex: none; margin: 3px 0 0; accent-color: var(--demo-accent); }
 .demo-basket-card>button { flex: 1; min-width: 0; }
 
 .demo-basket-card.active {
@@ -572,8 +631,8 @@ function closeReport(): void {
 }
 
 .demo-basket-card.selected {
-  background: var(--color-info-surface);
-  border-color: var(--color-primary);
+  background: var(--color-surface-active);
+  border-color: var(--color-border-selected);
 }
 
 .demo-basket-card>button,
@@ -594,7 +653,8 @@ button.demo-basket-card {
 
 .demo-basket-card small {
   margin-top: 3px;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
+  font-size: 10.5px;
 }
 
 .demo-basket-card label {
@@ -612,7 +672,7 @@ button.demo-basket-card {
 }
 
 .demo-graph-head {
-  padding: 7px 9px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -623,8 +683,8 @@ button.demo-basket-card {
 }
 
 .demo-graph-head__orch {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+  border-color: var(--color-border-strong);
+  color: var(--color-text-primary);
 }
 
 .demo-graph-scroll {
@@ -632,8 +692,6 @@ button.demo-basket-card {
   min-height: 0;
   overflow: auto;
   background-color: var(--color-surface-muted);
-  background-image: radial-gradient(var(--color-border) 0.75px, transparent 0.75px);
-  background-size: 15px 15px;
 }
 
 .demo-graph-canvas {
@@ -642,24 +700,26 @@ button.demo-basket-card {
 
 .demo-column-label {
   position: absolute;
-  top: 16px;
-  color: var(--color-text-secondary);
+  top: 14px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .03em;
+  color: var(--col-color, var(--color-text-secondary));
 }
 
 .demo-column-separator {
   position: absolute;
   top: 0;
   bottom: 0;
-  border-left: 1px dashed color-mix(in srgb, var(--color-border-strong) 70%, var(--color-text-secondary));
+  border-left: 1px dashed color-mix(in srgb, var(--color-border-strong) 55%, transparent);
   pointer-events: none;
-  opacity: .7;
 }
 
 .demo-column-arrow {
   position: absolute;
-  top: 15px;
-  color: var(--color-text-secondary);
-  font-size: 13px;
+  top: 13px;
+  color: var(--color-text-muted);
+  font-size: 12px;
   line-height: 16px;
   pointer-events: none;
 }
@@ -667,28 +727,44 @@ button.demo-basket-card {
 .cloudmap-demo .demo-graph-card {
   box-sizing: border-box;
   height: 98px;
-  padding: 8px 12px;
+  padding: 10px 12px;
   position: absolute;
   display: grid;
-  gap: 3px;
+  gap: 5px;
   align-content: center;
   text-align: left;
-  border-inline-start: 3px solid var(--color-border-strong);
+  border: 1px solid var(--color-border);
+  border-inline-start: 2px solid var(--card-color, var(--color-border-strong));
+  border-radius: 6px;
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sm);
   overflow: hidden;
 }
 
 .cloudmap-demo .demo-graph-card strong {
-  line-height: 1.4;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--color-text-primary);
   overflow-wrap: anywhere;
 }
 
 .demo-graph-card small {
-  color: var(--color-text-secondary);
-  font-size: 11px;
+  color: var(--card-color, var(--color-text-muted));
+  font-size: 10px;
+  letter-spacing: .02em;
 }
 
 .cloudmap-demo .demo-graph-card.related {
-  border-inline-start-color: var(--demo-accent);
+  border-color: var(--color-border-selected);
+  border-inline-start-color: var(--card-color, var(--color-border-selected));
+  background: var(--color-surface-elevated);
+}
+
+.cloudmap-demo .demo-graph-card.active {
+  border-color: var(--color-primary);
+  border-inline-start-color: var(--card-color, var(--color-primary));
+  background: var(--color-surface-active);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-primary) 40%, transparent);
 }
 
 .demo-inspector dl {
@@ -775,21 +851,22 @@ button.demo-basket-card {
 }
 
 [data-theme="dark-navy"] .cloudmap-demo {
-  --demo-kind-color: var(--color-accent);
+  --demo-accent: var(--el-color-primary);
+  --demo-kind-color: var(--step-accent);
   color: var(--color-text-primary);
-  accent-color: var(--color-primary);
+  accent-color: var(--demo-accent);
 }
 
 [data-theme="dark-navy"] .cloudmap-demo [data-kind="anomaly"] {
-  --demo-kind-color: var(--color-warning);
+  --demo-kind-color: var(--anomaly-accent);
 }
 
 [data-theme="dark-navy"] .cloudmap-demo [data-kind="history"] {
   --demo-kind-color: var(--color-text-muted);
 }
 
-[data-theme="dark-navy"] .cloudmap-demo :is([data-kind="plan-analysis"], [data-kind="converge"]) {
-  --demo-kind-color: var(--color-analysis);
+[data-theme="dark-navy"] .cloudmap-demo :is([data-kind="plan-analysis"], [data-kind="converge"], [data-kind="assessment"]) {
+  --demo-kind-color: var(--step-accent);
 }
 
 [data-theme="dark-navy"] .cloudmap-demo [data-kind="blue"] {
@@ -800,10 +877,6 @@ button.demo-basket-card {
   --demo-kind-color: var(--color-danger);
 }
 
-[data-theme="dark-navy"] .cloudmap-demo [data-kind="assessment"] {
-  --demo-kind-color: var(--color-success);
-}
-
 [data-theme="dark-navy"] .demo-panel h3 {
   color: var(--color-text-title);
 }
@@ -812,25 +885,22 @@ button.demo-basket-card {
   background: var(--color-surface-muted);
 }
 
-[data-theme="dark-navy"] .demo-context-card--battlefield {
-  --demo-context-color: var(--color-primary);
-}
-
+[data-theme="dark-navy"] .demo-context-card--battlefield,
 [data-theme="dark-navy"] .demo-context-card--topic {
-  --demo-context-color: var(--color-analysis);
+  --demo-context-color: var(--step-accent);
 }
 
 [data-theme="dark-navy"] .demo-context-card {
   flex-shrink: 0;
-  padding: 8px;
-  border: 1px solid color-mix(in srgb, var(--demo-context-color) 45%, var(--color-border));
-  border-inline-start: 3px solid var(--demo-context-color);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--demo-context-color) 9%, var(--color-surface-inset));
+  padding: 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-inline-start: 1px solid var(--color-border-subtle);
+  border-radius: 6px;
+  background: var(--color-surface-inset);
 }
 
 [data-theme="dark-navy"] .demo-context-card h4 {
-  color: color-mix(in srgb, var(--demo-context-color) 55%, var(--color-text-title));
+  color: var(--color-text-title);
 }
 
 [data-theme="dark-navy"] .cloudmap-demo .demo-context-card .demo-text-btn {
@@ -839,114 +909,141 @@ button.demo-basket-card {
 }
 
 [data-theme="dark-navy"] .cloudmap-demo .demo-context-card .demo-topic-button[aria-pressed="true"] {
-  border-color: var(--demo-context-color);
-  background: color-mix(in srgb, var(--demo-context-color) 23%, var(--color-surface-inset));
+  border-color: var(--color-border-selected);
+  background: var(--color-surface-active);
 }
 
 [data-theme="dark-navy"] .demo-context-card .demo-topic-button[aria-pressed="true"] small {
-  color: color-mix(in srgb, var(--demo-context-color) 40%, var(--color-text-title));
+  color: var(--color-text-secondary);
 }
 
 [data-theme="dark-navy"] .demo-inspector,
-[data-theme="dark-navy"] .demo-graph-head,
-[data-theme="dark-navy"] .demo-graph-card {
-  background: var(--color-surface-raised);
+[data-theme="dark-navy"] .demo-graph-head {
+  background: var(--color-surface);
 }
 
 [data-theme="dark-navy"] .demo-graph-scroll {
-  background-color: var(--graph-canvas-bg);
-  background-image: radial-gradient(var(--color-border-subtle) 0.75px, transparent 0.75px);
+  background-color: var(--color-surface-muted);
+  background-image: none;
 }
 
 [data-theme="dark-navy"] .demo-column-label {
-  color: var(--color-accent);
+  color: var(--col-color, var(--color-text-secondary));
 }
 
+[data-theme="dark-navy"] .cloudmap-demo .demo-tabs button[aria-pressed="true"] {
+  background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-5);
+  color: var(--el-color-primary);
+}
 
-[data-theme="dark-navy"] .cloudmap-demo button:not(.demo-primary):is(.active, [aria-pressed="true"]),
+[data-theme="dark-navy"] .cloudmap-demo :is(.demo-context-card .demo-topic-button)[aria-pressed="true"],
 [data-theme="dark-navy"] .demo-basket-card.active {
   background: var(--color-surface-active);
-  border-color: var(--color-primary);
+  border-color: var(--color-border-selected);
   color: var(--color-text-primary);
 }
 
 [data-theme="dark-navy"] .demo-basket-card:not(.active) {
   background: var(--color-surface-inset);
+  border-color: var(--color-border-subtle);
+}
+
+[data-theme="dark-navy"] .demo-basket-card.selected:not(.active) {
+  background: var(--color-surface-active);
+  border-color: var(--color-border-selected);
 }
 
 [data-theme="dark-navy"] .demo-inspector [data-pane="step"] {
-  --demo-pane-color: var(--color-primary);
+  --demo-pane-color: var(--demo-accent);
 }
 
 [data-theme="dark-navy"] .demo-inspector [data-pane="deep"] {
-  --demo-pane-color: var(--color-analysis);
+  --demo-pane-color: var(--demo-accent);
 }
 
 [data-theme="dark-navy"] .demo-inspector [data-pane="node"] {
-  --demo-pane-color: var(--color-accent);
+  --demo-pane-color: var(--demo-accent);
 }
 
 [data-theme="dark-navy"] .demo-inspector-switch {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: 1px solid var(--color-border);
 }
 
 [data-theme="dark-navy"] .demo-inspector-switch button {
-  min-height: 36px;
+  min-height: 34px;
   min-width: 0;
   padding: 6px 2px;
-  background: var(--color-surface-inset);
-  border-color: var(--color-border);
-  color: var(--color-text-secondary);
-  font-weight: 650;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--color-text-muted);
+  font-weight: 500;
 }
 
 [data-theme="dark-navy"] .cloudmap-demo .demo-inspector-switch button:is(:hover, [aria-pressed="true"]) {
-  background: color-mix(in srgb, var(--demo-pane-color) 29%, var(--color-surface-inset));
-  border-color: var(--demo-pane-color);
-  box-shadow: inset 0 2px var(--demo-pane-color);
-  color: var(--color-text-title);
+  background: transparent;
+  border-color: transparent;
+  border-bottom-color: var(--el-color-primary);
+  box-shadow: none;
+  color: var(--el-color-primary);
 }
 
 [data-theme="dark-navy"] .demo-inspector-pane {
-  padding: 10px;
-  border: 1px solid color-mix(in srgb, var(--demo-pane-color) 48%, var(--color-border));
-  border-inline-start: 3px solid var(--demo-pane-color);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--demo-pane-color) 7%, var(--color-surface-inset));
-}
-
-[data-theme="dark-navy"] .cloudmap-demo :is(.demo-graph-card, .demo-basket-card, .demo-output) {
-  border-inline-start-width: 1px;
-  box-shadow: inset 3px 0 var(--demo-kind-color);
+  padding: 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-inline-start: 1px solid var(--color-border-subtle);
+  border-radius: 6px;
+  background: var(--color-surface-inset);
 }
 
 [data-theme="dark-navy"] .cloudmap-demo :is(.demo-graph-card, .demo-basket-card, .demo-output):not(.active):hover {
   background: var(--color-surface-hover);
 }
 
-[data-theme="dark-navy"] .cloudmap-demo :is(.demo-graph-card, .demo-basket-card) small,
+[data-theme="dark-navy"] .demo-graph-card small {
+  color: var(--card-color, var(--color-text-muted));
+}
+
+[data-theme="dark-navy"] .demo-basket-card small {
+  color: var(--anomaly-accent);
+}
+
 [data-theme="dark-navy"] .cloudmap-demo .demo-kind {
-  color: color-mix(in srgb, var(--demo-kind-color) 75%, var(--color-text-primary));
+  color: var(--color-text-muted);
 }
 
-[data-theme="dark-navy"] .demo-steps button:not(:disabled) span {
-  border-color: var(--demo-kind-color);
-  color: color-mix(in srgb, var(--demo-kind-color) 75%, var(--color-text-primary));
+[data-theme="dark-navy"] .demo-steps button,
+[data-theme="dark-navy"] .demo-steps button.active {
+  background: transparent;
+  border-color: transparent;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--color-text-muted);
+  font-weight: 400;
 }
 
-[data-theme="dark-navy"] .cloudmap-demo .demo-primary,
+[data-theme="dark-navy"] .demo-steps button:hover:not(:disabled) {
+  background: var(--color-surface-muted);
+  border-bottom-color: var(--color-border-strong);
+  color: var(--color-text-primary);
+}
+
+[data-theme="dark-navy"] .demo-steps button.active {
+  background: var(--el-color-primary-light-9);
+  border-bottom-color: var(--el-color-primary);
+  color: var(--el-color-primary);
+  font-weight: 600;
+}
+
 [data-theme="dark-navy"] .demo-steps button.active span {
-  color: var(--color-text-inverse);
-}
-
-[data-theme="dark-navy"] .demo-steps button.active span {
-  background: var(--demo-kind-color);
-  border-color: var(--demo-kind-color);
-}
-
-[data-theme="dark-navy"] .cloudmap-demo .demo-primary:hover:not(:disabled) {
-  background: var(--color-primary-hover);
+  background: var(--seq-color);
+  border-color: var(--seq-color);
+  color: #08222b;
+  font-weight: 700;
 }
 
 [data-theme="dark-navy"] .cloudmap-demo :is(button, input, select, textarea, [tabindex]):focus-visible {

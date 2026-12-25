@@ -74,12 +74,54 @@
   --chart-bar-selected: #f59e0b;
   --chart-bar-dim: #94a3b8;
 
+  /* Element Plus 官方亮色色板（primary / success / warning / danger / info） */
+  --el-color-white: #ffffff;
+  --el-border-radius-base: 4px;
+  --el-font-weight-primary: 500;
+  --el-color-primary: #409eff;
+  --el-color-primary-light-3: #79bbff;
+  --el-color-primary-light-5: #a0cfff;
+  --el-color-primary-light-7: #c6e2ff;
+  --el-color-primary-light-8: #d9ecff;
+  --el-color-primary-light-9: #ecf5ff;
+  --el-color-primary-dark-2: #337ecc;
+  --el-color-success: #67c23a;
+  --el-color-success-light-3: #95d475;
+  --el-color-success-light-5: #b3e19d;
+  --el-color-success-light-7: #d1edc4;
+  --el-color-success-light-8: #e1f3d8;
+  --el-color-success-light-9: #f0f9eb;
+  --el-color-success-dark-2: #529b2e;
+  --el-color-warning: #e6a23c;
+  --el-color-warning-light-3: #ebb563;
+  --el-color-warning-light-5: #f3d19e;
+  --el-color-warning-light-7: #f8e3c5;
+  --el-color-warning-light-8: #faedd7;
+  --el-color-warning-light-9: #fdf6ec;
+  --el-color-warning-dark-2: #cf9236;
+  --el-color-danger: #f56c6c;
+  --el-color-danger-light-3: #f78989;
+  --el-color-danger-light-5: #fab6b6;
+  --el-color-danger-light-7: #fcd3d3;
+  --el-color-danger-light-8: #fde2e2;
+  --el-color-danger-light-9: #fef0f0;
+  --el-color-danger-dark-2: #dd6161;
+  --el-color-info: #909399;
+  --el-color-info-light-3: #a6a9ad;
+  --el-color-info-light-5: #c1c3c6;
+  --el-color-info-light-7: #dadcde;
+  --el-color-info-light-8: #e9e9eb;
+  --el-color-info-light-9: #f4f4f5;
+  --el-color-info-dark-2: #82848a;
+
   --el-bg-color: var(--color-surface);
   --el-fill-color-blank: var(--color-surface);
   --el-text-color-primary: var(--color-text-primary);
-  --el-text-color-regular: var(--color-text-secondary);
-  --el-border-color-lighter: var(--color-border);
-  --el-border-color: var(--color-border);
+  --el-text-color-regular: #606266;
+  --el-text-color-disabled: #a8abb2;
+  --el-border-color-lighter: #e4e7ed;
+  --el-border-color-light: #e4e7ed;
+  --el-border-color: #dcdfe6;
 
   --map-world-boundary: #64748b;
   --map-world-fill: #3b82f6;
@@ -258,27 +300,62 @@
   --chart-bar-selected: #f59e0b;
   --chart-bar-dim: #64748b;
 
-  --el-color-primary: var(--color-primary);
-  --el-color-success: var(--color-success);
-  --el-color-warning: var(--color-warning);
-  --el-color-danger: var(--color-danger);
-  --el-color-info: var(--color-info);
+  /* Element Plus 官方暗色色板（与 element-plus/theme-chalk/dark/css-vars.css 一致） */
+  --el-color-white: #ffffff;
+  --el-border-radius-base: 4px;
+  --el-font-weight-primary: 500;
+  --el-color-primary: #409eff;
+  --el-color-primary-light-3: #3375b9;
+  --el-color-primary-light-5: #2a598a;
+  --el-color-primary-light-7: #213d5b;
+  --el-color-primary-light-8: #1d3043;
+  --el-color-primary-light-9: #18222b;
+  --el-color-primary-dark-2: #66b1ff;
+  --el-color-success: #67c23a;
+  --el-color-success-light-3: #4e8e2f;
+  --el-color-success-light-5: #3e6b27;
+  --el-color-success-light-7: #2d481f;
+  --el-color-success-light-8: #25371c;
+  --el-color-success-light-9: #1c2518;
+  --el-color-success-dark-2: #85ce61;
+  --el-color-warning: #e6a23c;
+  --el-color-warning-light-3: #a77730;
+  --el-color-warning-light-5: #7d5b28;
+  --el-color-warning-light-7: #533f20;
+  --el-color-warning-light-8: #3e301c;
+  --el-color-warning-light-9: #292218;
+  --el-color-warning-dark-2: #ebb563;
+  --el-color-danger: #f56c6c;
+  --el-color-danger-light-3: #b25252;
+  --el-color-danger-light-5: #854040;
+  --el-color-danger-light-7: #582e2e;
+  --el-color-danger-light-8: #412626;
+  --el-color-danger-light-9: #2a1d1d;
+  --el-color-danger-dark-2: #f78989;
+  --el-color-info: #909399;
+  --el-color-info-light-3: #6b6d71;
+  --el-color-info-light-5: #525457;
+  --el-color-info-light-7: #393a3c;
+  --el-color-info-light-8: #2d2d2f;
+  --el-color-info-light-9: #202121;
+  --el-color-info-dark-2: #a6a9ad;
+
   --el-bg-color: var(--color-surface-raised);
   --el-bg-color-page: var(--color-page);
   --el-bg-color-overlay: var(--color-surface-overlay);
   --el-fill-color: var(--color-surface-elevated);
   --el-fill-color-light: var(--color-surface-hover);
   --el-fill-color-lighter: var(--color-surface-inset);
-  --el-fill-color-blank: var(--color-surface-muted);
+  --el-fill-color-blank: var(--color-surface-inset);
   --el-text-color-primary: var(--color-text-primary);
-  --el-text-color-regular: var(--color-text-secondary);
+  --el-text-color-regular: #cfd3dc;
   --el-text-color-secondary: var(--color-text-muted);
   --el-text-color-placeholder: var(--color-text-muted);
-  --el-text-color-disabled: var(--color-text-disabled);
-  --el-border-color: var(--color-border);
-  --el-border-color-light: var(--color-border-subtle);
-  --el-border-color-lighter: var(--color-border-subtle);
-  --el-border-color-dark: var(--color-border-strong);
+  --el-text-color-disabled: #6c6e72;
+  --el-border-color: #4c4d4f;
+  --el-border-color-light: #414243;
+  --el-border-color-lighter: #363637;
+  --el-border-color-dark: #58585b;
 
   --map-world-boundary: #94a3b8;
   --map-world-fill: #3b82f6;
@@ -313,4 +390,169 @@
   --el-table-row-hover-bg-color: var(--color-surface-hover);
   --el-table-current-row-bg-color: var(--color-primary-subtle);
   --el-table-border-color: var(--color-border);
+}
+
+/* Element Plus 按钮配色：原生 <button> 复用与 el-button 一致的 default / primary / success / warning / danger / info 变量 */
+:root {
+  /* 分类色：异常浅黄、其余步骤青色；红方/蓝方为业务色，状态色单独编码 */
+  --anomaly-accent: #f5d16b;
+  --step-accent: #22d3ee;
+
+  /* 序列化序号统一青色：选中/执行中提亮，已完成/未选中压暗 */
+  --seq-color: #22d3ee;
+  --seq-color-bright: #67e8f9;
+  --seq-color-dim: color-mix(in srgb, #22d3ee 38%, var(--color-text-muted));
+  --seq-color-outline: color-mix(in srgb, #22d3ee 34%, var(--color-border));
+
+  --el-button-text-color: var(--el-text-color-regular);
+  --el-button-bg-color: var(--el-fill-color-blank);
+  --el-button-border-color: var(--el-border-color);
+  --el-button-hover-text-color: var(--el-color-primary);
+  --el-button-hover-bg-color: var(--el-color-primary-light-9);
+  --el-button-hover-border-color: var(--el-color-primary-light-7);
+  --el-button-active-text-color: var(--el-color-primary);
+  --el-button-active-bg-color: var(--el-color-primary-light-9);
+  --el-button-active-border-color: var(--el-color-primary);
+  --el-button-disabled-text-color: var(--el-text-color-disabled);
+  --el-button-disabled-bg-color: var(--el-fill-color-blank);
+  --el-button-disabled-border-color: var(--el-border-color-lighter);
+}
+
+.ep-btn--primary,
+.ep-btn--success,
+.ep-btn--warning,
+.ep-btn--danger,
+.ep-btn--info {
+  --el-button-text-color: var(--el-color-white);
+  --el-button-hover-text-color: var(--el-color-white);
+  --el-button-active-text-color: var(--el-color-white);
+  --el-button-disabled-text-color: var(--el-color-white);
+}
+
+.ep-btn--primary {
+  --el-button-bg-color: var(--el-color-primary);
+  --el-button-border-color: var(--el-color-primary);
+  --el-button-hover-bg-color: var(--el-color-primary-light-3);
+  --el-button-hover-border-color: var(--el-color-primary-light-3);
+  --el-button-active-bg-color: var(--el-color-primary-dark-2);
+  --el-button-active-border-color: var(--el-color-primary-dark-2);
+  --el-button-disabled-bg-color: var(--el-color-primary-light-5);
+  --el-button-disabled-border-color: var(--el-color-primary-light-5);
+}
+
+.ep-btn--success {
+  --el-button-bg-color: var(--el-color-success);
+  --el-button-border-color: var(--el-color-success);
+  --el-button-hover-bg-color: var(--el-color-success-light-3);
+  --el-button-hover-border-color: var(--el-color-success-light-3);
+  --el-button-active-bg-color: var(--el-color-success-dark-2);
+  --el-button-active-border-color: var(--el-color-success-dark-2);
+  --el-button-disabled-bg-color: var(--el-color-success-light-5);
+  --el-button-disabled-border-color: var(--el-color-success-light-5);
+}
+
+.ep-btn--warning {
+  --el-button-bg-color: var(--el-color-warning);
+  --el-button-border-color: var(--el-color-warning);
+  --el-button-hover-bg-color: var(--el-color-warning-light-3);
+  --el-button-hover-border-color: var(--el-color-warning-light-3);
+  --el-button-active-bg-color: var(--el-color-warning-dark-2);
+  --el-button-active-border-color: var(--el-color-warning-dark-2);
+  --el-button-disabled-bg-color: var(--el-color-warning-light-5);
+  --el-button-disabled-border-color: var(--el-color-warning-light-5);
+}
+
+.ep-btn--danger {
+  --el-button-bg-color: var(--el-color-danger);
+  --el-button-border-color: var(--el-color-danger);
+  --el-button-hover-bg-color: var(--el-color-danger-light-3);
+  --el-button-hover-border-color: var(--el-color-danger-light-3);
+  --el-button-active-bg-color: var(--el-color-danger-dark-2);
+  --el-button-active-border-color: var(--el-color-danger-dark-2);
+  --el-button-disabled-bg-color: var(--el-color-danger-light-5);
+  --el-button-disabled-border-color: var(--el-color-danger-light-5);
+}
+
+.ep-btn--info {
+  --el-button-bg-color: var(--el-color-info);
+  --el-button-border-color: var(--el-color-info);
+  --el-button-hover-bg-color: var(--el-color-info-light-3);
+  --el-button-hover-border-color: var(--el-color-info-light-3);
+  --el-button-active-bg-color: var(--el-color-info-dark-2);
+  --el-button-active-border-color: var(--el-color-info-dark-2);
+  --el-button-disabled-bg-color: var(--el-color-info-light-5);
+  --el-button-disabled-border-color: var(--el-color-info-light-5);
+}
+
+.ep-btn--primary.is-plain,
+.ep-btn--success.is-plain,
+.ep-btn--warning.is-plain,
+.ep-btn--danger.is-plain,
+.ep-btn--info.is-plain {
+  --el-button-hover-text-color: var(--el-color-white);
+}
+
+.ep-btn--primary.is-plain {
+  --el-button-text-color: var(--el-color-primary);
+  --el-button-bg-color: var(--el-color-primary-light-9);
+  --el-button-border-color: var(--el-color-primary-light-5);
+  --el-button-hover-bg-color: var(--el-color-primary);
+  --el-button-hover-border-color: var(--el-color-primary);
+  --el-button-active-bg-color: var(--el-color-primary-dark-2);
+  --el-button-active-border-color: var(--el-color-primary-dark-2);
+  --el-button-disabled-text-color: var(--el-color-primary-light-5);
+  --el-button-disabled-bg-color: var(--el-color-primary-light-9);
+  --el-button-disabled-border-color: var(--el-color-primary-light-8);
+}
+
+.ep-btn--success.is-plain {
+  --el-button-text-color: var(--el-color-success);
+  --el-button-bg-color: var(--el-color-success-light-9);
+  --el-button-border-color: var(--el-color-success-light-5);
+  --el-button-hover-bg-color: var(--el-color-success);
+  --el-button-hover-border-color: var(--el-color-success);
+  --el-button-active-bg-color: var(--el-color-success-dark-2);
+  --el-button-active-border-color: var(--el-color-success-dark-2);
+  --el-button-disabled-text-color: var(--el-color-success-light-5);
+  --el-button-disabled-bg-color: var(--el-color-success-light-9);
+  --el-button-disabled-border-color: var(--el-color-success-light-8);
+}
+
+.ep-btn--warning.is-plain {
+  --el-button-text-color: var(--el-color-warning);
+  --el-button-bg-color: var(--el-color-warning-light-9);
+  --el-button-border-color: var(--el-color-warning-light-5);
+  --el-button-hover-bg-color: var(--el-color-warning);
+  --el-button-hover-border-color: var(--el-color-warning);
+  --el-button-active-bg-color: var(--el-color-warning-dark-2);
+  --el-button-active-border-color: var(--el-color-warning-dark-2);
+  --el-button-disabled-text-color: var(--el-color-warning-light-5);
+  --el-button-disabled-bg-color: var(--el-color-warning-light-9);
+  --el-button-disabled-border-color: var(--el-color-warning-light-8);
+}
+
+.ep-btn--danger.is-plain {
+  --el-button-text-color: var(--el-color-danger);
+  --el-button-bg-color: var(--el-color-danger-light-9);
+  --el-button-border-color: var(--el-color-danger-light-5);
+  --el-button-hover-bg-color: var(--el-color-danger);
+  --el-button-hover-border-color: var(--el-color-danger);
+  --el-button-active-bg-color: var(--el-color-danger-dark-2);
+  --el-button-active-border-color: var(--el-color-danger-dark-2);
+  --el-button-disabled-text-color: var(--el-color-danger-light-5);
+  --el-button-disabled-bg-color: var(--el-color-danger-light-9);
+  --el-button-disabled-border-color: var(--el-color-danger-light-8);
+}
+
+.ep-btn--info.is-plain {
+  --el-button-text-color: var(--el-color-info);
+  --el-button-bg-color: var(--el-color-info-light-9);
+  --el-button-border-color: var(--el-color-info-light-5);
+  --el-button-hover-bg-color: var(--el-color-info);
+  --el-button-hover-border-color: var(--el-color-info);
+  --el-button-active-bg-color: var(--el-color-info-dark-2);
+  --el-button-active-border-color: var(--el-color-info-dark-2);
+  --el-button-disabled-text-color: var(--el-color-info-light-5);
+  --el-button-disabled-bg-color: var(--el-color-info-light-9);
+  --el-button-disabled-border-color: var(--el-color-info-light-8);
 }

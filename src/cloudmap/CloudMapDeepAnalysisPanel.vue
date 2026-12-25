@@ -174,8 +174,12 @@ const stepLikes = computed<StepLike[]>(() => {
   }));
 });
 const orchestration = computed(() => buildStepOrchestration(stepLikes.value));
-const activeOrchestrationStepId = computed(() =>
-  orchestrationStepId.value || selectedStepId.value || orchestration.value.nodes[0]?.step_id || "");
+const activeOrchestrationStepId = computed(() => {
+  const ids = orchestration.value.nodes.map(node => node.step_id);
+  if (ids.includes(orchestrationStepId.value)) return orchestrationStepId.value;
+  if (ids.includes(selectedStepId.value)) return selectedStepId.value;
+  return ids[0] ?? "";
+});
 const orchestrationHighlight = computed(() => highlightStepOrchestration(orchestration.value, activeOrchestrationStepId.value));
 const orchNodeWidth = 260;
 const orchNodeHeight = 54;
@@ -335,8 +339,8 @@ defineExpose({
         <h5>审批 <small>{{ approvalLabel(selectedApproval) }}</small></h5>
         <textarea v-model="selectedApprovalNote" rows="2" placeholder="填写审批说明" class="da-textarea" />
         <div class="da-actions">
-          <button type="button" class="da-btn" :class="{ 'da-btn--primary': selectedApproval === 'approved' }" @click="decideApproval(true)">审批通过</button>
-          <button type="button" class="da-btn" :class="{ 'da-btn--primary': selectedApproval === 'rejected' }" @click="decideApproval(false)">驳回</button>
+          <button type="button" class="da-btn" :class="selectedApproval === 'approved' ? 'da-btn--success' : 'da-btn--success is-plain'" @click="decideApproval(true)">审批通过</button>
+          <button type="button" class="da-btn" :class="selectedApproval === 'rejected' ? 'da-btn--danger' : 'da-btn--danger is-plain'" @click="decideApproval(false)">驳回</button>
         </div>
       </section>
       <template v-if="selectedResult">
@@ -428,11 +432,80 @@ defineExpose({
 .da-panel { display: grid; align-content: start; gap: 10px; min-width: 0; font-size: 12px; }
 .da-panel :is(h3, h4, h5, p, dl) { margin: 0; }
 .da-btn {
-  font: inherit; line-height: 1.4; color: var(--color-text-primary); background: var(--color-surface);
-  border: 1px solid var(--color-border); border-radius: 5px; padding: 5px 8px; cursor: pointer;
+  font: inherit; line-height: 1.4; font-weight: var(--el-font-weight-primary);
+  color: var(--el-button-text-color); background: var(--el-button-bg-color);
+  border: 1px solid var(--el-button-border-color); border-radius: var(--el-border-radius-base);
+  padding: 5px 8px; cursor: pointer;
+  transition: color .1s, border-color .1s, background-color .1s;
 }
-.da-btn:disabled { opacity: .5; cursor: not-allowed; }
-.da-btn--primary { border-color: var(--color-primary); color: var(--color-primary); }
+.da-btn:hover:not(:disabled) {
+  color: var(--el-button-hover-text-color);
+  background: var(--el-button-hover-bg-color);
+  border-color: var(--el-button-hover-border-color);
+}
+.da-btn:active:not(:disabled) {
+  color: var(--el-button-active-text-color);
+  background: var(--el-button-active-bg-color);
+  border-color: var(--el-button-active-border-color);
+}
+.da-btn:disabled {
+  color: var(--el-button-disabled-text-color);
+  background: var(--el-button-disabled-bg-color);
+  border-color: var(--el-button-disabled-border-color);
+  cursor: not-allowed;
+}
+.da-btn--primary {
+  --el-button-text-color: var(--el-color-white);
+  --el-button-bg-color: var(--el-color-primary);
+  --el-button-border-color: var(--el-color-primary);
+  --el-button-hover-text-color: var(--el-color-white);
+  --el-button-hover-bg-color: var(--el-color-primary-light-3);
+  --el-button-hover-border-color: var(--el-color-primary-light-3);
+  --el-button-active-text-color: var(--el-color-white);
+  --el-button-active-bg-color: var(--el-color-primary-dark-2);
+  --el-button-active-border-color: var(--el-color-primary-dark-2);
+  --el-button-disabled-text-color: var(--el-color-white);
+  --el-button-disabled-bg-color: var(--el-color-primary-light-5);
+  --el-button-disabled-border-color: var(--el-color-primary-light-5);
+}
+.da-btn--success {
+  --el-button-text-color: var(--el-color-white);
+  --el-button-bg-color: var(--el-color-success);
+  --el-button-border-color: var(--el-color-success);
+  --el-button-hover-text-color: var(--el-color-white);
+  --el-button-hover-bg-color: var(--el-color-success-light-3);
+  --el-button-hover-border-color: var(--el-color-success-light-3);
+  --el-button-active-text-color: var(--el-color-white);
+  --el-button-active-bg-color: var(--el-color-success-dark-2);
+  --el-button-active-border-color: var(--el-color-success-dark-2);
+}
+.da-btn--success.is-plain {
+  --el-button-text-color: var(--el-color-success);
+  --el-button-bg-color: var(--el-color-success-light-9);
+  --el-button-border-color: var(--el-color-success-light-5);
+  --el-button-hover-text-color: var(--el-color-white);
+  --el-button-hover-bg-color: var(--el-color-success);
+  --el-button-hover-border-color: var(--el-color-success);
+}
+.da-btn--danger {
+  --el-button-text-color: var(--el-color-white);
+  --el-button-bg-color: var(--el-color-danger);
+  --el-button-border-color: var(--el-color-danger);
+  --el-button-hover-text-color: var(--el-color-white);
+  --el-button-hover-bg-color: var(--el-color-danger-light-3);
+  --el-button-hover-border-color: var(--el-color-danger-light-3);
+  --el-button-active-text-color: var(--el-color-white);
+  --el-button-active-bg-color: var(--el-color-danger-dark-2);
+  --el-button-active-border-color: var(--el-color-danger-dark-2);
+}
+.da-btn--danger.is-plain {
+  --el-button-text-color: var(--el-color-danger);
+  --el-button-bg-color: var(--el-color-danger-light-9);
+  --el-button-border-color: var(--el-color-danger-light-5);
+  --el-button-hover-text-color: var(--el-color-white);
+  --el-button-hover-bg-color: var(--el-color-danger);
+  --el-button-hover-border-color: var(--el-color-danger);
+}
 .da-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .da-head small, .da-muted, .da-step small, .da-deliverable small { color: var(--color-text-secondary); }
 .da-connection { display: grid; gap: 2px; padding: 6px 8px; border-radius: 5px; background: var(--color-surface-muted); overflow-wrap: anywhere; }
@@ -458,11 +531,14 @@ defineExpose({
   font: inherit; color: var(--color-text-primary); background: var(--color-surface);
   border: 1px solid var(--color-border); border-radius: 5px; padding: 5px 7px; cursor: pointer;
 }
-.da-step.active { border-color: var(--color-primary); }
+.da-step.active { border-color: var(--color-primary); background: var(--color-surface-active); }
 .da-step.current { background: var(--color-surface-muted); }
-.da-step[data-status="done"] .da-step__index { color: #2e7d32; }
-.da-step[data-status="error"], .da-step[data-status="partial"] .da-step__index { color: #c62828; }
-.da-step__index { width: 20px; text-align: right; color: var(--color-text-secondary); }
+.da-step__index { width: 20px; text-align: right; color: var(--seq-color-dim); font-weight: 650; }
+.da-step:is(.active, .current) .da-step__index,
+.da-step:is([data-status="running"], [data-status="busy"]) .da-step__index { color: var(--seq-color-bright); }
+.da-step[data-status="done"] small { color: var(--el-color-success); }
+.da-step:is([data-status="running"], [data-status="busy"]) small { color: var(--el-color-primary); }
+.da-step:is([data-status="error"], [data-status="partial"]) small { color: var(--color-danger); }
 .da-step__body { display: grid; min-width: 0; }
 .da-detail { border-top: 1px solid var(--color-border); padding-top: 8px; display: grid; gap: 6px; flex: none; }
 .da-detail h4 small { color: var(--color-text-secondary); font-weight: normal; }
@@ -502,7 +578,8 @@ code { font-size: 11px; overflow-wrap: anywhere; }
 .da-orch-lines path.dim { opacity: .18; }
 .da-orch-node { position: absolute; display: flex; align-items: center; gap: 6px; padding: 4px 8px; text-align: left; font: inherit; font-size: 11px; color: var(--color-text-primary); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 5px; cursor: pointer; transition: opacity .15s, border-color .15s, box-shadow .15s; }
 .da-orch-node span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.da-orch-node__index { color: var(--color-text-secondary); flex: none; }
+.da-orch-node__index { color: var(--seq-color-dim); font-weight: 650; flex: none; }
+.da-orch-node:is(.active, .related) .da-orch-node__index { color: var(--seq-color-bright); }
 .da-orch-node.active { border-color: var(--color-primary); box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-primary) 30%, transparent); }
 .da-orch-node.related { border-color: var(--color-primary); }
 .da-orch-node.dim { opacity: .28; }
