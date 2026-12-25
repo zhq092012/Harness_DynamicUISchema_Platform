@@ -3,9 +3,6 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
-import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import express from "express";
 import { build, preview } from "vite";
 
@@ -73,11 +70,11 @@ function status(id: string, run: Run) {
 }
 
 mock.post("/api/auth/login", (req, res) => {
-  if (req.body?.username === "admin" && req.body?.password === "admin") {
-    res.json({ token: "synthetic-admin-token", userId: "local-debug-admin", username: "admin", roles: ["user"] });
-    return;
-  }
-  if (req.body?.username !== "cloudmap" || req.body?.password !== "cloudmap") {
+  const { username, password } = req.body ?? {};
+  const demoAccount = username === "cloudmap" && password === "cloudmap";
+  const previousDemoAccount = username === "demo" && password === "cloudmap-demo";
+  const adminAlias = username === "admin" && password === "admin";
+  if (!demoAccount && !previousDemoAccount && !adminAlias) {
     res.sendStatus(401);
     return;
   }
@@ -94,34 +91,6 @@ mock.use((req, res, next) => {
 });
 
 const prefix = "/api/deep-analysis";
-/**
- * 深度分析默认连真实 agent-platform（铁穹-2026 / 史诗怒吼两个案例、15 步）；
- * 上游不可达时才回退到下面的本地档案核对 mock，便于离线联调。
- */
-const realDeepAnalysis = process.env.CLOUDMAP_LOCAL_DEEP_ANALYSIS_UPSTREAM?.trim() || "http://192.168.52.57:18080";
-mock.use(prefix, async (req, res, next) => {
-  try {
-    const upstream = await fetch(`${realDeepAnalysis}${req.originalUrl}`, {
-      method: req.method,
-      headers: {
-        ...(req.headers.accept ? { Accept: String(req.headers.accept) } : {}),
-        ...(!["GET", "HEAD"].includes(req.method) ? { "Content-Type": "application/json" } : {}),
-      },
-      body: ["GET", "HEAD"].includes(req.method) ? undefined : JSON.stringify(req.body ?? {}),
-      redirect: "error",
-    });
-    res.status(upstream.status);
-    upstream.headers.forEach((value, key) => {
-      if (!["content-length", "transfer-encoding", "connection", "content-encoding", "keep-alive"].includes(key.toLowerCase())) {
-        res.setHeader(key, value);
-      }
-    });
-    if (!upstream.body) { res.end(); return; }
-    await pipeline(Readable.fromWeb(upstream.body as unknown as NodeReadableStream<Uint8Array>), res);
-  } catch {
-    next();
-  }
-});
 const presets = [{ id: "archive-check", case_name: "档案核对样例", count: sample.length }];
 mock.get(`${prefix}/bootstrap`, (_req, res) => res.json({
   service: "cloudmap-local-mock", presets, steps, contract: { total_steps: steps.length, total_calls: steps.length },
@@ -194,6 +163,7 @@ Object.assign(process.env, {
   NODE_ENV: "development", LOAD_ENV_NO_OVERRIDE: "1",
   HARNESS_API_HOST: host, HARNESS_API_PORT: String(apiPort),
   BUSINESS_LOCAL_LOGIN: "1", BUSINESS_AUTH_REQUIRED: "1", BUSINESS_PUBLIC_ORIGIN: browserOrigin,
+  BUSINESS_WORKSPACE_DEMO: "1",
   BUSINESS_RUN_DATA_DIR: runDirectory,
   DATA_PROVIDER: "mock", AGENT_MCP_MODE: "harness", HARNESS_BASE_URL: upstream, DEEP_ANALYSIS_PROXY_TARGET: upstream,
   BUSINESS_SYSTEMS_JSON: JSON.stringify({
@@ -218,7 +188,7 @@ try {
   const config = { configLoader: "runner" as const, build: { outDir } };
   await build(config);
   await preview({ ...config, preview: { host, port: browserPort, strictPort: true, proxy } });
-  console.log(`\n云图本地联调：${browserOrigin}\n云图账号 cloudmap / cloudmap，调试账号 admin / admin\n业务空间：${scope}\n`);
+  console.log(`\n云图演示：${browserOrigin}\n云图账号 cloudmap / cloudmap\n业务空间：${scope}\n`);
   process.once("SIGINT", () => process.exit(0));
   process.once("SIGTERM", () => process.exit(0));
 } catch (error) {

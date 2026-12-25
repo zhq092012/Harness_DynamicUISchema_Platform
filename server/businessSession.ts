@@ -85,10 +85,11 @@ export function registerBusinessSessions(app: Express) {
   const entries = Object.entries(systems);
   const enabled = entries.length > 0 || process.env.BUSINESS_AUTH_REQUIRED === "1";
   const local = process.env.BUSINESS_LOCAL_LOGIN === "1" && process.env.NODE_ENV !== "production";
+  const workspaceDemo = local && process.env.BUSINESS_WORKSPACE_DEMO === "1";
   /** 系统最高权限调试账户：本地联调默认 root/root；生产环境必须显式配置 BUSINESS_ROOT_PASSWORD 才启用 */
   const rootUsername = process.env.BUSINESS_ROOT_USERNAME?.trim() || "root";
   const rootPassword = process.env.BUSINESS_ROOT_PASSWORD || (local ? "root" : "");
-  const rootEnabled = Boolean(rootPassword) && (local || Boolean(process.env.BUSINESS_ROOT_PASSWORD));
+  const rootEnabled = !workspaceDemo && Boolean(rootPassword) && (local || Boolean(process.env.BUSINESS_ROOT_PASSWORD));
   const configuredOrigin = enabled ? new URL(serviceUrl.parse(process.env.BUSINESS_PUBLIC_ORIGIN)) : undefined;
   if (configuredOrigin && configuredOrigin.protocol !== "https:"
     && !(local && entries.length && entries.every(([, config]) => config.login.type === "password"))) {
@@ -120,7 +121,9 @@ export function registerBusinessSessions(app: Express) {
     }
   }
   const secure = configuredOrigin?.protocol !== "http:";
-  const sessionCookie = secure ? "__Host-harness_session" : "harness_local_session";
+  const sessionCookie = workspaceDemo
+    ? "harness_cloudmap_demo_session"
+    : secure ? "__Host-harness_session" : "harness_local_session";
   const sessionOptions = { ...cookie, secure };
   const sessions = new Map<string, Session>();
   const logins = new Map<string, Login>();
@@ -176,8 +179,6 @@ export function registerBusinessSessions(app: Express) {
       mode: enabled ? "business" : "demo",
       debug: session?.debug === true,
       root: session?.debug === true && session.identity.subjectId === rootUsername,
-      /** 仅本地联调暴露最高权限快捷入口，生产环境不展示默认口令提示 */
-      rootHint: local && rootEnabled,
       system: session ? { id: session.identity.systemId, label: getSystem(session.identity.systemId)?.label } : null,
       permissions: session?.identity.permissions ?? [],
       cloudmapSystemId,
@@ -240,7 +241,7 @@ export function registerBusinessSessions(app: Express) {
         systemId, businessScopeId,
         issuer: config.tokenVerifyUrl ?? config.login.loginUrl,
         subjectId: user.subjectId ?? user.userId, permissions: [...new Set(allowed)],
-      }, 30 * 60_000, local && input.data.username === "admin" && user.userId === "local-debug-admin", user.token);
+      }, 30 * 60_000, false, user.token);
       res.sendStatus(204);
     } catch {
       res.status(502).json({ error: "云图登录服务暂不可用" });

@@ -161,6 +161,16 @@ function graphNodeKind(entry: { item: unknown; column: number }): string {
   return "anomaly";
 }
 
+/** 图节点标题最多显示 30 个字符，超出以 ... 省略；完整内容由 title 悬浮提示展示。 */
+const GRAPH_NODE_TITLE_MAX = 30;
+function graphNodeTitle(item: DeepAnalysisGraphArtifact | DemoObservation): string {
+  return typeof item.name === "string" ? item.name : "";
+}
+function graphNodeDisplay(item: DeepAnalysisGraphArtifact | DemoObservation): string {
+  const title = graphNodeTitle(item);
+  return title.length > GRAPH_NODE_TITLE_MAX ? `${title.slice(0, GRAPH_NODE_TITLE_MAX)}...` : title;
+}
+
 const graphRelated = computed(() => {
   const ids = new Set([focused.value]);
   function addSources(id: string) {
@@ -284,8 +294,7 @@ function closeReport(): void {
               :style="{ left: entry.x + 'px', top: entry.y + 'px', width: cardWidth + 'px' }"
               :aria-pressed="focused === entry.id" @click="focusNode(entry.id)">
               <small>{{ 'level' in entry.item ? entry.item.level : entry.item.type }}</small>
-              <strong>{{ entry.item.name }}</strong>
-              <span>{{ entry.id }}</span>
+              <strong :title="graphNodeTitle(entry.item)">{{ graphNodeDisplay(entry.item) }}</strong>
             </button>
           </div>
         </div>
@@ -600,7 +609,9 @@ button.demo-basket-card {
 }
 
 .cloudmap-demo .demo-graph-card {
+  box-sizing: border-box;
   height: 98px;
+  padding: 8px 12px;
   position: absolute;
   display: grid;
   gap: 3px;
@@ -610,8 +621,12 @@ button.demo-basket-card {
   overflow: hidden;
 }
 
-.demo-graph-card small,
-.demo-graph-card span {
+.cloudmap-demo .demo-graph-card strong {
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.demo-graph-card small {
   color: var(--color-text-secondary);
   font-size: 11px;
 }

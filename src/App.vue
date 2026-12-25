@@ -1791,14 +1791,15 @@ async function resolveHandoff() {
   }
 }
 
-async function submitBusinessPassword(username: string, password: string) {
+async function loginBusinessPassword() {
   if (sessionBusyOnLogin.value || !passwordSystem.value) return;
   sessionBusyOnLogin.value = true;
   sessionError.value = "";
+  const body = JSON.stringify({ username: loginUsername.value.trim(), password: loginPassword.value });
+  loginPassword.value = "";
   try {
     const response = await fetch(`/api/auth/${encodeURIComponent(passwordSystem.value.id)}/password`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: username.trim(), password }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body,
     });
     if (!response.ok) {
       const error = await response.json().catch(() => null) as { error?: string } | null;
@@ -1812,18 +1813,6 @@ async function submitBusinessPassword(username: string, password: string) {
   } finally {
     sessionBusyOnLogin.value = false;
   }
-}
-
-function loginBusinessPassword() {
-  const username = loginUsername.value;
-  const password = loginPassword.value;
-  loginPassword.value = "";
-  void submitBusinessPassword(username, password);
-}
-
-/** 系统最高权限账户直达调试开发界面（仅本地联调暴露入口） */
-function loginRootDebug() {
-  void submitBusinessPassword("root", "root");
 }
 
 async function loadBusinessSession(exchangeHandoff = false) {
@@ -2219,16 +2208,6 @@ const componentTypes = computed(() => {
             </svg>
           </button>
         </form>
-
-        <div v-if="businessSession?.rootHint && !handoffActive" class="login-root-entry">
-          <div class="login-divider"><h3>系统最高权限</h3></div>
-          <button class="login-system-item" type="button" :disabled="sessionBusyOnLogin"
-            @click="loginRootDebug">
-            <span>以 root 进入调试开发界面</span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
-          </button>
-        </div>
 
         <div v-if="loginSystems.length !== 1 || !passwordSystem" class="login-systems">
           <div v-if="passwordSystem" class="login-divider"><h3>其他登录方式</h3></div>

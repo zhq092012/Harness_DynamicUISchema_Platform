@@ -352,7 +352,6 @@ test("系统最高权限账户建立调试开发会话并拥有全部权限", as
   const session = await (await fetch(`${base}/api/session`, { headers: { Cookie: cookie } })).json();
   assert.equal(session.debug, true);
   assert.equal(session.root, true);
-  assert.equal(session.rootHint, true);
   assert.equal(session.system.id, "cloudmap");
   assert.equal(session.subjectId ?? "root", "root");
   assert.deepEqual(session.permissions, ["view", "execute", "ask", "ontology"]);
