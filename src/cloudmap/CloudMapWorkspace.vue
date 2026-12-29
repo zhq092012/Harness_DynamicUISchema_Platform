@@ -198,17 +198,19 @@ const flowArrows = computed(() => {
     const from = fromList.at(-1);
     const to = toList[0];
     if (!from || !to) continue;
-    const sx = from.x + cardWidth - 22;
-    const sy = from.y + cardHeight;
-    const tx = to.x + 22;
-    const ty = to.y;
-    const c1y = Math.min(graph.value.height - 6, sy + 46);
-    const c2y = Math.max(6, ty - 46);
+    // 二阶贝塞尔曲线：起止点均落在两列卡片之间的空隙内（卡片右缘 +2 / 左缘 -2），
+    // 控制点位于列间隙中心并向下偏移，形成可见弯曲且不会被任务卡片遮挡。
+    const sx = from.x + cardWidth + 2;
+    const sy = from.y + cardHeight - 8;
+    const tx = to.x - 2;
+    const ty = to.y + 8;
+    const cx = (sx + tx) / 2;
+    const cy = (sy + ty) / 2 + (sy - ty) * 0.22;
     const fromColor = colorOf(fromColumn);
     const toColor = colorOf(toColumn);
     cross.push({
       id: `c-${from.id}-${to.id}`,
-      path: `M ${sx} ${sy} C ${sx} ${c1y}, ${tx} ${c2y}, ${tx} ${ty}`,
+      path: `M ${sx} ${sy} Q ${cx} ${cy}, ${tx} ${ty}`,
       gradient: `lf-edge-grad-${fromColumn}-${toColumn}`,
       sx, sy, tx, ty, fromColor, toColor,
       color: toColor,
@@ -388,6 +390,14 @@ function closeReport(): void {
             <span v-for="index in graph.visibleColumns - 1" :key="'arrow' + index" class="demo-column-arrow"
               :style="{ left: index * columnWidth - 7 + 'px', '--arrow-color': stepAccent(index, stepIds[index - 1]) }"
               aria-hidden="true">→</span>
+            <button v-for="entry in graph.nodes" :key="entry.id" type="button" class="demo-graph-card"
+              :class="{ active: focused === entry.id, related: graphRelated.has(entry.id) }"
+              :data-kind="graphNodeKind(entry)"
+              :style="{ left: entry.x + 'px', top: entry.y + 'px', width: cardWidth + 'px', '--card-color': stepAccent(entry.column, stepIds[entry.column - 1]) }"
+              :aria-pressed="focused === entry.id" @click="focusNode(entry.id)">
+              <small>{{ 'level' in entry.item ? entry.item.level : entry.item.type }}</small>
+              <strong :title="graphNodeTitle(entry.item)">{{ graphNodeDisplay(entry.item) }}</strong>
+            </button>
             <svg v-if="localFlowDemoEnabled && (flowArrows.vertical.length || flowArrows.cross.length)"
               class="demo-flow-arrows" :width="graph.width" :height="graph.height" aria-hidden="true">
               <defs>
@@ -406,14 +416,6 @@ function closeReport(): void {
               <path v-for="edge in flowArrows.cross" :key="edge.id" class="flow-cross"
                 :d="edge.path" :stroke="`url(#${edge.gradient})`" :marker-end="`url(#${edge.marker})`" />
             </svg>
-            <button v-for="entry in graph.nodes" :key="entry.id" type="button" class="demo-graph-card"
-              :class="{ active: focused === entry.id, related: graphRelated.has(entry.id) }"
-              :data-kind="graphNodeKind(entry)"
-              :style="{ left: entry.x + 'px', top: entry.y + 'px', width: cardWidth + 'px', '--card-color': stepAccent(entry.column, stepIds[entry.column - 1]) }"
-              :aria-pressed="focused === entry.id" @click="focusNode(entry.id)">
-              <small>{{ 'level' in entry.item ? entry.item.level : entry.item.type }}</small>
-              <strong :title="graphNodeTitle(entry.item)">{{ graphNodeDisplay(entry.item) }}</strong>
-            </button>
           </div>
         </div>
       </section>
@@ -811,6 +813,7 @@ button.demo-basket-card {
 .demo-flow-arrows {
   position: absolute;
   inset: 0;
+  z-index: 1;
   overflow: visible;
   pointer-events: none;
 }

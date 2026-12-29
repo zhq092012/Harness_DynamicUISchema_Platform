@@ -162,7 +162,7 @@ test("7310 关系图渲染子任务竖向箭头与跨阶段曲线箭头", () => 
   assert.ok(workspace.includes('class="flow-vertical"'));
   assert.ok(workspace.includes('class="flow-cross"'));
   assert.ok(workspace.includes("localFlowDemoEnabled && (flowArrows.vertical.length || flowArrows.cross.length)"));
-  assert.ok(workspace.includes("C ${sx} ${c1y}, ${tx} ${c2y}, ${tx} ${ty}"));
+  assert.ok(workspace.includes("Q ${cx} ${cy}, ${tx} ${ty}"));
 });
 
 test("7310 状态文字按状态着色，不随阶段业务色变化", () => {
