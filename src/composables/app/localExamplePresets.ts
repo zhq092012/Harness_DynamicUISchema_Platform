@@ -9,6 +9,7 @@ import {
   LINE_CHART_SINGLE_UI_SCHEMA_JSON,
   MAP_2D_CHINA_UI_SCHEMA_JSON,
   MAP_2D_DEFAULT_UI_SCHEMA_JSON,
+  MAP_2D_DYNAMIC_SIMULATION_UI_SCHEMA_JSON,
   MAP_2D_LINKAGE_UI_SCHEMA_JSON,
   MAP_2D_SATELLITE_UI_SCHEMA_JSON,
   MAP_2D_TMS_UI_SCHEMA_JSON,
@@ -52,6 +53,8 @@ export type LocalExamplePresetId =
   | "graph-view"
   /** 地图与表格联动 */
   | "map-linkage"
+  /** 动态卫星地图与仿真时间轴 */
+  | "map-simulation"
   /** 业务报告 ReportDocument（卫星运行情况） */
   | "report-satellite-ops";
 
@@ -75,6 +78,7 @@ export const LOCAL_EXAMPLE_JSON_BY_ID: Record<LocalExamplePresetId, string> = {
   "map-satellite": MAP_2D_SATELLITE_UI_SCHEMA_JSON,
   "graph-view": GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA_JSON,
   "map-linkage": MAP_2D_LINKAGE_UI_SCHEMA_JSON,
+  "map-simulation": MAP_2D_DYNAMIC_SIMULATION_UI_SCHEMA_JSON,
   "report-satellite-ops": SATELLITE_OPERATIONS_REPORT_JSON,
 };
 

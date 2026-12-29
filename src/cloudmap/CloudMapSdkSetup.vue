@@ -148,7 +148,7 @@ async function openRun(event: Event) {
     </label>
 
     <p v-if="error || localError" class="sdk-setup__error" role="alert">{{ localError || error }}</p>
-    <p v-else-if="!handoff && !permissions" class="sdk-setup__hint">{{ bootSource === 'server' ? '选择案例后新建批次即可执行 15 步。' : '未连接联调后端，仅可查看 SDK 自检。' }}</p>
+    <p v-else-if="!handoff && !permissions" class="sdk-setup__hint">{{ bootSource === 'server' ? `选择案例后新建批次即可执行 ${stepProgress.total} 步。` : '未连接联调后端，仅可查看 SDK 自检。' }}</p>
     <CloudMapSdkCheck v-if="!permissions" class="sdk-setup__check" />
   </section>
 </template>

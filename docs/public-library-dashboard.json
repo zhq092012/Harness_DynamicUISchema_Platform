@@ -1,0 +1,283 @@
+{
+  "version": "1.0",
+  "title": "公共图书馆月度看板（虚构数据）",
+  "layout": {
+    "columns": 4,
+    "gap": 12
+  },
+  "components": [
+    {
+      "id": "books-total",
+      "type": "metric-card",
+      "props": {
+        "title": "馆藏图书",
+        "value": 1200,
+        "unit": "册",
+        "status": "normal"
+      },
+      "layout": {
+        "columnSpan": 4
+      }
+    },
+    {
+      "id": "books-by-category",
+      "type": "bar-chart",
+      "props": {
+        "title": "各类别借阅量",
+        "categoryField": "category",
+        "valueField": "count",
+        "orientation": "vertical",
+        "data": [
+          {
+            "category": "文学",
+            "count": 40
+          },
+          {
+            "category": "科学",
+            "count": 30
+          },
+          {
+            "category": "艺术",
+            "count": 20
+          }
+        ]
+      },
+      "layout": {
+        "columnSpan": 4
+      }
+    },
+    {
+      "id": "borrow-share",
+      "type": "pie-chart",
+      "props": {
+        "title": "借阅类别占比",
+        "categoryField": "category",
+        "valueField": "count",
+        "showLegend": true,
+        "showLabel": true,
+        "showPercentage": true,
+        "innerRadius": "40%",
+        "height": 280,
+        "data": [
+          {
+            "category": "文学",
+            "count": 40
+          },
+          {
+            "category": "科学",
+            "count": 30
+          },
+          {
+            "category": "艺术",
+            "count": 20
+          }
+        ]
+      },
+      "layout": {
+        "columnSpan": 2
+      }
+    },
+    {
+      "id": "borrow-trend",
+      "type": "line-chart",
+      "props": {
+        "title": "借还趋势",
+        "xField": "month",
+        "series": [
+          {
+            "field": "borrowed",
+            "name": "借出"
+          },
+          {
+            "field": "returned",
+            "name": "归还"
+          }
+        ],
+        "showLegend": true,
+        "showTooltip": true,
+        "smooth": false,
+        "showSymbol": true,
+        "xAxisName": "月份",
+        "yAxisName": "册数",
+        "height": 280,
+        "data": [
+          {
+            "month": "10月",
+            "borrowed": 60,
+            "returned": 52
+          },
+          {
+            "month": "11月",
+            "borrowed": 75,
+            "returned": 70
+          },
+          {
+            "month": "12月",
+            "borrowed": 90,
+            "returned": 85
+          }
+        ]
+      },
+      "layout": {
+        "columnSpan": 2
+      }
+    },
+    {
+      "id": "book-list",
+      "type": "data-table",
+      "props": {
+        "title": "借阅榜",
+        "rowKey": "id",
+        "columns": [
+          {
+            "field": "name",
+            "label": "书名"
+          },
+          {
+            "field": "count",
+            "label": "借阅量"
+          }
+        ],
+        "data": [
+          {
+            "id": "b1",
+            "name": "数学入门",
+            "count": 30
+          },
+          {
+            "id": "b2",
+            "name": "艺术史",
+            "count": 20
+          }
+        ]
+      },
+      "layout": {
+        "columnSpan": 4
+      }
+    },
+    {
+      "id": "public-library-map",
+      "type": "map-2d",
+      "props": {
+        "title": "公共文化场馆示意（位置为示例）",
+        "height": 420,
+        "center": [
+          116.4,
+          39.9
+        ],
+        "zoom": 5,
+        "minZoom": 4,
+        "maxZoom": 8,
+        "tileScheme": "xyz",
+        "showWorldBoundary": true,
+        "showWorldFill": false,
+        "showBusinessPoints": true,
+        "showPointLabels": true,
+        "showSatelliteTracks": false,
+        "showRegions": false,
+        "geojson": {
+          "type": "FeatureCollection",
+          "features": [
+            {
+              "type": "Feature",
+              "id": "lib-a",
+              "geometry": {
+                "type": "Point",
+                "coordinates": [
+                  116.4,
+                  39.9
+                ]
+              },
+              "properties": {
+                "id": "lib-a",
+                "name": "示例图书馆A"
+              }
+            },
+            {
+              "type": "Feature",
+              "id": "lib-b",
+              "geometry": {
+                "type": "Point",
+                "coordinates": [
+                  117.2,
+                  39.1
+                ]
+              },
+              "properties": {
+                "id": "lib-b",
+                "name": "示例图书馆B"
+              }
+            }
+          ]
+        }
+      },
+      "layout": {
+        "columnSpan": 4
+      }
+    },
+    {
+      "id": "book-relations",
+      "type": "graph-view",
+      "props": {
+        "title": "馆藏分类关系",
+        "height": 480,
+        "layout": "hierarchy",
+        "fitView": true,
+        "showNodeLabels": true,
+        "showEdgeLabels": true,
+        "showLegend": false,
+        "showToolbar": true,
+        "selectable": false,
+        "draggable": true,
+        "zoomable": true,
+        "data": {
+          "nodes": [
+            {
+              "id": "collection",
+              "label": "馆藏",
+              "type": "collection",
+              "style": {
+                "fill": "#1677ff"
+              }
+            },
+            {
+              "id": "math",
+              "label": "数学",
+              "type": "category",
+              "style": {
+                "fill": "#52c41a"
+              }
+            },
+            {
+              "id": "art",
+              "label": "艺术",
+              "type": "category",
+              "style": {
+                "fill": "#52c41a"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "source": "collection",
+              "target": "math",
+              "label": "包含",
+              "directed": true
+            },
+            {
+              "id": "e2",
+              "source": "collection",
+              "target": "art",
+              "label": "包含",
+              "directed": true
+            }
+          ]
+        }
+      },
+      "layout": {
+        "columnSpan": 4
+      }
+    }
+  ]
+}

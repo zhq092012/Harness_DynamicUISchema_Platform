@@ -20,6 +20,22 @@ import { validateFullPageSemantics } from "@/schema/schemaRepairEngine";
 import { validateUISchemaSemantics } from "@/schema/schemaValidator";
 
 describe("UI Schema Layout Protocol", () => {
+  it("相邻指标卡与图表分行，同类组件仍按列跨度并排", () => {
+    const schema: UISchema = {
+      version: "1.0", title: "指标与图表", layout: { columns: 4 },
+      components: [
+        { id: "metric", type: "metric-card", props: { title: "馆藏", value: 1200 }, layout: { columnSpan: 1 } },
+        { id: "bar", type: "bar-chart", props: { title: "借阅", categoryField: "category", valueField: "count" }, layout: { columnSpan: 2 } },
+        { id: "pie", type: "pie-chart", props: { title: "占比", categoryField: "category", valueField: "count" }, layout: { columnSpan: 2 } },
+        { id: "metric2", type: "metric-card", props: { title: "总数", value: 90 }, layout: { columnSpan: 1 } },
+      ],
+    };
+    const items = resolveSchemaLayout(schema).itemsById;
+    assert.equal(items.metric.style.gridColumn, "span 1");
+    assert.equal(items.bar.style.gridColumn, "1 / span 2");
+    assert.equal(items.pie.style.gridColumn, "span 2");
+    assert.equal(items.metric2.style.gridColumn, "1 / span 1");
+  });
   it("1.0 Schema 无 layout 时解析通过与语义校验通过", () => {
     const parsed = parseUiSchema(JSON.stringify(DEFAULT_UI_SCHEMA));
     assert.equal(parsed.success, true);

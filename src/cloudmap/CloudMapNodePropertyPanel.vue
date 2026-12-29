@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 关系图节点属性面板。
- * 点击节点后展示基础属性，并直接渲染 SDK 产出的原始 Markdown 正文。
+ * 点击节点后展示基础属性与结构化产物；7310 本地示例不渲染原始 Markdown 输出块。
  */
 import { computed, onUnmounted, ref, watch } from "vue";
 import CloudMapSdkMarkdown from "@/cloudmap/CloudMapSdkMarkdown.vue";
@@ -67,6 +67,7 @@ const attributes = computed<Array<[string, string]>>(() => {
 const callNodes = computed(() => (sdkNode.value?.children ?? [])
   .filter((child) => child.type === "sdk-call"));
 
+const localFlowDemoEnabled = import.meta.env.VITE_CLOUDMAP_LOCAL_DEMO === "1";
 const rawOutputs = computed(() => Object.entries(sdkNode.value?.outputs ?? {}));
 const tab = ref<"result" | "questions">("result");
 const entityDetails = ref<{ label: string; description: string } | null>(null);
@@ -119,7 +120,7 @@ async function showEntity(blockId: string, entityRef: string) {
         </template>
       </dl>
 
-      <section v-if="observation" class="node-prop__block">
+      <section v-if="observation && !localFlowDemoEnabled" class="node-prop__block">
         <h5>原始 Markdown</h5>
         <CloudMapSdkMarkdown :source="observation.summary || '（该异常暂无摘要）'" />
       </section>
@@ -141,7 +142,7 @@ async function showEntity(blockId: string, entityRef: string) {
           <p>{{ entityDetails.description }}</p>
         </section>
         <p v-if="entityError" role="alert">{{ entityError }}</p>
-        <section v-if="rawOutputs.length" class="node-prop__block">
+        <section v-if="rawOutputs.length && !localFlowDemoEnabled" class="node-prop__block">
           <h5>原始 Markdown（{{ rawOutputs.length }} 项）</h5>
           <div v-for="[key, text] in rawOutputs" :key="key" class="node-prop__output">
             <strong>{{ key }}</strong>

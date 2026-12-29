@@ -233,9 +233,22 @@ export function resolveSchemaLayout(
   const page = resolveEffectivePageLayout(schema.layout, containerWidthPx);
 
   const itemsById: Record<string, ResolvedComponentLayoutItem> = {};
-  for (const comp of schema.components) {
+  const chartTypes = new Set(["bar-chart", "pie-chart", "line-chart"]);
+  for (const [index, comp] of schema.components.entries()) {
     const semanticErrors = collectComponentLayoutValidationErrors(comp, schema.layout);
     const item = resolveComponentLayoutItem(comp, page);
+    const previous = schema.components[index - 1];
+    const crossesMetricChartBoundary = previous && (
+      (previous.type === "metric-card" && chartTypes.has(comp.type)) ||
+      (chartTypes.has(previous.type) && comp.type === "metric-card")
+    );
+    // 每组指标和图表从新行开始，同时保留组件原有的列跨度。
+    if (crossesMetricChartBoundary && !item.legacyFullRow) {
+      const span = Math.min(comp.layout?.columnSpan ?? 1, page.columns ?? 24);
+      if (span < (page.columns ?? 24)) {
+        item.style.gridColumn = `1 / span ${span}`;
+      }
+    }
     item.layoutErrors.push(...semanticErrors);
     itemsById[comp.id] = item;
   }

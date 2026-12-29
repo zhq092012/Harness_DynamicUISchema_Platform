@@ -6,6 +6,7 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import CloudMapSdkMarkdown from "@/cloudmap/CloudMapSdkMarkdown.vue";
+import CloudMapLocalFlowPanel from "@/cloudmap/CloudMapLocalFlowPanel.vue";
 import type { ReportDocument } from "@/schema/reportSchema";
 import type { DemoArtifact } from "@/cloudmap/cloudMapDemo";
 import { exerciseBattlefields, type DemoQuerySnapshot } from "@/cloudmap/cloudMapDemoPreparation";
@@ -56,6 +57,8 @@ const {
 
 const selectedStepId = ref<string>("s0");
 const localError = ref("");
+/** 仅 7310 本地示例启用流程任务面板，7104 完全沿用原有步骤面板。 */
+const localFlowDemoEnabled = import.meta.env.VITE_CLOUDMAP_LOCAL_DEMO === "1";
 
 const caseName = computed(() => exerciseBattlefields.find((item) => item.id === activePresetId.value)?.name
   || boot.value?.presets.find((item) => item.id === activePresetId.value)?.case_name
@@ -246,7 +249,11 @@ defineExpose({
 </script>
 
 <template>
-  <section class="da-panel demo-stack" aria-label="深度分析执行面板">
+  <CloudMapLocalFlowPanel v-if="localFlowDemoEnabled && section === 'step'" :deep="deep"
+    :permissions="permissions" :focused-step-id="focusedStepId" :case-name="caseName"
+    :anomaly-ids="anomalyIds" @preview="emit('preview', $event)" @focus="emit('focus', $event)"
+    @open-result="emit('open-result', $event)" @focus-step="emit('focus-step', $event)" />
+  <section v-else class="da-panel demo-stack" aria-label="深度分析执行面板">
     <header v-if="section !== 'analysis'" class="da-head">
       <div>
         <h3>步骤 · {{ contract.totalSteps }} 步</h3>
@@ -379,7 +386,9 @@ defineExpose({
         ['red_plan', '红方方案', 'red'],
       ] as const" :key="item[0]" class="da-deliverable">
         <strong>{{ item[1] }}</strong>
-        <button type="button" class="da-btn da-btn--primary" :disabled="!view.deliverables?.[item[0]]" @click="previewPlan(item[2])">预览</button>
+        <button type="button" class="da-btn"
+          :class="localFlowDemoEnabled && item[2] === 'red' ? 'da-btn--danger' : 'da-btn--primary'"
+          :disabled="!view.deliverables?.[item[0]]" @click="previewPlan(item[2])">预览</button>
       </div>
     </section>
 

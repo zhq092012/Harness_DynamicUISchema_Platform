@@ -173,7 +173,7 @@ const lastReportParseResult = ref<ReturnType<typeof parseReportDocument> | null>
  * @param text - 编辑器或会话消息中的 JSON
  * @returns 已按报告处理时为 true
  */
-function tryApplyReportDocumentText(text: string): boolean {
+function tryApplyReportDocumentText(text: string, preserveEditing = false): boolean {
   const trimmed = text.trim();
   if (!trimmed) {
     return false;
@@ -195,7 +195,7 @@ function tryApplyReportDocumentText(text: string): boolean {
   agentReportDocumentJson.value = trimmed;
   lastReportParseResult.value = report;
   renderArtifact.value = "business-report";
-  schemaAdvancedEdit.value = false;
+  if (!preserveEditing) schemaAdvancedEdit.value = false;
   generateStatus.value = report.success ? "success" : "error";
   return true;
 }
@@ -398,6 +398,7 @@ function commitSchema(next: UISchema): void {
   /** 如果结构相同且当前存在，则更新标题和组件 props、bindings、events */
   if (sameStructure && current) {
     current.title = next.title;
+    current.layout = next.layout ? structuredClone(next.layout) : undefined;
     for (let i = 0; i < next.components.length; i++) {
       const targetProps = current.components[i].props as Record<string, unknown>;
       const sourceProps = next.components[i].props;
@@ -405,6 +406,9 @@ function commitSchema(next: UISchema): void {
         if (!(k in sourceProps)) delete targetProps[k];
       });
       Object.assign(targetProps, sourceProps);
+      current.components[i].layout = next.components[i].layout
+        ? structuredClone(next.components[i].layout)
+        : undefined;
 
       const nextBindings = next.components[i].bindings;
       if (nextBindings) {
@@ -551,20 +555,33 @@ function tryRenderFullAgentSchema(
 
 /** 用户点击「渲染」 */
 function onRenderClick(): void {
+  if (debounceTimer) clearTimeout(debounceTimer);
   const editorText =
     renderArtifact.value === "business-report"
       ? agentReportDocumentJson.value ?? ""
       : schemaText.value;
-  if (tryApplyReportDocumentText(editorText)) {
+  if (tryApplyReportDocumentText(editorText, true)) {
+    agentStatusMessage.value = lastReportParseResult.value?.success ? "报告校验通过，已更新预览" : "报告校验失败，请查看错误信息";
     return;
   }
   /** 如果渲染产物为业务报告，则应用报告 */
   if (renderArtifact.value === "business-report") {
+    const uiResult = parseUiSchema(editorText);
+    if (uiResult.success) {
+      renderArtifact.value = "ui-schema";
+      schemaText.value = editorText;
+      lastParseResult.value = uiResult;
+      commitSchema(uiResult.data);
+      agentStatusMessage.value = "Schema 校验通过，已更新预览";
+      return;
+    }
     applyReportFromText();
+    agentStatusMessage.value = lastReportParseResult.value?.success ? "报告校验通过，已更新预览" : "报告校验失败，请查看错误信息";
     return;
   }
   /** 应用 Schema */
-  applySchemaFromText(true);
+  const result = applySchemaFromText(true);
+  agentStatusMessage.value = result.success ? "Schema 校验通过，已更新预览" : "Schema 校验失败，请查看错误信息";
 }
 
 /** 左侧聊天区是否展开 */
@@ -703,6 +720,7 @@ const {
   onLoadMapWorldRasterOnlySchema,
   onLoadMapSatelliteSchema,
   onLoadMapLinkageSchema,
+  onLoadMapSimulationSchema,
   onLoadGraphViewSchema,
   onLoadSatelliteOperationsReportSchema,
   onClearSatelliteSelection,
@@ -1935,7 +1953,17 @@ watch(isCloudMapDemo, (demo) => {
 watch(schemaText, () => {
   if (debounceTimer) clearTimeout(debounceTimer);
   debounceTimer = setTimeout(() => {
+    if (renderArtifact.value !== "ui-schema") return;
+    if (tryApplyReportDocumentText(schemaText.value, true)) return;
     applySchemaFromText(true);
+  }, 400);
+});
+
+watch(agentReportDocumentJson, () => {
+  if (renderArtifact.value !== "business-report" || !schemaAdvancedEdit.value) return;
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    if (renderArtifact.value === "business-report") applyReportFromText();
   }, 400);
 });
 
@@ -2365,6 +2393,10 @@ const componentTypes = computed(() => {
               class="app__schema-hint app__err" role="alert">
               渲染失败：{{ validationSummary.message }}
             </p>
+            <p v-else-if="renderArtifact === 'business-report' && agentReportDocumentJson?.trim() && !reportValidationSummary.ok"
+              class="app__schema-hint app__err" role="alert">
+              报告校验失败：{{ reportValidationSummary.message }}
+            </p>
             <div class="app__panel-head app__panel-head--in-rail">
               <!-- 如果渲染产物为 UI Schema，则显示高级编辑模式切换 -->
               <label v-if="renderArtifact === 'ui-schema'" class="app__switch">
@@ -2389,6 +2421,7 @@ const componentTypes = computed(() => {
             <div class="app__actions">
               <button type="button" class="app__btn" @click="onRenderClick">重新校验并渲染</button>
             </div>
+            <p v-if="agentStatusMessage" class="app__schema-hint" role="status">{{ agentStatusMessage }}</p>
           </template>
           <p v-else class="app__schema-hint">云图模式不生成页面 Schema；点上方 v 标签，下方展示该轮问答并还原结果图。</p>
           <section class="app__turn-log" aria-label="本会话问答记录">
@@ -2415,7 +2448,7 @@ const componentTypes = computed(() => {
               </template>
             </div>
           </section>
-          <p v-if="generationMode !== 'cloudmap' && schemaText.trim() && componentCount === 0" class="app__schema-hint">
+          <p v-if="generationMode !== 'cloudmap' && renderArtifact === 'ui-schema' && schemaText.trim() && componentCount === 0" class="app__schema-hint">
             Schema 未进入渲染区：点「重新校验并渲染」，或勾选「高级：手动编辑 JSON」。
           </p>
         </template>
@@ -2520,6 +2553,10 @@ const componentTypes = computed(() => {
             <button type="button" class="app__btn app__btn--chip"
               :class="{ 'app__btn--active': isLocalExampleActive('map-linkage') }" @click="onLoadMapLinkageSchema">
               地图表格联动
+            </button>
+            <button type="button" class="app__btn app__btn--chip"
+              :class="{ 'app__btn--active': isLocalExampleActive('map-simulation') }" @click="onLoadMapSimulationSchema">
+              地图与时间轴联动
             </button>
             <button type="button" class="app__btn app__btn--chip" @click="onClearSatelliteSelection">
               清除卫星选中

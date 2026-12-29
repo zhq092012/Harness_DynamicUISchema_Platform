@@ -10,7 +10,7 @@ import CloudMapSdkSetup from "@/cloudmap/CloudMapSdkSetup.vue";
 import ReportRenderer from "@/runtime/ReportRenderer.vue";
 import type { ReportDocument } from "@/schema/reportSchema";
 import type { DemoObservation } from "@/cloudmap/cloudMapDemo";
-import { stepAccent } from "@/cloudmap/stepAccent";
+import { LOCAL_FLOW_STAGE_KINDS, stepAccent } from "@/cloudmap/stepAccent";
 import type { CloudMapHandoffPayload } from "../../shared/cloudmapHandoff.ts";
 import {
   bindingOf,
@@ -26,6 +26,8 @@ const props = defineProps<{
   permissions?: string[];
   handoff?: CloudMapHandoffPayload | null;
 }>();
+/** 仅 7310 本地演示启用蓝方/红方/评估报告业务配色，7104 保持原有青色体系。 */
+const localFlowDemoEnabled = import.meta.env.VITE_CLOUDMAP_LOCAL_DEMO === "1";
 const deep = useCloudMapDeepAnalysis({ business: Boolean(props.permissions) });
 const activeRunId = computed(() => deep.runId.value);
 const focusedStepId = ref("");
@@ -82,6 +84,7 @@ const exporting = ref(false);
 const exportError = ref("");
 
 const cardWidth = 204;
+const cardHeight = 98;
 const columnWidth = 244;
 const rowHeight = 124;
 
@@ -148,6 +151,73 @@ const graph = computed(() => {
   };
 });
 
+/** 7310 关系图连线：同列子任务竖向箭头 + 上一阶段末任务到下一阶段首任务的平滑曲线箭头。 */
+const flowArrows = computed(() => {
+  type Vertical = { id: string; path: string; color: string; marker: string };
+  type Cross = Vertical & {
+    gradient: string; sx: number; sy: number; tx: number; ty: number; fromColor: string; toColor: string;
+  };
+  const empty: { markers: Vertical[]; vertical: Vertical[]; cross: Cross[] } = { markers: [], vertical: [], cross: [] };
+  if (!localFlowDemoEnabled) return empty;
+
+  const byColumn = new Map<number, typeof graph.value.nodes>();
+  for (const entry of graph.value.nodes) {
+    if (entry.column < 1) continue;
+    const list = byColumn.get(entry.column) ?? [];
+    list.push(entry);
+    byColumn.set(entry.column, list);
+  }
+  const columns = [...byColumn.keys()].sort((a, b) => a - b);
+  const colorOf = (column: number) => stepAccent(column, stepIds.value[column - 1]);
+  const markers = columns.map(column => ({ id: `lf-arrow-${column}`, path: "", color: colorOf(column), marker: "" }));
+
+  const vertical: Vertical[] = [];
+  for (const column of columns) {
+    const list = [...(byColumn.get(column) ?? [])].sort((a, b) => a.y - b.y);
+    if (list.length < 2) continue;
+    const x = list[0].x + cardWidth / 2;
+    for (let index = 0; index < list.length - 1; index += 1) {
+      const from = list[index];
+      const to = list[index + 1];
+      vertical.push({
+        id: `v-${from.id}-${to.id}`,
+        path: `M ${x} ${from.y + cardHeight + 2} L ${x} ${to.y - 4}`,
+        color: colorOf(column),
+        marker: `lf-arrow-${column}`,
+      });
+    }
+  }
+
+  const cross: Cross[] = [];
+  for (let index = 0; index < columns.length - 1; index += 1) {
+    const fromColumn = columns[index];
+    const toColumn = columns[index + 1];
+    if (toColumn !== fromColumn + 1) continue;
+    const fromList = [...(byColumn.get(fromColumn) ?? [])].sort((a, b) => a.y - b.y);
+    const toList = [...(byColumn.get(toColumn) ?? [])].sort((a, b) => a.y - b.y);
+    const from = fromList.at(-1);
+    const to = toList[0];
+    if (!from || !to) continue;
+    const sx = from.x + cardWidth - 22;
+    const sy = from.y + cardHeight;
+    const tx = to.x + 22;
+    const ty = to.y;
+    const c1y = Math.min(graph.value.height - 6, sy + 46);
+    const c2y = Math.max(6, ty - 46);
+    const fromColor = colorOf(fromColumn);
+    const toColor = colorOf(toColumn);
+    cross.push({
+      id: `c-${from.id}-${to.id}`,
+      path: `M ${sx} ${sy} C ${sx} ${c1y}, ${tx} ${c2y}, ${tx} ${ty}`,
+      gradient: `lf-edge-grad-${fromColumn}-${toColumn}`,
+      sx, sy, tx, ty, fromColor, toColor,
+      color: toColor,
+      marker: `lf-arrow-${toColumn}`,
+    });
+  }
+  return { markers, vertical, cross };
+});
+
 const graphLabels = computed(() => ["异常事件", ...stepIds.value.map((stepId) =>
   deep.stepDefs.value.find((item) => item.step_id === stepId)?.name ?? bindingOf(stepId).localLabel)]);
 watch(activeRunId, () => {
@@ -161,8 +231,9 @@ function graphNodeKind(entry: { item: unknown; column: number }): string {
   if ("stepIndex" in entry.item && typeof (entry.item as DeepAnalysisGraphArtifact).stepId === "string") {
     const stepId = (entry.item as DeepAnalysisGraphArtifact).stepId;
     const kinds = ["anomaly", "target-profile", "corridor", "plan-analysis", "converge", "blue", "red", "assessment"];
-    // 自定义步骤（如本地联调的 5 层轨迹异常流程）按列分配类别色，避免全部落到 anomaly。
+    // 自定义步骤（如本地联调的 5 流程）按业务分类着色，避免全部落到 anomaly。
     if (!Object.hasOwn(DEEP_ANALYSIS_STEP_BINDINGS, stepId)) {
+      if (localFlowDemoEnabled && LOCAL_FLOW_STAGE_KINDS[stepId]) return LOCAL_FLOW_STAGE_KINDS[stepId];
       return kinds[Math.max(1, Math.min(7, entry.column))];
     }
     const localStage = bindingOf(stepId).localStage;
@@ -266,10 +337,12 @@ function closeReport(): void {
 </script>
 
 <template>
-  <main class="cloudmap-workspace cloudmap-demo" aria-label="云图深度分析 · 15 步编排">
-    <nav class="demo-steps demo-flow" aria-label="15 步流程">
+  <main class="cloudmap-workspace cloudmap-demo" :class="{ 'local-flow-theme': localFlowDemoEnabled }"
+    :aria-label="`云图深度分析 · ${flowSteps.length} 步编排`">
+    <nav class="demo-steps demo-flow" :aria-label="`${flowSteps.length} 步流程`">
       <button v-for="step in flowSteps" :key="step.id" type="button" :data-status="step.status"
         :class="{ active: deep.view.value.currentStep === step.id }"
+        :style="{ '--step-color': stepAccent(step.index + 1, step.id) }"
         @click="focusFlowStep(step.id, step.index)">
         <span>{{ step.index + 1 }}</span><strong>{{ step.name }}</strong><small>{{ statusLabel(step.status) }}</small>
       </button>
@@ -310,13 +383,33 @@ function closeReport(): void {
             <span v-for="index in graph.visibleColumns - 1" :key="'sep' + index" class="demo-column-separator"
               :style="{ left: index * columnWidth + 'px' }" aria-hidden="true" />
             <strong v-for="(label, index) in graphLabels.slice(0, graph.visibleColumns)" :key="label"
-              class="demo-column-label" :style="{ left: index * columnWidth + 16 + 'px', '--col-color': stepAccent(index) }">{{ label }}</strong>
+              class="demo-column-label"
+              :style="{ left: index * columnWidth + 16 + 'px', '--col-color': stepAccent(index, stepIds[index - 1]) }">{{ label }}</strong>
             <span v-for="index in graph.visibleColumns - 1" :key="'arrow' + index" class="demo-column-arrow"
-              :style="{ left: index * columnWidth - 7 + 'px' }" aria-hidden="true">→</span>
+              :style="{ left: index * columnWidth - 7 + 'px', '--arrow-color': stepAccent(index, stepIds[index - 1]) }"
+              aria-hidden="true">→</span>
+            <svg v-if="localFlowDemoEnabled && (flowArrows.vertical.length || flowArrows.cross.length)"
+              class="demo-flow-arrows" :width="graph.width" :height="graph.height" aria-hidden="true">
+              <defs>
+                <marker v-for="item in flowArrows.markers" :id="item.id" :key="item.id"
+                  viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 0 L 10 5 L 0 10 z" :fill="item.color" />
+                </marker>
+                <linearGradient v-for="edge in flowArrows.cross" :id="edge.gradient" :key="edge.gradient"
+                  gradientUnits="userSpaceOnUse" :x1="edge.sx" :y1="edge.sy" :x2="edge.tx" :y2="edge.ty">
+                  <stop offset="0%" :stop-color="edge.fromColor" />
+                  <stop offset="100%" :stop-color="edge.toColor" />
+                </linearGradient>
+              </defs>
+              <path v-for="edge in flowArrows.vertical" :key="edge.id" class="flow-vertical"
+                :d="edge.path" :stroke="edge.color" :marker-end="`url(#${edge.marker})`" />
+              <path v-for="edge in flowArrows.cross" :key="edge.id" class="flow-cross"
+                :d="edge.path" :stroke="`url(#${edge.gradient})`" :marker-end="`url(#${edge.marker})`" />
+            </svg>
             <button v-for="entry in graph.nodes" :key="entry.id" type="button" class="demo-graph-card"
               :class="{ active: focused === entry.id, related: graphRelated.has(entry.id) }"
               :data-kind="graphNodeKind(entry)"
-              :style="{ left: entry.x + 'px', top: entry.y + 'px', width: cardWidth + 'px', '--card-color': stepAccent(entry.column) }"
+              :style="{ left: entry.x + 'px', top: entry.y + 'px', width: cardWidth + 'px', '--card-color': stepAccent(entry.column, stepIds[entry.column - 1]) }"
               :aria-pressed="focused === entry.id" @click="focusNode(entry.id)">
               <small>{{ 'level' in entry.item ? entry.item.level : entry.item.type }}</small>
               <strong :title="graphNodeTitle(entry.item)">{{ graphNodeDisplay(entry.item) }}</strong>
@@ -715,6 +808,23 @@ button.demo-basket-card {
   pointer-events: none;
 }
 
+.demo-flow-arrows {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.demo-flow-arrows path {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.demo-flow-arrows .flow-cross {
+  stroke-width: 2.2;
+}
+
 .demo-column-arrow {
   position: absolute;
   top: 13px;
@@ -1100,6 +1210,50 @@ button.demo-basket-card {
 .demo-export-error {
   color: var(--color-danger);
   padding: 8px 16px;
+}
+
+/* 7310 本地演示：蓝方 #409EFF / 红方 #F56C6C / 评估报告 #67C23A 分类配色，不影响 7104 */
+.cloudmap-demo.local-flow-theme .demo-steps button.active {
+  border-bottom-color: var(--step-color, var(--demo-accent));
+  background: color-mix(in srgb, var(--step-color, var(--demo-accent)) 10%, transparent);
+  color: var(--step-color, var(--color-text-title));
+}
+
+.cloudmap-demo.local-flow-theme .demo-steps button.active span {
+  background: var(--step-color, var(--seq-color));
+  border-color: var(--step-color, var(--seq-color));
+  color: #08222b;
+}
+
+.cloudmap-demo.local-flow-theme .demo-column-arrow {
+  color: var(--arrow-color, var(--color-text-muted));
+}
+
+.cloudmap-demo.local-flow-theme .demo-graph-card {
+  background: color-mix(in srgb, var(--card-color, var(--color-primary)) 6%, var(--color-surface-raised));
+}
+
+.cloudmap-demo.local-flow-theme .demo-graph-card.related {
+  border-color: var(--card-color, var(--color-border-selected));
+  border-inline-start-color: var(--card-color, var(--color-border-selected));
+}
+
+.cloudmap-demo.local-flow-theme .demo-graph-card.active {
+  border-color: var(--card-color, var(--color-primary));
+  border-inline-start-color: var(--card-color, var(--color-primary));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--card-color, var(--color-primary)) 45%, transparent);
+}
+
+[data-theme="dark-navy"] .cloudmap-demo.local-flow-theme [data-kind="blue"] {
+  --demo-kind-color: #409eff;
+}
+
+[data-theme="dark-navy"] .cloudmap-demo.local-flow-theme [data-kind="red"] {
+  --demo-kind-color: #f56c6c;
+}
+
+[data-theme="dark-navy"] .cloudmap-demo.local-flow-theme [data-kind="assessment"] {
+  --demo-kind-color: #67c23a;
 }
 
 @media (max-width: 1050px) {

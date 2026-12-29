@@ -5,10 +5,12 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import express from "express";
 import { build, preview } from "vite";
+import { localAnomalies } from "./cloudmapLocalDemoData.ts";
 import {
-  buildLocalCorridorGraph, localAnomalies, localStage, localStatus, localSteps,
+  buildFlowStage, buildTaskMarkdown, buildTaskPresentation, conflictsByTask, flowConclusions,
+  flowInteractionState, flowStatus, flowStageById, flowTaskById, localFlowStages,
   type LocalRun,
-} from "./cloudmapLocalDemoData.ts";
+} from "./cloudmapFlowDemoData.ts";
 
 /** 演示入口监听地址：默认 0.0.0.0，允许局域网访问 7310 */
 const host = process.env.CLOUDMAP_LOCAL_HOST?.trim() || "0.0.0.0";
@@ -37,7 +39,7 @@ const scope = process.env.CLOUDMAP_LOCAL_SCOPE_ID?.trim() || "archive-lab";
 const serviceToken = "cloudmap-local-upstream";
 
 const table = {
-  id: "records-table", type: "table", title: "轨迹异常核对清单",
+  id: "records-table", type: "table", title: "异常核对清单",
   data: {
     columns: [
       { key: "id", label: "编号" }, { key: "type", label: "类型" },
@@ -58,8 +60,29 @@ const chart = {
   },
 };
 const graph = {
-  id: "records-graph", type: "graph", title: "轨迹异常五层关联图谱",
-  data: buildLocalCorridorGraph(),
+  id: "records-graph", type: "graph", title: "流程任务关联图谱",
+  data: (() => {
+    const nodes = localFlowStages.flatMap((stage, index) => [
+      { id: `STG-${index + 1}`, label: stage.name, type: "流程节点", entityRef: stage.step_id },
+      ...stage.tasks.map((task, taskIndex) => ({
+        id: `TASK-${index + 1}-${taskIndex + 1}`, label: task.name,
+        type: "任务块", entityRef: task.id,
+      })),
+    ]);
+    const edges = [
+      ...localFlowStages.slice(1).map((_, index) => ({
+        id: `STG-${index + 1}->STG-${index + 2}`,
+        source: `STG-${index + 1}`, target: `STG-${index + 2}`, type: "流程流转",
+      })),
+      ...localFlowStages.flatMap((stage, index) => stage.tasks.slice(1).map((_, taskIndex) => ({
+        id: `TASK-${index + 1}-${taskIndex + 1}->TASK-${index + 1}-${taskIndex + 2}`,
+        source: `TASK-${index + 1}-${taskIndex + 1}`,
+        target: `TASK-${index + 1}-${taskIndex + 2}`,
+        type: "任务输入产出",
+      }))),
+    ];
+    return { nodes, edges };
+  })(),
 };
 const runs = new Map<string, LocalRun>();
 
@@ -85,10 +108,15 @@ mock.use((req, res, next) => {
 });
 
 const prefix = "/api/deep-analysis";
-const presets = [{ id: "trajectory-anomaly", case_name: "轨迹异常深度分析样例", count: localAnomalies.length }];
+const presets = [{ id: "trajectory-anomaly", case_name: "对抗推演与蓝方方案样例", count: localAnomalies.length }];
+const flowSteps = localFlowStages.map(stage => ({
+  step_id: stage.step_id, name: stage.name, calls: stage.calls,
+  outputs: stage.outputs, requires: stage.requires, tasks: stage.tasks,
+}));
+
 mock.get(`${prefix}/bootstrap`, (_req, res) => res.json({
-  service: "cloudmap-local-mock", presets, steps: localSteps,
-  contract: { total_steps: localSteps.length, total_calls: localSteps.length },
+  service: "cloudmap-local-flow-mock", presets, steps: flowSteps,
+  contract: { total_steps: localFlowStages.length, total_calls: localFlowStages.reduce((sum, stage) => sum + stage.tasks.length, 0) },
 }));
 mock.get(`${prefix}/preset`, (req, res) => {
   if (req.query.id !== presets[0].id) { res.sendStatus(404); return; }
@@ -96,22 +124,27 @@ mock.get(`${prefix}/preset`, (req, res) => {
 });
 mock.post(`${prefix}/runs`, (req, res) => {
   const id = `local_${randomUUID()}`;
-  const run: LocalRun = { name: req.body.case_name, anomalies: req.body.anomalies, revisions: new Map() };
+  const run: LocalRun = {
+    id, caseName: req.body.case_name, anomalies: req.body.anomalies,
+    revisions: new Map(), resolvedConflicts: {}, selectedConclusions: [], chaptersWritten: false,
+    createdAt: Date.now(),
+  };
   runs.set(id, run);
-  res.status(201).json(localStatus(id, run));
+  res.status(201).json(flowStatus(id, run));
 });
 mock.get(`${prefix}/runs/:id`, (req, res) => {
   const run = runs.get(req.params.id);
   if (!run) { res.sendStatus(404); return; }
-  res.json(localStatus(req.params.id, run));
+  res.json(flowStatus(req.params.id, run));
 });
 mock.get(`${prefix}/runs/:id/result`, (req, res) => {
   const run = runs.get(req.params.id);
   if (!run) { res.sendStatus(404); return; }
-  const completed = localSteps.every(step => run.revisions.has(step.step_id));
+  const completed = localFlowStages.every(stage => run.revisions.has(stage.step_id));
   const result = {
-    stages: localSteps.filter(step => run.revisions.has(step.step_id)).map(step => localStage(run, step.step_id)),
-    deliverables: completed ? localStage(run, localSteps.at(-1)!.step_id).deliverables
+    stages: localFlowStages.filter(stage => run.revisions.has(stage.step_id))
+      .map(stage => buildFlowStage(stage.step_id, run)),
+    deliverables: completed ? buildFlowStage(localFlowStages.at(-1)!.step_id, run).deliverables
       : { blue_plan: "", red_plan: "", assessment: {} },
   };
   res.json(result);
@@ -122,32 +155,106 @@ for (const action of ["run", "retry", "run-all"] as const) {
   mock.post(`${prefix}/runs/:id${suffix}`, (req, res) => {
     const params = req.params as { id: string; step?: string };
     const run = runs.get(params.id);
-    const selected = localSteps.filter(step => action === "run-all" ? !run?.revisions.has(step.step_id) : step.step_id === params.step);
+    const selected = localFlowStages.filter(stage => action === "run-all"
+      ? !run?.revisions.has(stage.step_id) : stage.step_id === params.step);
     if (!run || (!selected.length && action !== "run-all")) { res.sendStatus(404); return; }
     res.type("text/event-stream");
     res.flushHeaders();
-    for (const step of selected) {
-      run.revisions.set(step.step_id, (run.revisions.get(step.step_id) ?? 0) + 1);
-      const event = { type: "step_done", ...localStage(run, step.step_id), next_step: localStatus(params.id, run).current_step };
+    for (const stage of selected) {
+      run.revisions.set(stage.step_id, (run.revisions.get(stage.step_id) ?? 0) + 1);
+      const event = { type: "step_done", ...buildFlowStage(stage.step_id, run), next_step: flowStatus(params.id, run).current_step };
       res.write(`data: ${JSON.stringify(event)}\n\n`);
     }
     if (action === "run-all") {
-      res.write(`data: ${JSON.stringify({ type: "run_all_done", ...localStatus(params.id, run) })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: "run_all_done", ...flowStatus(params.id, run) })}\n\n`);
     }
     res.end();
   });
 }
 mock.post(`${prefix}/runs/:id/cancel`, (_req, res) => res.json({ status: "cancelled" }));
-mock.post("/node-questions", (req, res) => res.json({
-  answer: req.body.outputKey === "records"
-    ? "本次核对 32 条轨迹异常，其中高风险 10 条，集中在核心走廊交接区与北枢纽遮挡区。"
-    : "已按 12 类模式、3 条时空走廊与 4 类数据源完成五层关联分析。",
-  presentation: { version: 1, revision: req.body.revision ?? 0, blocks: [table, chart] },
+
+/** 7310 专属交互：冲突消解与结论勾选写入蓝方方案 18 章节。 */
+const localFlow = "/api/local-flow";
+mock.get(`${localFlow}/flow`, (_req, res) => res.json({
+  steps: flowSteps,
+  conclusions: flowConclusions,
+  conflicts: Object.fromEntries([...conflictsByTask].map(([taskId, list]) => [taskId, list])),
 }));
+mock.get(`${localFlow}/presentation`, (req, res) => {
+  const task = flowTaskById.get(String(req.query.taskId ?? ""));
+  if (!task) { res.sendStatus(404); return; }
+  res.json({
+    markdown: buildTaskMarkdown(task),
+    presentation: buildTaskPresentation(task, Number(req.query.revision ?? 0)),
+  });
+});
+mock.get(`${localFlow}/runs/:id/state`, (req, res) => {
+  const run = runs.get(req.params.id);
+  if (!run) { res.sendStatus(404); return; }
+  res.json(flowInteractionState(run));
+});
+mock.post(`${localFlow}/runs/:id/conflicts`, (req, res) => {
+  const run = runs.get(req.params.id);
+  if (!run) { res.sendStatus(404); return; }
+  const { taskId, mode, ids } = req.body ?? {};
+  const conflicts = conflictsByTask.get(String(taskId));
+  if (!conflicts) { res.status(400).json({ error: "未知冲突任务" }); return; }
+  const resolved = mode === "auto"
+    ? conflicts.filter(item => item.auto).map(item => item.id)
+    : conflicts.filter(item => Array.isArray(ids) && ids.includes(item.id)).map(item => item.id);
+  run.resolvedConflicts[String(taskId)] = resolved;
+  const stage = localFlowStages.find(item => item.tasks.some(task => task.id === taskId));
+  if (stage) run.revisions.set(stage.step_id, (run.revisions.get(stage.step_id) ?? 0) + 1);
+  res.json({ ...flowInteractionState(run), resolved });
+});
+mock.post(`${localFlow}/runs/:id/chapters`, (req, res) => {
+  const run = runs.get(req.params.id);
+  if (!run) { res.sendStatus(404); return; }
+  const ids = Array.isArray(req.body?.conclusionIds) ? req.body.conclusionIds.map(String) : [];
+  run.selectedConclusions = flowConclusions.filter(item => ids.includes(item.id)).map(item => item.id);
+  run.chaptersWritten = run.selectedConclusions.length > 0;
+  for (const stage of [flowStageById.get("blue-plan-finalize"), flowStageById.get("comprehensive-assessment")]) {
+    if (stage) run.revisions.set(stage.step_id, (run.revisions.get(stage.step_id) ?? 0) + 1);
+  }
+  res.json(flowInteractionState(run));
+});
+mock.get(`${localFlow}/runs/:id/plan`, (req, res) => {
+  const run = runs.get(req.params.id);
+  if (!run) { res.sendStatus(404); return; }
+  const stage = buildFlowStage(localFlowStages.at(-1)!.step_id, run);
+  res.json({ ...stage.deliverables, state: flowInteractionState(run) });
+});
+
+mock.post("/node-questions", (req, res) => {
+  const { stepId, outputKey, revision } = req.body ?? {};
+  const stage = flowStageById.get(String(stepId ?? ""));
+  const task = stage?.tasks.find(item => item.outputKey === outputKey)
+    ?? [...flowTaskById.values()].find(item => item.outputKey === outputKey);
+  const presentation = task
+    ? buildTaskPresentation(task, Number(revision ?? 0))
+    : { version: 1 as const, revision: Number(revision ?? 0), blocks: [table, chart] };
+  const answer = task
+    ? `围绕「${task.name}」：输入 ${task.inputs.join("、")}；产出 ${task.outputs.join("、")}。当前结论已绑定到流程「${stage?.name ?? "分析"}」，可在节点属性中查看图表、图谱与 Markdown 明细。`
+    : "已按 5 个流程节点、24 个任务块与 32 条轨迹异常完成结构化汇总，结论可由客户勾选写入蓝方方案 18 章节。";
+  res.json({ answer, presentation });
+});
 mock.post("/entities", (req, res) => {
-  const node = graph.data.nodes.find(node => node.entityRef === req.body.entityRef);
-  if (!node) { res.sendStatus(404); return; }
-  res.json({ label: node.label, description: "本地轨迹异常联调用的实体节点。" });
+  const ref = String(req.body.entityRef ?? "");
+  const node = graph.data.nodes.find(item => item.entityRef === ref);
+  const task = flowTaskById.get(ref);
+  const graphNode = [...flowTaskById.values()]
+    .flatMap(item => buildTaskPresentation(item).blocks)
+    .filter((block): block is { id: string; type: "graph"; data: { nodes: Array<{ id: string; label: string; entityRef?: string }> } } =>
+      block.type === "graph")
+    .flatMap(block => block.data.nodes)
+    .find(item => item.entityRef === ref);
+  if (!node && !task && !graphNode) { res.sendStatus(404); return; }
+  res.json({
+    label: node?.label ?? graphNode?.label ?? task?.name ?? ref,
+    description: task
+      ? `流程「${localFlowStages[task.stage].name}」任务：${task.name}。输入 ${task.inputs.join("；")}；产出 ${task.outputs.join("；")}。`
+      : `本地 7310 对抗推演联调用的实体节点（${ref}），可在关联图谱中回溯到对应任务与产出。`,
+  });
 });
 
 const mockServer = mock.listen(0, loopback);
@@ -162,6 +269,7 @@ process.once("exit", () => {
 });
 Object.assign(process.env, {
   NODE_ENV: "development", LOAD_ENV_NO_OVERRIDE: "1",
+  CLOUDMAP_LOCAL_DEMO: "1", VITE_CLOUDMAP_LOCAL_DEMO: "1",
   HARNESS_API_HOST: loopback, HARNESS_API_PORT: String(apiPort),
   BUSINESS_LOCAL_LOGIN: "1", BUSINESS_AUTH_REQUIRED: "1", BUSINESS_PUBLIC_ORIGIN: publicOrigin,
   BUSINESS_WORKSPACE_DEMO: "1",
@@ -184,7 +292,8 @@ try {
   const portInUse = await fetch(`${target.origin}/health`, { signal: AbortSignal.timeout(500) }).then(() => true, () => false);
   if (portInUse) throw new Error(`本地联调 API 端口 ${apiPort} 已被占用`);
   await import("../server/index.ts");
-  const proxy = Object.fromEntries(["/api/session", "/api/auth", "/api/business", "/api/deep-analysis", "/api/health", "/api/harness", "/api/data", "/api/cloudmap", "/offline_tiles", "/geo"]
+  const proxy = Object.fromEntries(["/api/session", "/api/auth", "/api/business", "/api/deep-analysis", "/api/local-flow",
+    "/api/health", "/api/harness", "/api/data", "/api/cloudmap", "/offline_tiles", "/geo"]
     .map(key => [key, { target: apiOrigin }]));
   const outDir = join(runDirectory, "browser");
   const config = { configLoader: "runner" as const, build: { outDir } };

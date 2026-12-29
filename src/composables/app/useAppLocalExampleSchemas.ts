@@ -3,6 +3,7 @@
  */
 import { computed, type Ref } from "vue";
 import { resolveAction } from "@/runtime/ActionRegistry";
+import { refreshSimulationMapView } from "@/services/satelliteSimulationEngine";
 import type { SchemaVersionRecord } from "@/agent/sessionSchemaStore";
 import type { ParseUiSchemaResult } from "@/schema/uiSchema";
 import {
@@ -150,6 +151,14 @@ export function useAppLocalExampleSchemas(options: UseAppLocalExampleSchemasOpti
     });
   }
 
+  function onLoadMapSimulationSchema(): void {
+    resolveAction("resetSimulation")?.execute({});
+    refreshSimulationMapView();
+    loadExampleJson(LOCAL_EXAMPLE_JSON_BY_ID["map-simulation"], "已加载地图与时间轴动态联动示例", () => {
+      options.syncMapFormFromSchema();
+    });
+  }
+
   function onLoadGraphViewSchema(): void {
     loadExampleJson(
       LOCAL_EXAMPLE_JSON_BY_ID["graph-view"],
@@ -264,6 +273,7 @@ export function useAppLocalExampleSchemas(options: UseAppLocalExampleSchemasOpti
     onLoadMapWorldRasterOnlySchema,
     onLoadMapSatelliteSchema,
     onLoadMapLinkageSchema,
+    onLoadMapSimulationSchema,
     onLoadGraphViewSchema,
     onLoadSatelliteOperationsReportSchema,
     onClearSatelliteSelection,

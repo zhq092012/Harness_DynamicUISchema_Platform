@@ -1,5 +1,8 @@
 import cors from "cors";
 import express, { type Request, type Response } from "express";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { loadLocalEnv } from "./loadEnv.js";
 import { resolveDataProviderKind } from "./providers/providerConfig.js";
 import { registerAgentProxy } from "./agentProxy.js";
@@ -132,6 +135,37 @@ registerDataRoutes(app);
 registerCloudMapRoutes(app);
 registerCloudMapWorkflowRoutes(app);
 registerDeepAnalysisProxy(app, businessAccess, businessRuns);
+/** 7310 本地演示专属交互（冲突消解 / 结论勾选写入 18 章节）；7104 未设置该变量时完全不注册 */
+if (process.env.CLOUDMAP_LOCAL_DEMO === "1") {
+  app.all("/api/local-flow/*", async (req: Request, res: Response) => {
+    const base = (process.env.DEEP_ANALYSIS_PROXY_TARGET || process.env.HARNESS_BASE_URL || "").replace(/\/+$/, "");
+    if (!base) { res.status(503).json({ error: "未配置 7310 本地流程上游" }); return; }
+    const incoming = new URL(req.originalUrl, "http://proxy.invalid");
+    const headers = new Headers({
+      Authorization: `Bearer ${process.env.CLOUDMAP_LOCAL_SERVICE_TOKEN || "cloudmap-local-upstream"}`,
+      "X-Business-System": "cloudmap",
+      "X-Business-Scope": encodeURIComponent(process.env.CLOUDMAP_LOCAL_SCOPE_ID?.trim() || "archive-lab"),
+    });
+    if (req.method !== "GET" && req.method !== "HEAD") headers.set("Content-Type", "application/json");
+    try {
+      const upstream = await fetch(`${base}${incoming.pathname}${incoming.search}`, {
+        method: req.method, redirect: "error", headers,
+        body: req.method === "GET" || req.method === "HEAD" ? undefined : JSON.stringify(req.body ?? {}),
+      });
+      res.status(upstream.status);
+      upstream.headers.forEach((value, key) => {
+        if (!["content-encoding", "transfer-encoding", "connection", "content-length"].includes(key.toLowerCase())) {
+          res.setHeader(key, value);
+        }
+      });
+      if (!upstream.body) { res.end(); return; }
+      await pipeline(Readable.fromWeb(upstream.body as unknown as NodeReadableStream<Uint8Array>), res);
+    } catch {
+      if (!res.headersSent) res.status(502).json({ error: "7310 本地流程服务不可用" });
+      else res.end();
+    }
+  });
+}
 /** 注册代理路由 */
 registerAgentProxy(app);
 /** 注册会话路由 */
