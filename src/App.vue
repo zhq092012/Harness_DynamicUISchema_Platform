@@ -61,8 +61,6 @@ import {
 } from "@/agent/generationMode";
 import { shouldUseBaselineForAgentSchemaCommit } from "@/agent/uiSchemaGoalMode";
 import CloudMapWorkspace from "@/cloudmap/CloudMapWorkspace.vue";
-import LogisticsDemoWorkspace from "@/cloudmap/LogisticsDemoWorkspace.vue";
-const logisticsDemoEnabled = import.meta.env.VITE_LOGISTICS_DEMO === "1";
 
 /** Agent 类型 */
 import type {
@@ -2009,8 +2007,6 @@ const componentTypes = computed(() => {
         <button v-if="handoffQuery" class="login-system-item" type="button" @click="resolveHandoff">重试校验</button>
       </div>
     </section>
-    <LogisticsDemoWorkspace v-else-if="businessSession.system && businessWorkspace === 'cloudmap' && logisticsDemoEnabled"
-      :permissions="businessSession.permissions" :system-label="businessSession.system.label" :handoff="handoffPayload" />
     <CloudMapWorkspace v-else-if="businessSession.system && businessWorkspace === 'cloudmap'" :key="businessSession.system.id"
       :system-label="businessSession.system.label" :permissions="businessSession.permissions"
       :handoff="handoffPayload" />

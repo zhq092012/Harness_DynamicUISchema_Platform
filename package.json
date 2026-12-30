@@ -6,7 +6,6 @@
   "scripts": {
     "dev": "vite",
     "dev:7310": "tsx scripts/cloudmap-local.mts",
-    "dev:7110": "tsx scripts/dev-7110.mts",
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
     "server": "tsx server/index.ts",
