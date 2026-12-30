@@ -57,7 +57,21 @@ export function registerAgentProxy(app: Express): void {
   app.post("/api/harness/conversations", handleCreateConversation);// 创建会话
   app.get("/api/harness/conversations", handleListConversations);// 列表会话
   app.get("/api/harness/conversations/:conversationId", handleGetConversation);// 获取会话
-  app.post("/api/harness/agent/chat", handleAgentChat);// 聊天
+  app.post("/api/harness/agent/chat", (req, res) => void handleAgentChat(req, res, false));
+  app.post("/api/cloudmap/agent/chat", (req, res) => void handleAgentChat(req, res, true));
+}
+
+/** 只在服务端有明确 Agent 绑定时标识云图业务会话，未知时不猜测。 */
+function annotateConversationScope(value: unknown): unknown {
+  const record = asRecord(value);
+  if (!record || typeof record.id !== "string") return value;
+  const agentId = typeof record.agent_id === "string" ? record.agent_id : undefined;
+  const remembered = readRememberedConversationAgent(record.id);
+  const cloudAgent = readCloudMapHarnessAgentId();
+  const uiAgent = readHarnessAgentId();
+  const cloudmap = agentId && cloudAgent && agentId === cloudAgent && cloudAgent !== uiAgent
+    || remembered?.sessionKind === "cloudmap" && (!agentId || agentId === remembered.agentId);
+  return cloudmap ? { ...record, businessScope: "cloudmap" } : record;
 }
 
 /**
@@ -168,7 +182,7 @@ async function handleListConversations(_req: Request, res: Response): Promise<vo
     return;
   }
 
-  const conversations = Array.isArray(parsed.body) ? parsed.body : [];
+  const conversations = Array.isArray(parsed.body) ? parsed.body.map(annotateConversationScope) : [];
   res.status(200).json({ success: true, conversations });
 }
 
@@ -216,7 +230,7 @@ async function handleGetConversation(req: Request, res: Response): Promise<void>
     return;
   }
 
-  res.status(200).json({ success: true, conversation: parsed.body });
+  res.status(200).json({ success: true, conversation: annotateConversationScope(parsed.body) });
 }
 
 /**
@@ -244,7 +258,7 @@ async function fetchConversationDetailRecord(
 /**
  * POST chat 代理：只向 Harness 发送 goal。
  */
-async function handleAgentChat(req: Request, res: Response): Promise<void> {
+async function handleAgentChat(req: Request, res: Response, cloudMapBusiness: boolean): Promise<void> {
   const baseUrl = resolveHarnessBaseUrl();// 解析 Harness 基址
   if (!baseUrl.ok) {
     res.status(503).json({ error: baseUrl.error, currentSchemaForwarded: false });
@@ -274,7 +288,13 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  // 解析生成模式
+  const messageText = body.message.trim();
+  if (cloudMapBusiness) {
+    await handleCloudMapChat(res, baseUrl.base, conversationId, messageText, body as AgentChatBody & { selectedContext?: unknown }, false);
+    return;
+  }
+
+  // 解析 UI 生成模式；cloudmap 仅为旧客户端兼容。
   const generationMode = parseGenerationMode(body.generationMode);// 解析生成模式
   if (
     body.generationMode !== undefined &&
@@ -285,15 +305,14 @@ async function handleAgentChat(req: Request, res: Response): Promise<void> {
     res.status(400).json({
       conversationId,
       error:
-        "generationMode 非法，允许：data-dashboard | situation-dashboard | report | assistant-chat | cloudmap",
+        "generationMode 非法，允许：dashboard | static-html | report | assistant-chat | cloudmap（兼容旧大屏模式）",
       currentSchemaForwarded: false,
     });
     return;
   }
 
-  const messageText = body.message.trim();
   if (generationMode === "cloudmap") {
-    await handleCloudMapChat(res, baseUrl.base, conversationId, messageText, body as AgentChatBody & { selectedContext?: unknown });
+    await handleCloudMapChat(res, baseUrl.base, conversationId, messageText, body as AgentChatBody & { selectedContext?: unknown }, true);
     return;
   }
   const inlineData = generationMode !== "assistant-chat" && wantsInlineSchemaData(messageText);
@@ -510,6 +529,7 @@ async function handleCloudMapChat(
   conversationId: string,
   messageText: string,
   body: AgentChatBody & { selectedContext?: unknown },
+  legacyWireMode: boolean,
 ): Promise<void> {
   const expectedAgentId = readCloudMapHarnessAgentId();
   if (!expectedAgentId) {
@@ -593,7 +613,7 @@ async function handleCloudMapChat(
     conversationId,
     success: answer.ok,
     artifactType: "cloudmap-turn",
-    generationMode: "cloudmap",
+    ...(legacyWireMode ? { generationMode: "cloudmap" } : {}),
     assistantMessage: answer.ok ? answer.content : "",
     rawResponse: parsed.body,
     selectedContext: selected.value,

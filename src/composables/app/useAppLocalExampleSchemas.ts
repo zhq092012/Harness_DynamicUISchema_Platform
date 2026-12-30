@@ -33,6 +33,8 @@ export interface UseAppLocalExampleSchemasOptions {
   syncMapFormFromSchema: () => void;
   /** 加载含 geojson 绑定的示例后同步业务点表单 */
   syncMapGeoFormFromMock: () => void;
+  /** 加载其他示例时关闭静态 HTML 预览 */
+  onExampleLoaded?: () => void;
 }
 
 /**
@@ -41,6 +43,7 @@ export interface UseAppLocalExampleSchemasOptions {
  */
 export function useAppLocalExampleSchemas(options: UseAppLocalExampleSchemasOptions) {
   function loadExampleJson(json: string, statusMessage: string, afterLoad?: () => void): void {
+    options.onExampleLoaded?.();
     options.renderArtifact.value = "ui-schema";
     options.agentReportDocumentJson.value = null;
     options.selectedSchemaVersionId.value = null;
@@ -58,6 +61,7 @@ export function useAppLocalExampleSchemas(options: UseAppLocalExampleSchemasOpti
    * @param statusMessage - 状态栏提示
    */
   function loadReportExampleJson(json: string, statusMessage: string): void {
+    options.onExampleLoaded?.();
     options.renderArtifact.value = "business-report";
     options.agentReportDocumentJson.value = json;
     options.selectedSchemaVersionId.value = null;

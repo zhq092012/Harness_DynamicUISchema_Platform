@@ -31,7 +31,9 @@ export type SchemaVersionArtifactKind =
   /** 通过校验的业务报告 */
   | "business-report"
   /** 普通对话或结构化失败后的原文 */
-  | "assistant-message";
+  | "assistant-message"
+  /** 静态 HTML 文档 */
+  | "static-html";
 
 /**
  * 一次可切换的生成版本。

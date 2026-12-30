@@ -100,7 +100,7 @@ const fallbackBanner = computed(() => {
   padding: 0.5rem 0.75rem;
   border-radius: 6px;
   background: color-mix(in srgb, var(--color-warning, #f5a623) 18%, transparent);
-  color: var(--color-text, #1a1a1a);
+  color: var(--color-text-primary);
   font-size: 0.875rem;
   line-height: 1.45;
 }
@@ -108,7 +108,7 @@ const fallbackBanner = computed(() => {
 .assistant-message__body {
   font-size: 0.9375rem;
   line-height: 1.6;
-  color: var(--color-text, #1a1a1a);
+  color: var(--color-text-primary);
   word-break: break-word;
 }
 
@@ -122,6 +122,11 @@ const fallbackBanner = computed(() => {
 .assistant-message__body :deep(code) {
   font-family: ui-monospace, monospace;
   font-size: 0.85em;
+  color: var(--color-code-text);
+}
+
+.assistant-message__body :deep(a) {
+  color: var(--color-link);
 }
 
 .assistant-message__body :deep(table) {
@@ -153,6 +158,10 @@ const fallbackBanner = computed(() => {
   font-size: 0.8125rem;
   padding: 0.35rem 0.65rem;
   cursor: pointer;
+  color: var(--color-text-primary);
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
 }
 
 .assistant-message__copy-hint {

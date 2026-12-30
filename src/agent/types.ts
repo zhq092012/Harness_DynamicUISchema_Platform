@@ -39,6 +39,8 @@ export interface HarnessConversationSummary {
   /** 会话 id */
   id: string;
   agent_id?: string;
+  /** 服务端能明确识别的业务归属；缺省表示未知。 */
+  businessScope?: "cloudmap";
   title?: string;
   status?: string;
   summary?: string;
@@ -89,8 +91,6 @@ export interface CloudMapChatRequest {
   message: string;
   /** 未选择时省略。 */
   selectedContext?: CloudMapSelectedContext;
-  /** 固定云图模式，服务端据此跳过 Schema/Report。 */
-  generationMode: "cloudmap";
 }
 
 /**

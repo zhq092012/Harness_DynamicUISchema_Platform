@@ -19,6 +19,26 @@ import {
   REPORT_SESSION_CONTEXT_END,
 } from "../server/composeAgentGoal.ts";
 import { classifyArtifactRoot } from "../src/agent/artifacts.ts";
+import { GENERATION_MODES } from "../shared/agent/generationMode.ts";
+
+test("统一大屏与静态 HTML 模式可选择，旧模式仍可读取并迁移", () => {
+  assert.ok(GENERATION_MODES.includes("dashboard"));
+  assert.ok(GENERATION_MODES.includes("static-html"));
+  assert.ok(!GENERATION_MODES.includes("data-dashboard"));
+  assert.ok(!GENERATION_MODES.includes("situation-dashboard"));
+  assert.ok(!GENERATION_MODES.includes("cloudmap"));
+  assert.equal(readStoredGenerationMode({ getItem: () => "data-dashboard" }), "dashboard");
+  assert.equal(readStoredGenerationMode({ getItem: () => "situation-dashboard" }), "dashboard");
+  assert.equal(parseGenerationMode("data-dashboard"), "data-dashboard");
+});
+
+test("静态 HTML 目标不会混入 UI Schema 协议", () => {
+  const goal = composeHarnessGoal("用内嵌数据做页面", { version: "1.0", title: "旧页", components: [] }, { generationMode: "static-html" });
+  assert.match(goal, /<!doctype html>/i);
+  assert.doesNotMatch(goal, /<<<CURRENT_UI_SCHEMA_DATA>>>/);
+  assert.doesNotMatch(goal, /只输出修改后的完整 UI Schema/);
+  assert.match(composeHarnessGoal("地图监控", null, { generationMode: "dashboard" }), /统一监控大屏/);
+});
 
 test("生成模式可以写入并在刷新后读回", () => {
   const memory = new Map<string, string>();
@@ -32,7 +52,7 @@ test("生成模式可以写入并在刷新后读回", () => {
   };
   assert.equal(readStoredGenerationMode(storage), undefined);
   writeStoredGenerationMode(storage, "cloudmap");
-  assert.equal(readStoredGenerationMode(storage), "cloudmap");
+  assert.equal(readStoredGenerationMode(storage), "dashboard");
   memory.set("harness.generationMode", "not-a-mode");
   assert.equal(readStoredGenerationMode(storage), undefined);
 });

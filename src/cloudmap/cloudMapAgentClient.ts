@@ -22,13 +22,12 @@ export interface CloudMapChatResult {
  * @param request - 云图聊天请求
  */
 export async function sendCloudMapChat(request: CloudMapChatRequest): Promise<CloudMapChatResult> {
-  const { response, body } = await proxyJson("/api/harness/agent/chat", {
+  const { response, body } = await proxyJson("/api/cloudmap/agent/chat", {
     method: "POST",
     body: {
       conversationId: request.conversationId,
       message: request.message,
       selectedContext: request.selectedContext,
-      generationMode: "cloudmap",
     },
     timeoutMs: 200_000,
   });

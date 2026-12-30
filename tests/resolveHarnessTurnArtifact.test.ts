@@ -313,3 +313,15 @@ test("普通对话模式下 fenced JSON 仍按 Markdown 展示路径（不抽 Sc
   assert.equal(resolved.artifactType, "assistant-message");
   assert.match(resolved.assistantMessage?.content ?? "", /components/);
 });
+import { extractStaticHtml, buildSandboxedHtmlPreview } from "../src/agent/staticHtml.ts";
+
+test("静态 HTML 模式提取完整文档，拒绝普通回答和截断文档", () => {
+  const html = '<!doctype html><html><head><title>测试</title></head><body><h1>完成</h1></body></html>';
+  const result = resolveHarnessTurnArtifact({ status: "done", final: `\`\`\`html\n${html}\n\`\`\`` }, { generationMode: "static-html" });
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.assistantMessage?.content, html);
+  assert.equal(resolveHarnessTurnArtifact({ status: "done", final: "无法生成" }, { generationMode: "static-html" }).ok, false);
+  assert.equal(extractStaticHtml("<html><body>截断"), null);
+  assert.match(buildSandboxedHtmlPreview(html), /Content-Security-Policy/);
+  assert.match(buildSandboxedHtmlPreview(html), /connect-src 'none'/);
+});

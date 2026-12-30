@@ -370,6 +370,7 @@ function normalizeConversationSummary(value: unknown): HarnessConversationSummar
   return {
     id: record.id,
     agent_id: typeof record.agent_id === "string" ? record.agent_id : undefined,
+    businessScope: record.businessScope === "cloudmap" ? "cloudmap" : undefined,
     title: typeof record.title === "string" ? record.title : undefined,
     status: typeof record.status === "string" ? record.status : undefined,
     summary: typeof record.summary === "string" ? record.summary : undefined,

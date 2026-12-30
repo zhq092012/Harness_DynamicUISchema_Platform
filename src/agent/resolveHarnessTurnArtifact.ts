@@ -23,6 +23,7 @@ import type { AgentTurnMetadata } from "@/agent/extractUiSchemaText";
 import type { ReportDocument } from "@/schema/reportSchema";
 import { commitAgentReportDocument } from "@/schema/reportDocumentCommit";
 import { parseUiSchemaStructure } from "@/schema/uiSchema";
+import { extractStaticHtml } from "@/agent/staticHtml";
 
 /** 解析阶段 */
 export type ArtifactResolvePhase =
@@ -188,6 +189,13 @@ export function resolveHarnessTurnArtifact(
       generationMode,
       triedAssistantFallback: false,
     };
+  }
+
+  if (generationMode === "static-html") {
+    const text = finalAnswer.ok ? finalAnswer.content : "";
+    const html = extractStaticHtml(text);
+    if (!html) return { ok: false, status: "error", error: "静态 HTML 生成失败：Agent 未返回完整的 HTML 文档", phase: "structured-validate", generationMode, triedAssistantFallback: false };
+    return buildAssistantSuccess({ content: html, source: finalAnswer.ok ? finalAnswer.source : "final", generationMode, generationSucceeded: true, status: "done" });
   }
 
   if (generationMode === "assistant-chat") {

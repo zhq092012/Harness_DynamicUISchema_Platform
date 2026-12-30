@@ -26,7 +26,8 @@ export const GENERATION_MODE_STORAGE_KEY = "harness.generationMode";
  * @returns 合法模式；没有或无法识别时为 undefined
  */
 export function readStoredGenerationMode(storage: Pick<Storage, "getItem">): GenerationMode | undefined {
-  return parseGenerationMode(storage.getItem(GENERATION_MODE_STORAGE_KEY));
+  const mode = parseGenerationMode(storage.getItem(GENERATION_MODE_STORAGE_KEY));
+  return mode === "data-dashboard" || mode === "situation-dashboard" || mode === "cloudmap" ? "dashboard" : mode;
 }
 
 /**

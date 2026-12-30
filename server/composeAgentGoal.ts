@@ -154,6 +154,14 @@ function buildGenerationModePageHints(
   mode: GenerationMode | undefined,
   dataSourceSection: string,
 ): string[] {
+  if (mode === "dashboard") {
+    return [
+      "本次为统一监控大屏：最终输出 UI Schema（version、title、components）。根据需求选择 data-dashboard-design 或 satellite-situation-design Skill。",
+      dataSourceSection,
+      "组件、数据源与事件使用已注册的 Manifest；仅在明确要求动态轨迹或回放时使用仿真时间轴。",
+      "最终只输出一份完整 UI Schema，放在一对闭合的 JSON 代码块内。",
+    ];
+  }
   if (mode === "data-dashboard") {
     return [
       "本次为数据中台大屏（data-dashboard）：必须组合 data-dashboard-design Skill 规划指标、分类、趋势与明细的信息架构。",
@@ -258,6 +266,12 @@ export function composeHarnessGoal(
 ): string {
   const goal = message.trim();
   const explicitMode = options?.generationMode;
+  if (explicitMode === "static-html") {
+    return [goal, "", harnessGenerationModeTag("static-html"),
+      "本次任务直接生成独立静态 HTML 页面，完整输出 <!doctype html><html>...<head>...<body>...</body></html>，不要输出 UI Schema 或报告 JSON。",
+      "将页面样式和必要脚本写入 HTML 文件，避免依赖平台组件、DataSource、远程资源；不要编造业务事实。",
+      "最终仅返回一个完整的 HTML 文档，可放在闭合的 html 代码块中。"].join("\n");
+  }
   const assistantChatOnly = explicitMode === "assistant-chat";
   const dataSourceSection = buildDataSourceGoalSection();
   const { preferReport, modeTag, pageHintsMode } = resolveGoalModeRouting(explicitMode, goal);

@@ -7,7 +7,7 @@ import {
   parseGenerationMode,
 } from "@/agent/generationMode";
 
-const GENERATION_MODE_TAG_PATTERN = /<<<HARNESS_GENERATION_MODE:(data-dashboard|situation-dashboard|report)>>>/;
+const GENERATION_MODE_TAG_PATTERN = /<<<HARNESS_GENERATION_MODE:(dashboard|static-html|data-dashboard|situation-dashboard|report|assistant-chat|cloudmap)>>>/;
 
 /** 服务端编入 goal 的块标记（与 composeAgentGoal 一致，用于从上游 user 消息中截断） */
 const GOAL_BLOCK_MARKERS = [

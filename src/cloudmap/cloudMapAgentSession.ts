@@ -193,7 +193,6 @@ export async function submitCloudMapDraft(conversationId: string, selectedNodePr
       conversationId,
       message,
       selectedContext: selectedContext ?? undefined,
-      generationMode: "cloudmap",
     });
     const assistantMessage = result.success
       ? sanitizeTruncatedCloudMapItemAnswer(result.assistantMessage).text
