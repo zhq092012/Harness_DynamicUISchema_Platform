@@ -122,5 +122,6 @@ export const GRAPH_NODE_TYPE_LABELS: Record<string, string> = {
   satellite: "卫星",
   "ground-station": "地面站",
   "data-center": "数据中心",
+  communication: "通信网络",
   default: "其他",
 };

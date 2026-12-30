@@ -1,10 +1,10 @@
 /**
  * 示例 id 与内置 JSON 映射
  */
+import { COMMUNICATION_GRAPH_DEMO_SCHEMA } from "@/examples/communicationGraphDemo";
 import {
   DEFAULT_UI_SCHEMA_JSON,
   DEFAULT_WITH_PIE_UI_SCHEMA_JSON,
-  GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA_JSON,
   LINE_CHART_DUAL_UI_SCHEMA_JSON,
   LINE_CHART_SINGLE_UI_SCHEMA_JSON,
   MAP_2D_CHINA_UI_SCHEMA_JSON,
@@ -76,7 +76,7 @@ export const LOCAL_EXAMPLE_JSON_BY_ID: Record<LocalExamplePresetId, string> = {
   "map-world-boundary": MAP_2D_WORLD_BOUNDARY_UI_SCHEMA_JSON,
   "map-world-raster": MAP_2D_WORLD_RASTER_ONLY_UI_SCHEMA_JSON,
   "map-satellite": MAP_2D_SATELLITE_UI_SCHEMA_JSON,
-  "graph-view": GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA_JSON,
+  "graph-view": JSON.stringify(COMMUNICATION_GRAPH_DEMO_SCHEMA, null, 2),
   "map-linkage": MAP_2D_LINKAGE_UI_SCHEMA_JSON,
   "map-simulation": MAP_2D_DYNAMIC_SIMULATION_UI_SCHEMA_JSON,
   "report-satellite-ops": SATELLITE_OPERATIONS_REPORT_JSON,

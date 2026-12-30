@@ -30,6 +30,8 @@ export interface GraphViewNode {
   label: string;
   /** 业务类型（如 satellite / ground-station / data-center） */
   type?: string;
+  /** 所属组合 id */
+  combo?: string;
   /** 业务扩展样式 */
   style?: GraphViewNodeStyle;
   /** 业务数据，不含 G6 内部对象 */
@@ -62,7 +64,13 @@ export interface GraphViewEdge {
 export interface GraphViewData {
   nodes: GraphViewNode[];
   edges: GraphViewEdge[];
+  combos?: GraphViewCombo[];
+}
+
+export interface GraphViewCombo {
+  id: string;
+  label: string;
 }
 
 /** 支持的布局类型（Manifest 枚举与之一致） */
-export type GraphViewLayout = "force" | "hierarchy" | "grid" | "circular";
+export type GraphViewLayout = "force" | "hierarchy" | "dagre" | "compact-box" | "dendrogram" | "mindmap" | "combo-force" | "grid" | "circular";

@@ -890,13 +890,13 @@ export const componentCatalog: Record<string, ComponentTypeManifest> = {
         type: "object",
         required: true,
         bindable: true,
-        description: "nodes + edges 图谱协议数据",
+        description: "图谱数据 { nodes, edges, combos? }；节点可通过 combo 指定组合 id",
       },
       layout: {
         type: "string",
         required: false,
         bindable: false,
-        enum: ["force", "hierarchy", "grid", "circular"],
+        enum: ["force", "hierarchy", "dagre", "compact-box", "dendrogram", "mindmap", "combo-force", "grid", "circular"],
         description: "布局类型，默认 force",
       },
       fitView: {

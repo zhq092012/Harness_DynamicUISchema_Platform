@@ -15,6 +15,7 @@ import {
 } from "vue";
 import {
   fingerprintGraphViewData,
+  buildGraphTreeProjection,
   normalizeGraphViewData,
   resolveGraphNodeFill,
 } from "@/services/graphViewData";
@@ -102,6 +103,17 @@ const panelRoot = ref<HTMLElement | null>(null);
 const graphRoot = ref<HTMLDivElement | null>(null);
 const graphInstance = shallowRef<G6Graph | null>(null);
 const graphStatus = ref<string>("");
+const selectedLayout = ref<GraphViewLayout>(props.layout);
+const layoutOptions: Array<{ value: GraphViewLayout; label: string }> = [
+  { value: "force", label: "力导向" },
+  { value: "dagre", label: "Dagre 层级" },
+  { value: "compact-box", label: "CompactBox 紧凑树" },
+  { value: "dendrogram", label: "Dendrogram 生态树" },
+  { value: "mindmap", label: "MindMap 脑图树" },
+  { value: "combo-force", label: "Combo 组合力导向" },
+  { value: "grid", label: "网格" },
+  { value: "circular", label: "环形" },
+];
 const searchQuery = ref("");
 const searchDepth = ref(1);
 const localSelectedId = ref<string | null>(null);
@@ -124,6 +136,14 @@ const canvasHeightPx = computed(() => {
 });
 
 const normalizedData = computed(() => normalizeGraphViewData(props.data));
+const isTreeLayout = computed(() => ["compact-box", "dendrogram", "mindmap"].includes(selectedLayout.value));
+const treeProjection = computed(() => buildGraphTreeProjection(normalizedData.value));
+const displayedData = computed(() => isTreeLayout.value ? treeProjection.value.data : normalizedData.value);
+const layoutNotice = computed(() => {
+  if (isTreeLayout.value && treeProjection.value.omittedEdges > 0) return `树布局显示生成树，省略 ${treeProjection.value.omittedEdges} 条交叉关系；切换其他布局可查看完整关系。`;
+  if (selectedLayout.value === "combo-force" && !normalizedData.value.combos?.length) return "当前数据没有配置组合，按普通节点展示。";
+  return "";
+});
 
 const legendEntries = computed(() => {
   const types = new Set<string>();
@@ -150,7 +170,7 @@ const headerDetail = computed(() => {
 });
 
 /** 高亮计算用的轻量 G6 数据（不参与布局与渲染） */
-const highlightSourceData = computed(() => toG6GraphData(normalizedData.value, {
+const highlightSourceData = computed(() => toG6GraphData(displayedData.value, {
   showNodeLabels: false,
   showEdgeLabels: false,
 }));
@@ -233,7 +253,7 @@ function readCanvasSize(): { width: number; height: number } {
 function buildRenderSignature(): string {
   return [
     fingerprintGraphViewData(normalizedData.value),
-    props.layout,
+    selectedLayout.value,
     props.showNodeLabels ? "1" : "0",
     props.showEdgeLabels ? "1" : "0",
   ].join("|");
@@ -257,7 +277,7 @@ async function applyViewportFit(): Promise<void> {
  *
  * @param force - 是否忽略签名缓存
  */
-async function renderGraphView(force = false): Promise<void> {
+async function renderGraphViewNow(force = false): Promise<void> {
   const graph = graphInstance.value;
   if (!graph) return;
 
@@ -267,11 +287,11 @@ async function renderGraphView(force = false): Promise<void> {
   }
 
   const size = readCanvasSize();
-  const layout = resolveG6Layout(props.layout, size) as LayoutOptions;
-  const g6Data = toG6GraphData(normalizedData.value, {
+  const layout = resolveG6Layout(selectedLayout.value, size) as LayoutOptions;
+  const g6Data = toG6GraphData(displayedData.value, {
     showNodeLabels: props.showNodeLabels,
     showEdgeLabels: props.showEdgeLabels,
-  });
+  }, selectedLayout.value === "combo-force");
 
   graph.setData(g6Data);
   graph.setLayout(layout);
@@ -283,6 +303,15 @@ async function renderGraphView(force = false): Promise<void> {
     normalizedData.value.nodes.length === 0
       ? "暂无图谱数据"
       : `节点 ${normalizedData.value.nodes.length} · 边 ${normalizedData.value.edges.length}`;
+}
+
+let renderQueue = Promise.resolve();
+function renderGraphView(force = false): Promise<void> {
+  renderQueue = renderQueue.then(() => renderGraphViewNow(force)).catch((error: unknown) => {
+    console.error("图谱渲染失败", error);
+    graphStatus.value = `图谱渲染失败：${error instanceof Error ? error.message : String(error)}`;
+  });
+  return renderQueue;
 }
 
 let resizeFrame: number | null = null;
@@ -334,11 +363,11 @@ async function createGraph(): Promise<void> {
     padding: 24,
     autoFit: "view",
     animation: false,
-    data: toG6GraphData(normalizedData.value, {
+    data: toG6GraphData(displayedData.value, {
       showNodeLabels: props.showNodeLabels,
       showEdgeLabels: props.showEdgeLabels,
-    }),
-    layout: resolveG6Layout(props.layout, { width, height }) as LayoutOptions,
+    }, selectedLayout.value === "combo-force"),
+    layout: resolveG6Layout(selectedLayout.value, { width, height }) as LayoutOptions,
     behaviors: buildBehaviorOptions(),
     node: element.node,
     edge: element.edge,
@@ -396,7 +425,10 @@ async function applyHighlightStates(
   graph: G6Graph,
   stateMap: Record<string, string[]>,
 ): Promise<void> {
-  await graph.setElementState(stateMap, false);
+  const data = graph.getData();
+  const available = new Set([...(data.nodes ?? []), ...(data.edges ?? [])].map(item => item.id));
+  const existingStates = Object.fromEntries(Object.entries(stateMap).filter(([id]) => available.has(id)));
+  await graph.setElementState(existingStates, false);
 }
 
 /**
@@ -452,10 +484,10 @@ watch(normalizedData, () => {
 
 watch(
   () => props.layout,
-  () => {
-    void renderGraphView(true);
-  },
+  (layout) => { selectedLayout.value = layout; },
 );
+
+watch(selectedLayout, () => { void renderGraphView(true); });
 
 watch(
   () => [
@@ -484,10 +516,12 @@ watch(
   },
 );
 
-watch(activeStateMap, (stateMap) => {
+watch(activeStateMap, () => {
   const graph = graphInstance.value;
   if (!graph) return;
-  void applyHighlightStates(graph, stateMap);
+  void renderQueue.then(() => {
+    if (graphInstance.value === graph && !graph.destroyed) return applyHighlightStates(graph, activeStateMap.value);
+  });
 });
 
 /**
@@ -547,6 +581,16 @@ watch(
         {{ isFullscreen ? "退出全屏" : "全屏" }}
       </button>
     </header>
+
+    <div class="graph-view__layout-bar">
+      <label>图谱布局
+      <select v-model="selectedLayout" aria-label="图谱布局">
+        <option v-if="selectedLayout === 'hierarchy'" value="hierarchy">Dagre 层级</option>
+        <option v-for="option in layoutOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+      </select>
+      </label>
+      <span v-if="layoutNotice" class="graph-view__layout-notice" role="status">{{ layoutNotice }}</span>
+    </div>
 
     <div class="graph-view__body">
       <ul v-if="showLegend && legendEntries.length > 0" class="graph-view__legend">
@@ -642,6 +686,9 @@ watch(
 </template>
 
 <style scoped>
+.graph-view__layout-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; color: var(--color-text-secondary); font-size: 12px; }
+.graph-view__layout-bar select { max-width: 100%; padding: 5px 8px; border: 1px solid var(--color-border-strong); border-radius: 6px; color: var(--color-text-primary); background: var(--color-surface); }
+.graph-view__layout-notice { color: var(--color-text-muted); }
 .graph-view {
   width: 100%;
   min-width: 0;

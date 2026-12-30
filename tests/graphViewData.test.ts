@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildG6LayoutOptions,
+  buildGraphTreeProjection,
   fingerprintGraphViewData,
   normalizeGraphViewData,
 } from "../src/services/graphViewData.ts";
@@ -10,7 +11,10 @@ import {
   buildGraphSelectionStates,
   graphViewG6ElementOptions,
   matchGraphSearchNodeIds,
+  toG6GraphData,
 } from "../src/services/graphViewG6.ts";
+import { COMMUNICATION_GRAPH_DEMO, COMMUNICATION_GRAPH_DEMO_SCHEMA } from "../src/examples/communicationGraphDemo.ts";
+import { LOCAL_EXAMPLE_JSON_BY_ID } from "../src/composables/app/localExamplePresets.ts";
 import {
   GRAPH_VIEW_SATELLITE_LINK_UI_SCHEMA,
   parseUiSchema,
@@ -52,6 +56,36 @@ test("force 布局使用 d3-force 并开启 preventOverlap", () => {
   assert.equal(options.type, "d3-force");
   assert.equal(options.preventOverlap, true);
   assert.equal(options.width, 800);
+});
+
+test("图谱示例支持所有布局，组合及跨组关系得到保留", () => {
+  const parsed = parseUiSchema(LOCAL_EXAMPLE_JSON_BY_ID["graph-view"]);
+  assert.equal(parsed.success, true);
+  assert.equal(parseUiSchema(JSON.stringify(COMMUNICATION_GRAPH_DEMO_SCHEMA)).success, true);
+  const data = normalizeGraphViewData(COMMUNICATION_GRAPH_DEMO);
+  assert.equal(data.nodes.length, 18);
+  assert.equal(data.combos?.length, 3);
+  const graph = toG6GraphData(data, { showNodeLabels: true, showEdgeLabels: true }, true);
+  assert.equal(graph.combos?.length, 3);
+  assert.equal(graph.nodes?.find(node => node.id === "sat-a")?.combo, "space");
+  assert.equal(toG6GraphData(data, { showNodeLabels: true, showEdgeLabels: true }).combos, undefined);
+  for (const [layout, expected] of [["dagre", "dagre"], ["compact-box", "compact-box"], ["dendrogram", "dendrogram"], ["mindmap", "mindmap"], ["combo-force", "combo-combined"]] as const) {
+    assert.equal(buildG6LayoutOptions(layout).type, expected);
+  }
+});
+
+test("树布局为循环图及不连通图构造无环单根生成树", () => {
+  const data = normalizeGraphViewData({ nodes: [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }], edges: [
+    { id: "1", source: "a", target: "b" }, { id: "2", source: "b", target: "c" },
+    { id: "3", source: "c", target: "a" },
+  ] });
+  const projection = buildGraphTreeProjection(data);
+  assert.equal(projection.omittedEdges, 1);
+  assert.equal(projection.data.nodes.length, 5);
+  assert.equal(projection.data.edges.length, 4);
+  const targets = projection.data.edges.map(edge => edge.target);
+  assert.equal(new Set(targets).size, targets.length);
+  assert.equal(data.edges.length, 3);
 });
 
 test("选中节点时直接关联节点与关联边一起高亮，其余弱化", () => {

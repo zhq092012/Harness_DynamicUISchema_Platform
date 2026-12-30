@@ -57,7 +57,8 @@ function normalizeNode(raw: unknown, index: number): GraphViewNode | null {
     record.data !== null && typeof record.data === "object"
       ? ({ ...(record.data as Record<string, unknown>) } as Record<string, unknown>)
       : undefined;
-  return { id, label, type, style, data };
+  const combo = readId(record.combo) || undefined;
+  return { id, label, type, style, data, combo };
 }
 
 /**
@@ -127,7 +128,17 @@ export function normalizeGraphViewData(input: unknown): GraphViewData {
     edges.push(edge);
   }
 
-  return { nodes, edges };
+  const seenCombos = new Set<string>();
+  const combos = (Array.isArray(record.combos) ? record.combos : []).flatMap((raw: unknown) => {
+    if (!raw || typeof raw !== "object") return [];
+    const item = raw as Record<string, unknown>;
+    const id = readId(item.id);
+    if (!id || seenCombos.has(id) || seenNodeIds.has(id)) return [];
+    seenCombos.add(id);
+    return [{ id, label: typeof item.label === "string" ? item.label : id }];
+  });
+  for (const node of nodes) if (node.combo && !seenCombos.has(node.combo)) delete node.combo;
+  return combos.length ? { nodes, edges, combos } : { nodes, edges };
 }
 
 /**
@@ -136,13 +147,50 @@ export function normalizeGraphViewData(input: unknown): GraphViewData {
  * @param data - 规范化后的数据
  */
 export function fingerprintGraphViewData(data: GraphViewData): string {
-  const nodePart = data.nodes
-    .map((n) => `${n.id}|${n.label}|${n.type ?? ""}`)
-    .join(";");
-  const edgePart = data.edges
-    .map((e) => `${e.id}|${e.source}->${e.target}|${e.label ?? ""}`)
-    .join(";");
-  return `n:${data.nodes.length}:${nodePart}#e:${data.edges.length}:${edgePart}`;
+  return JSON.stringify(data);
+}
+
+/** 树布局仅使用无环、单父节点的生成树，保留原图用于其他布局。 */
+export function buildGraphTreeProjection(data: GraphViewData): { data: GraphViewData; omittedEdges: number } {
+  if (!data.nodes.length) return { data: { nodes: [], edges: [] }, omittedEdges: 0 };
+  const adjacency = new Map(data.nodes.map(n => [n.id, [] as GraphViewEdge[]]));
+  for (const edge of data.edges) {
+    adjacency.get(edge.source)?.push(edge);
+    adjacency.get(edge.target)?.push(edge);
+  }
+  const visited = new Set<string>();
+  const edges: GraphViewEdge[] = [];
+  const roots: string[] = [];
+  for (const node of data.nodes) {
+    if (visited.has(node.id)) continue;
+    roots.push(node.id);
+    visited.add(node.id);
+    const queue = [node.id];
+    for (let i = 0; i < queue.length; i++) {
+      const parent = queue[i];
+      for (const edge of adjacency.get(parent) ?? []) {
+        const child = edge.source === parent ? edge.target : edge.source;
+        if (visited.has(child)) continue;
+        visited.add(child);
+        queue.push(child);
+        edges.push(edge.source === parent ? edge : { ...edge, source: parent, target: child, directed: false });
+      }
+    }
+  }
+  const nodes = [...data.nodes];
+  if (roots.length > 1) {
+    let id = "__graph_tree_root__";
+    while (visited.has(id)) id += "_";
+    nodes.unshift({ id, label: "关系根节点" });
+    const usedEdgeIds = new Set(data.edges.map(edge => edge.id));
+    roots.forEach((root, i) => {
+      let edgeId = `${id}-${i}`;
+      while (usedEdgeIds.has(edgeId)) edgeId += "_";
+      usedEdgeIds.add(edgeId);
+      edges.push({ id: edgeId, source: id, target: root, directed: false });
+    });
+  }
+  return { data: { nodes, edges }, omittedEdges: data.edges.length - (visited.size - roots.length) };
 }
 
 /**
@@ -188,7 +236,16 @@ export function buildG6LayoutOptions(
 
   switch (layout) {
     case "hierarchy":
+    case "dagre":
       return { type: "dagre", rankdir: "TB", nodeSep: 48, rankSep: 72, ...dimension };
+    case "compact-box":
+      return { type: "compact-box", direction: "LR", getWidth: () => 40, getHeight: () => 40, getHGap: () => 70, getVGap: () => 20 };
+    case "dendrogram":
+      return { type: "dendrogram", direction: "LR", nodeSep: 65, rankSep: 150 };
+    case "mindmap":
+      return { type: "mindmap", direction: "H", getWidth: () => 40, getHeight: () => 40, getHGap: () => 75, getVGap: () => 24 };
+    case "combo-force":
+      return { type: "combo-combined", nodeSize: 80, nodeSpacing: 20, comboPadding: 24, comboSpacing: 45, ...dimension };
     case "grid":
       return { type: "grid", preventOverlap: true, nodeSize: GRAPH_LAYOUT_NODE_SIZE, ...dimension };
     case "circular":

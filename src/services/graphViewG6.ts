@@ -120,10 +120,12 @@ function toG6Edge(edge: GraphViewEdge, display: GraphViewDisplayOptions): EdgeDa
 export function toG6GraphData(
   data: GraphViewData,
   display: GraphViewDisplayOptions,
+  showCombos = false,
 ): GraphData {
   return {
-    nodes: data.nodes.map((node) => toG6Node(node, display)),
+    nodes: data.nodes.map((node) => ({ ...toG6Node(node, display), ...(showCombos && node.combo ? { combo: node.combo } : {}) })),
     edges: data.edges.map((edge) => toG6Edge(edge, display)),
+    ...(showCombos ? { combos: (data.combos ?? []).map(combo => ({ id: combo.id, style: { labelText: combo.label, fill: "#3b82f6", fillOpacity: 0.08, stroke: "#3b82f6", lineWidth: 1, labelFill: getGraphViewThemeTokens().nodeLabelFill } })) } : {}),
   };
 }
 
