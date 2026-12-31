@@ -1,5 +1,7 @@
-import { defineConfig, type ProxyOptions } from "vite";
+import { defineConfig, type Plugin, type ProxyOptions } from "vite";
 import vue from "@vitejs/plugin-vue";
+import { cp } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 
 /**
@@ -12,8 +14,27 @@ const apiProxy: ProxyOptions = {
   timeout: 3_600_000,
 };
 
+function aircraftCesiumAssets(): Plugin {
+  const cesiumRoot = fileURLToPath(new URL("./node_modules/cesium/Build/Cesium/", import.meta.url));
+  let enabled = false;
+  return {
+    name: "aircraft-cesium-assets",
+    apply: "build",
+    configResolved(config) {
+      enabled = !config.build.ssr && config.env.VITE_CLOUDMAP_LOCAL_DEMO !== "1";
+    },
+    async writeBundle(output) {
+      if (!enabled) return;
+      const destination = resolve(output.dir ?? "dist", "aircraft-cesium");
+      await Promise.all(["Assets", "ThirdParty", "Workers"].map(directory =>
+        cp(join(cesiumRoot, directory), join(destination, directory), { recursive: true }),
+      ));
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), aircraftCesiumAssets()],
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),

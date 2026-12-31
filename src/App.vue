@@ -4,7 +4,7 @@
  * - 主路径：Harness 会话、Agent 生成、Schema/报告渲染（本文件保留）。
  * - 联调/示例：见 composables/app（Mock 面板、数据源切换、本地示例 Schema）。
  */
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { buildSandboxedHtmlPreview, extractStaticHtml } from "@/agent/staticHtml";
 import { snapshotSchemaToHtml } from "@/services/staticHtmlSnapshot";
 import { isCloudMapBusinessConversation } from "@/agent/uiWorkspaceConversation";
@@ -1541,6 +1541,12 @@ async function onGenerateFromNaturalLanguage(): Promise<void> {
 
 let workspaceInitialized = false;
 const businessSession = ref<BusinessSessionView | null>(null);
+const AircraftAttitudeDemo = import.meta.env.VITE_CLOUDMAP_LOCAL_DEMO === "1"
+  ? null : defineAsyncComponent(() => import("@/demos/AircraftAttitudeDemo.vue"));
+const showAircraftDemo = ref(false);
+const canOpenAircraftDemo = computed(() => businessSession.value?.root === true
+  && businessSession.value.debug === true && import.meta.env.VITE_CLOUDMAP_LOCAL_DEMO !== "1");
+watch(canOpenAircraftDemo, allowed => { if (!allowed) showAircraftDemo.value = false; });
 const sessionError = ref("");
 const sessionBusyOnLogin = ref(false);
 const passwordSystemId = ref("");
@@ -2123,6 +2129,7 @@ const componentTypes = computed(() => {
       </div>
     </section>
     <div v-else class="app__workspace">
+      <component :is="AircraftAttitudeDemo" v-if="canOpenAircraftDemo && showAircraftDemo" @close="showAircraftDemo = false" />
       <!-- 左侧工作区 -->
       <AppWorkspaceLeftRail v-model:expanded="leftRailExpanded" :expand-locked="railsExpandLocked">
         <div class="app__session-compact">
@@ -2335,6 +2342,8 @@ const componentTypes = computed(() => {
             本地加载示例页面或业务报告，不经过 Agent。加载后右侧 Schema JSON 与中间预览会同步更新。
           </p>
           <div class="app__actions app__actions--wrap app__example-grid">
+            <button v-if="canOpenAircraftDemo" type="button" class="app__btn app__btn--chip"
+              @click="showAircraftDemo = true">飞机姿态综合模拟</button>
             <button type="button" class="app__btn app__btn--chip" @click="onLoadStaticHtmlExample">静态 HTML 示例</button>
             <button type="button" class="app__btn app__btn--chip" :disabled="staticHtmlBusy" @click="onLoadStaticSchemaExample">Schema 转 HTML 示例</button>
             <button type="button" class="app__btn app__btn--chip"

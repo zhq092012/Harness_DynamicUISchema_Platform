@@ -9,11 +9,12 @@
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
     "server": "tsx server/index.ts",
-    "test": "tsx --test tests/resolveHarnessTurnArtifact.test.ts tests/uiSchemaGoalMode.test.ts tests/loadEnv.test.ts tests/themeState.test.ts tests/themeTokens.test.ts tests/previewShell.test.ts tests/layoutEngine.test.ts tests/manifestSingleSource.test.ts tests/reportSchema.test.ts tests/reportAgentPipeline.test.ts tests/harnessChatExtract.test.ts tests/reportRenderer.test.ts tests/schemaText.test.ts tests/barChartOption.test.ts tests/bindingEngine.test.ts tests/schemaDiff.test.ts tests/composeAgentGoal.test.ts tests/generationMode.test.ts tests/businessWorkspaceRouting.test.ts tests/schemaIncrementalCommit.test.ts tests/schemaHorizontalBarRepair.test.ts tests/schemaDeletePieRepair.test.ts tests/schemaRestorePieRepair.test.ts tests/schemaVerticalBarRepair.test.ts tests/schemaRepairEngine.test.ts tests/mapBusinessTrackLayers.test.ts tests/satelliteSimulationEngine.test.ts tests/mapScenarioSchemas.test.ts tests/normalizeAgentSchema.test.ts tests/simulationDataSources.test.ts tests/mapBusinessRegionLayers.test.ts tests/schemaRegionMapRepair.test.ts tests/graphViewData.test.ts tests/schemaGraphViewRepair.test.ts tests/dataProviderMock.test.ts tests/hydrateRegistry.test.ts tests/userPromptFromConversation.test.ts tests/sessionTurnLog.test.ts tests/cloudMapPreparation.test.ts tests/cloudMapRoutes.test.ts tests/cloudMapWorkflow.test.ts tests/cloudMapWorkflowGraph.test.ts tests/cloudMapAssessmentReport.test.ts tests/cloudMapAgentChat.test.ts tests/cloudMapRedCoaStaged.test.ts tests/cloudMapAnalysisGraph.test.ts tests/cloudMapSessionSync.test.ts tests/cloudMapHarnessMessages.test.ts tests/cloudMapChatGraph.test.ts tests/cloudMapDemoPreparation.test.ts tests/cloudMapDeepAnalysis.test.ts tests/cloudMapTemplateDocument.test.ts tests/businessWorkspace.test.ts tests/cloudMapHandoff.test.ts tests/cloudMapHandoffServer.test.ts tests/cloudMapLocalDemo.test.ts tests/cloudMapStepOrchestration.test.ts"
+    "test": "tsx --test tests/resolveHarnessTurnArtifact.test.ts tests/uiSchemaGoalMode.test.ts tests/loadEnv.test.ts tests/themeState.test.ts tests/themeTokens.test.ts tests/previewShell.test.ts tests/layoutEngine.test.ts tests/manifestSingleSource.test.ts tests/reportSchema.test.ts tests/reportAgentPipeline.test.ts tests/harnessChatExtract.test.ts tests/reportRenderer.test.ts tests/schemaText.test.ts tests/barChartOption.test.ts tests/bindingEngine.test.ts tests/schemaDiff.test.ts tests/composeAgentGoal.test.ts tests/generationMode.test.ts tests/businessWorkspaceRouting.test.ts tests/schemaIncrementalCommit.test.ts tests/schemaHorizontalBarRepair.test.ts tests/schemaDeletePieRepair.test.ts tests/schemaRestorePieRepair.test.ts tests/schemaVerticalBarRepair.test.ts tests/schemaRepairEngine.test.ts tests/mapBusinessTrackLayers.test.ts tests/satelliteSimulationEngine.test.ts tests/mapScenarioSchemas.test.ts tests/normalizeAgentSchema.test.ts tests/simulationDataSources.test.ts tests/mapBusinessRegionLayers.test.ts tests/schemaRegionMapRepair.test.ts tests/graphViewData.test.ts tests/schemaGraphViewRepair.test.ts tests/dataProviderMock.test.ts tests/hydrateRegistry.test.ts tests/userPromptFromConversation.test.ts tests/sessionTurnLog.test.ts tests/cloudMapPreparation.test.ts tests/cloudMapRoutes.test.ts tests/cloudMapWorkflow.test.ts tests/cloudMapWorkflowGraph.test.ts tests/cloudMapAssessmentReport.test.ts tests/cloudMapAgentChat.test.ts tests/cloudMapRedCoaStaged.test.ts tests/cloudMapAnalysisGraph.test.ts tests/cloudMapSessionSync.test.ts tests/cloudMapHarnessMessages.test.ts tests/cloudMapChatGraph.test.ts tests/cloudMapDemoPreparation.test.ts tests/cloudMapDeepAnalysis.test.ts tests/cloudMapTemplateDocument.test.ts tests/businessWorkspace.test.ts tests/cloudMapHandoff.test.ts tests/cloudMapHandoffServer.test.ts tests/cloudMapLocalDemo.test.ts tests/cloudMapStepOrchestration.test.ts tests/aircraftAttitudeMath.test.ts tests/aircraftFlightPlayback.test.ts"
   },
   "dependencies": {
     "@antv/g6": "^5.1.1",
     "@turf/turf": "^7.4.0",
+    "cesium": "^1.148.1",
     "cors": "^2.8.5",
     "docx": "^9.17.0",
     "echarts": "^6.1.0",
@@ -22,6 +23,7 @@
     "maplibre-gl": "^6.20.0",
     "markdown-it": "^15.0.3",
     "openid-client": "^6.9.1",
+    "three": "^0.188.0",
     "vue": "^3.5.13",
     "zod": "^4.6.7"
   },
@@ -31,6 +33,7 @@
     "@types/geojson": "^7946.0.16",
     "@types/markdown-it": "^14.2.0",
     "@types/node": "^22.10.1",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-vue": "^5.2.1",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
