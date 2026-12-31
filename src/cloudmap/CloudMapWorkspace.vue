@@ -6,7 +6,14 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import CloudMapDeepAnalysisPanel from "@/cloudmap/CloudMapDeepAnalysisPanel.vue";
 import CloudMapNodePropertyPanel from "@/cloudmap/CloudMapNodePropertyPanel.vue";
+import CloudMapTaskFlowPanel from "@/cloudmap/CloudMapTaskFlowPanel.vue";
 import CloudMapSdkSetup from "@/cloudmap/CloudMapSdkSetup.vue";
+import BlueActionCard from "@/cloudmap/BlueActionCard.vue";
+import IntentTaskCard from "@/cloudmap/IntentTaskCard.vue";
+import StageTaskCard from "@/cloudmap/StageTaskCard.vue";
+import { blueActionCards, type BlueActionCard as BlueActionCardData } from "@/cloudmap/blueActionCards";
+import { intentTaskCards, type IntentTaskCard as IntentTaskCardData } from "@/cloudmap/intentTaskCards";
+import { stageTaskCards, type StageTaskCard as StageTaskCardData } from "@/cloudmap/stageTaskCards";
 import ReportRenderer from "@/runtime/ReportRenderer.vue";
 import type { ReportDocument } from "@/schema/reportSchema";
 import type { DemoObservation } from "@/cloudmap/cloudMapDemo";
@@ -73,7 +80,7 @@ const candidateIds = computed(() => sdkObservations.value.map((item) => item.id)
 const selectedAnomalies = ref<string[]>([]);
 watch(sdkObservations, list => { selectedAnomalies.value = list.map(item => item.id); }, { immediate: true });
 
-const pane = ref<"step" | "deep" | "node">("step");
+const pane = ref<"step" | "deep" | "task-flow" | "node">("step");
 const stepPanel = ref<InstanceType<typeof CloudMapDeepAnalysisPanel> | null>(null);
 const focused = ref("");
 const graphPanel = ref<HTMLElement | null>(null);
@@ -87,6 +94,51 @@ const cardWidth = 204;
 const cardHeight = 98;
 const columnWidth = 244;
 const rowHeight = 124;
+/** 7310 业务卡片列布局；其余列保持 204×98 / 124 行距不变。 */
+const businessCardWidth = 300;
+const businessCardHeight = 380;
+const businessRowHeight = 440;
+const defaultColumnGutter = 40;
+const businessColumnGutter = 72;
+
+const businessColumnIndices = computed(() => [
+  intentColumnIndex.value, blueActionColumnIndex.value,
+  blueFinalColumnIndex.value, redPlanColumnIndex.value, assessColumnIndex.value,
+].filter(index => index > 0));
+const isBusinessColumn = (column: number) => businessColumnIndices.value.includes(column);
+const widthOfColumn = (column: number) => isBusinessColumn(column) ? businessCardWidth : cardWidth;
+const heightOfColumn = (column: number) => isBusinessColumn(column) ? businessCardHeight : cardHeight;
+const rowHeightOfColumn = (column: number) => isBusinessColumn(column) ? businessRowHeight : rowHeight;
+/** 列间空隙：业务卡片列左右加宽，避免卡片压到列分隔虚线。 */
+const gutterAfterColumn = (column: number) =>
+  isBusinessColumn(column) || isBusinessColumn(column + 1) ? businessColumnGutter : defaultColumnGutter;
+/** 每列左边缘 x：仅业务卡片列加宽并让后续列顺移，其余列相对间距仍为 244。 */
+function columnX(column: number): number {
+  let x = 16;
+  for (let index = 0; index < column; index += 1) x += widthOfColumn(index) + gutterAfterColumn(index);
+  return x;
+}
+/** 第 index 列分隔虚线的位置：落在该列与前一列的空隙正中。 */
+function separatorX(index: number): number {
+  return columnX(index) - gutterAfterColumn(index - 1) / 2;
+}
+/** 按节点 outputKey 前缀匹配业务卡片 mock 数据。 */
+function cardKeyOf(item: DeepAnalysisGraphArtifact | DemoObservation): string | null {
+  if (!localFlowDemoEnabled || !("outputKey" in item)) return null;
+  return item.outputKey.split(".").slice(0, 2).join(".");
+}
+function intentCardOf(item: DeepAnalysisGraphArtifact | DemoObservation): IntentTaskCardData | null {
+  const key = cardKeyOf(item);
+  return key ? intentTaskCards[key] ?? null : null;
+}
+function blueActionCardOf(item: DeepAnalysisGraphArtifact | DemoObservation): BlueActionCardData | null {
+  const key = cardKeyOf(item);
+  return key ? blueActionCards[key] ?? null : null;
+}
+function stageTaskCardOf(item: DeepAnalysisGraphArtifact | DemoObservation): StageTaskCardData | null {
+  const key = cardKeyOf(item);
+  return key ? stageTaskCards[key] ?? null : null;
+}
 
 /** 顶部流程条：有运行状态时取运行时步骤，否则取 SDK 定义的 15 步。 */
 const flowSteps = computed(() => {
@@ -109,6 +161,35 @@ function statusLabel(value: string): string {
 
 const stepIds = computed(() => flowSteps.value.length ? flowSteps.value.map(step => step.id) : DEEP_ANALYSIS_STEP_ORDER);
 const sdkArtifacts = computed(() => buildSdkGraphArtifacts(deep.stepResults.value, candidateIds.value, stepIds.value));
+/** 业务卡片所在列：按实际命中的节点产物定位，列号 = stepIndex + 1（第 0 列为异常事件）。 */
+const intentColumnIndex = computed(() => {
+  if (!localFlowDemoEnabled) return -1;
+  const matched = sdkArtifacts.value.find(item => intentCardOf(item) !== null);
+  return matched ? matched.stepIndex + 1 : -1;
+});
+const blueActionColumnIndex = computed(() => {
+  if (!localFlowDemoEnabled) return -1;
+  const matched = sdkArtifacts.value.find(item => blueActionCardOf(item) !== null);
+  return matched ? matched.stepIndex + 1 : -1;
+});
+const blueFinalColumnIndex = computed(() => {
+  if (!localFlowDemoEnabled) return -1;
+  const matched = sdkArtifacts.value.find(item =>
+    cardKeyOf(item)?.startsWith("blue-final.") && stageTaskCardOf(item) !== null);
+  return matched ? matched.stepIndex + 1 : -1;
+});
+const redPlanColumnIndex = computed(() => {
+  if (!localFlowDemoEnabled) return -1;
+  const matched = sdkArtifacts.value.find(item =>
+    cardKeyOf(item)?.startsWith("red.") && stageTaskCardOf(item) !== null);
+  return matched ? matched.stepIndex + 1 : -1;
+});
+const assessColumnIndex = computed(() => {
+  if (!localFlowDemoEnabled) return -1;
+  const matched = sdkArtifacts.value.find(item =>
+    cardKeyOf(item)?.startsWith("assess.") && stageTaskCardOf(item) !== null);
+  return matched ? matched.stepIndex + 1 : -1;
+});
 const byRef = computed(() => new Map<string, DeepAnalysisGraphArtifact>(
   sdkArtifacts.value.map((artifact) => [artifact.ref, artifact])));
 
@@ -125,7 +206,7 @@ const graph = computed(() => {
   ];
   const nodes = batches.flatMap((items, column) => items.map((item, row) => ({
     id: "ref" in item ? item.ref : item.id,
-    item, x: column * columnWidth + 16, y: row * rowHeight + 50, column,
+    item, x: columnX(column), y: row * rowHeightOfColumn(column) + 50, column,
   })));
   const positions = new Map(nodes.map((item) => [item.id, item]));
   const edges = nodes.flatMap((target) => {
@@ -133,9 +214,9 @@ const graph = computed(() => {
     return target.item.sourceRefs.flatMap((sourceRef) => {
       const from = positions.get(sourceRef);
       if (!from) return [];
-      const x = from.x + cardWidth;
-      const y = from.y + 49;
-      const endY = target.y + 49;
+      const x = from.x + widthOfColumn(from.column);
+      const y = from.y + heightOfColumn(from.column) / 2;
+      const endY = target.y + heightOfColumn(target.column) / 2;
       const middle = (x + target.x) / 2;
       return [{
         id: sourceRef + ">" + target.id, source: sourceRef, target: target.id,
@@ -143,11 +224,19 @@ const graph = computed(() => {
       }];
     });
   });
+  const visibleColumns = Math.max(flowSteps.value.length + 1, ...nodes.map((item) => item.column + 1));
+  const baseWidth = visibleColumns * columnWidth;
+  const baseHeight = Math.max(1, ...batches.map((items) => items.length)) * rowHeight + 52;
+  const businessColumns = businessColumnIndices.value;
   return {
-    nodes, edges,
-    visibleColumns: Math.max(flowSteps.value.length + 1, ...nodes.map((item) => item.column + 1)),
-    width: Math.max(flowSteps.value.length + 1, ...nodes.map((item) => item.column + 1)) * columnWidth,
-    height: Math.max(1, ...batches.map((items) => items.length)) * rowHeight + 52,
+    nodes, edges, visibleColumns,
+    width: businessColumns.length
+      ? Math.max(baseWidth, ...nodes.map((item) => item.x + widthOfColumn(item.column) + 16))
+      : baseWidth,
+    height: businessColumns.length
+      ? Math.max(baseHeight, ...businessColumns.map(index =>
+          (Math.max(1, batches[index].length) - 1) * businessRowHeight + 50 + businessCardHeight + 24))
+      : baseHeight,
   };
 });
 
@@ -175,13 +264,13 @@ const flowArrows = computed(() => {
   for (const column of columns) {
     const list = [...(byColumn.get(column) ?? [])].sort((a, b) => a.y - b.y);
     if (list.length < 2) continue;
-    const x = list[0].x + cardWidth / 2;
+    const x = list[0].x + widthOfColumn(column) / 2;
     for (let index = 0; index < list.length - 1; index += 1) {
       const from = list[index];
       const to = list[index + 1];
       vertical.push({
         id: `v-${from.id}-${to.id}`,
-        path: `M ${x} ${from.y + cardHeight + 2} L ${x} ${to.y - 4}`,
+        path: `M ${x} ${from.y + heightOfColumn(column) + 2} L ${x} ${to.y - 4}`,
         color: colorOf(column),
         marker: `lf-arrow-${column}`,
       });
@@ -200,8 +289,8 @@ const flowArrows = computed(() => {
     if (!from || !to) continue;
     // 二阶贝塞尔曲线：起止点均落在两列卡片之间的空隙内（卡片右缘 +2 / 左缘 -2），
     // 控制点位于列间隙中心并向下偏移，形成可见弯曲且不会被任务卡片遮挡。
-    const sx = from.x + cardWidth + 2;
-    const sy = from.y + cardHeight - 8;
+    const sx = from.x + widthOfColumn(from.column) + 2;
+    const sy = from.y + heightOfColumn(from.column) - 8;
     const tx = to.x - 2;
     const ty = to.y + 8;
     const cx = (sx + tx) / 2;
@@ -276,10 +365,16 @@ async function focus(id: string, scroll = true): Promise<void> {
   }
 }
 
-/** 点击节点：聚焦并切换到右侧「节点属性」页。 */
+/** 点击节点：7310 任务节点聚焦到右侧「任务流程」页，其余节点仍走「节点属性」。 */
 function focusNode(id: string): void {
   void focus(id, false);
-  pane.value = "node";
+  pane.value = localFlowDemoEnabled && byRef.value.has(id) ? "task-flow" : "node";
+}
+
+/** 任务流程页顶部切换阶段：聚焦该阶段首个任务节点，保持停留在任务流程页。 */
+function focusStageInTaskFlow(stepId: string): void {
+  const first = sdkArtifacts.value.find(item => item.stepId === stepId);
+  if (first) void focus(first.ref, false);
 }
 
 /** 步骤面板 Agent 编排联动中间关系图。 */
@@ -383,21 +478,35 @@ function closeReport(): void {
         <div ref="graphPanel" class="demo-graph-scroll" tabindex="0" aria-label="可滚动的分析图">
           <div class="demo-graph-canvas" :style="{ width: graph.width + 'px', height: graph.height + 'px' }">
             <span v-for="index in graph.visibleColumns - 1" :key="'sep' + index" class="demo-column-separator"
-              :style="{ left: index * columnWidth + 'px' }" aria-hidden="true" />
+              :style="{ left: separatorX(index) + 'px' }" aria-hidden="true" />
             <strong v-for="(label, index) in graphLabels.slice(0, graph.visibleColumns)" :key="label"
               class="demo-column-label"
-              :style="{ left: index * columnWidth + 16 + 'px', '--col-color': stepAccent(index, stepIds[index - 1]) }">{{ label }}</strong>
+              :style="{ left: columnX(index) + 'px', '--col-color': stepAccent(index, stepIds[index - 1]) }">{{ label }}</strong>
             <span v-for="index in graph.visibleColumns - 1" :key="'arrow' + index" class="demo-column-arrow"
-              :style="{ left: index * columnWidth - 7 + 'px', '--arrow-color': stepAccent(index, stepIds[index - 1]) }"
+              :style="{ left: separatorX(index) - 7 + 'px', '--arrow-color': stepAccent(index, stepIds[index - 1]) }"
               aria-hidden="true">→</span>
-            <button v-for="entry in graph.nodes" :key="entry.id" type="button" class="demo-graph-card"
-              :class="{ active: focused === entry.id, related: graphRelated.has(entry.id) }"
-              :data-kind="graphNodeKind(entry)"
-              :style="{ left: entry.x + 'px', top: entry.y + 'px', width: cardWidth + 'px', '--card-color': stepAccent(entry.column, stepIds[entry.column - 1]) }"
-              :aria-pressed="focused === entry.id" @click="focusNode(entry.id)">
-              <small>{{ 'level' in entry.item ? entry.item.level : entry.item.type }}</small>
-              <strong :title="graphNodeTitle(entry.item)">{{ graphNodeDisplay(entry.item) }}</strong>
-            </button>
+            <template v-for="entry in graph.nodes" :key="entry.id">
+              <BlueActionCard v-if="blueActionCardOf(entry.item)" :card="blueActionCardOf(entry.item)!"
+                class="demo-graph-business" :class="{ active: focused === entry.id }"
+                :style="{ left: entry.x + 'px', top: entry.y + 'px', width: businessCardWidth + 'px', height: businessCardHeight + 'px' }"
+                @click="focusNode(entry.id)" />
+              <IntentTaskCard v-else-if="intentCardOf(entry.item)" :card="intentCardOf(entry.item)!"
+                class="demo-graph-business" :class="{ active: focused === entry.id }"
+                :style="{ left: entry.x + 'px', top: entry.y + 'px', width: businessCardWidth + 'px', height: businessCardHeight + 'px' }"
+                @click="focusNode(entry.id)" />
+              <StageTaskCard v-else-if="stageTaskCardOf(entry.item)" :card="stageTaskCardOf(entry.item)!"
+                class="demo-graph-business" :class="{ active: focused === entry.id }"
+                :style="{ left: entry.x + 'px', top: entry.y + 'px', width: businessCardWidth + 'px', height: businessCardHeight + 'px' }"
+                @click="focusNode(entry.id)" />
+              <button v-else type="button" class="demo-graph-card"
+                :class="{ active: focused === entry.id, related: graphRelated.has(entry.id) }"
+                :data-kind="graphNodeKind(entry)"
+                :style="{ left: entry.x + 'px', top: entry.y + 'px', width: cardWidth + 'px', '--card-color': stepAccent(entry.column, stepIds[entry.column - 1]) }"
+                :aria-pressed="focused === entry.id" @click="focusNode(entry.id)">
+                <small>{{ 'level' in entry.item ? entry.item.level : entry.item.type }}</small>
+                <strong :title="graphNodeTitle(entry.item)">{{ graphNodeDisplay(entry.item) }}</strong>
+              </button>
+            </template>
             <svg v-if="localFlowDemoEnabled && (flowArrows.vertical.length || flowArrows.cross.length)"
               class="demo-flow-arrows" :width="graph.width" :height="graph.height" aria-hidden="true">
               <defs>
@@ -421,9 +530,12 @@ function closeReport(): void {
       </section>
 
       <aside class="demo-panel demo-inspector" aria-label="右侧检查器">
-        <div class="demo-tabs demo-inspector-switch" role="group" aria-label="检查器视图">
+        <div class="demo-tabs demo-inspector-switch" :class="{ 'demo-inspector-switch--four': localFlowDemoEnabled }"
+          role="group" aria-label="检查器视图">
           <button type="button" data-pane="step" :aria-pressed="pane === 'step'" @click="pane = 'step'">步骤</button>
           <button type="button" data-pane="deep" :aria-pressed="pane === 'deep'" @click="pane = 'deep'">运行日志</button>
+          <button v-if="localFlowDemoEnabled" type="button" data-pane="task-flow"
+            :aria-pressed="pane === 'task-flow'" @click="pane = 'task-flow'">任务流程</button>
           <button type="button" data-pane="node" :aria-pressed="pane === 'node'" @click="pane = 'node'">节点属性</button>
         </div>
         <CloudMapDeepAnalysisPanel v-if="pane === 'step'" ref="stepPanel" section="step" class="demo-inspector-pane" data-pane="step"
@@ -433,9 +545,12 @@ function closeReport(): void {
           @focus-step="focusStepFromOrchestration" />
         <CloudMapDeepAnalysisPanel v-else-if="pane === 'deep'" section="analysis" class="demo-inspector-pane"
           data-pane="deep" :deep="deep" :permissions="permissions" @preview="previewSdkDocument" @focus="focus($event, false)" />
+        <CloudMapTaskFlowPanel v-else-if="pane === 'task-flow'" class="demo-inspector-pane"
+          data-pane="task-flow" :node="focusedNode" :stages="flowSteps" :run-id="activeRunId"
+          :permissions="permissions" @select-stage="focusStageInTaskFlow" />
         <CloudMapNodePropertyPanel v-else class="demo-inspector-pane" data-pane="node" :node="focusedNode"
           :map-replay="deep.presetAnomalies.value.find(item => item.id === focused)?.mapReplay"
-          :run-id="activeRunId" :permissions="permissions" />
+          :run-id="activeRunId" :permissions="permissions" :hide-content="localFlowDemoEnabled" />
       </aside>
     </div>
 
@@ -837,6 +952,11 @@ button.demo-basket-card {
   pointer-events: none;
 }
 
+.demo-graph-business {
+  position: absolute;
+  z-index: 2;
+}
+
 .cloudmap-demo .demo-graph-card {
   box-sizing: border-box;
   height: 98px;
@@ -1079,10 +1199,18 @@ button.demo-basket-card {
   --demo-pane-color: var(--demo-accent);
 }
 
+[data-theme="dark-navy"] .demo-inspector [data-pane="task-flow"] {
+  --demo-pane-color: var(--demo-accent);
+}
+
 [data-theme="dark-navy"] .demo-inspector-switch {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   border-bottom: 1px solid var(--color-border);
+}
+
+[data-theme="dark-navy"] .demo-inspector-switch--four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 [data-theme="dark-navy"] .demo-inspector-switch button {

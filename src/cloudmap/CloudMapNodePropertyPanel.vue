@@ -17,6 +17,10 @@ const props = defineProps<{
   runId?: string;
   permissions?: string[];
   mapReplay?: unknown;
+  /** 面板标题；7310「任务流程」页复用本组件时传入自定义标题。 */
+  heading?: string;
+  /** 仅展示节点基础属性，不展示任务产出内容（7310 节点属性页使用）。 */
+  hideContent?: boolean;
 }>();
 
 const sdkNode = computed(() => props.node && "stepId" in props.node
@@ -108,7 +112,7 @@ async function showEntity(blockId: string, entityRef: string) {
   <section class="node-prop" aria-label="节点属性">
     <template v-if="node">
       <header class="node-prop__head">
-        <h3>节点属性</h3>
+        <h3>{{ heading ?? '节点属性' }}</h3>
         <span class="node-prop__badge" :data-status="sdkNode?.status ?? 'input'">{{ sdkNode ? statusLabel(sdkNode.status)
           : '输入' }}</span>
       </header>
@@ -126,14 +130,14 @@ async function showEntity(blockId: string, entityRef: string) {
       </section>
       <MapTrackReplay v-if="observation && mapReplay !== undefined" :key="observation.id" :input="mapReplay" />
 
-      <nav v-if="canAsk" class="node-prop__tabs" aria-label="节点内容">
+      <nav v-if="canAsk && !hideContent" class="node-prop__tabs" aria-label="节点内容">
         <button type="button" :aria-pressed="tab === 'result'" @click="tab = 'result'">结果</button>
         <button type="button" :aria-pressed="tab === 'questions'" @click="tab = 'questions'">问答</button>
       </nav>
-      <CloudMapNodeQuestions v-if="tab === 'questions' && sdkNode && runId && canAsk"
+      <CloudMapNodeQuestions v-if="tab === 'questions' && sdkNode && runId && canAsk && !hideContent"
         :key="JSON.stringify([runId, sdkNode.ref])" :run-id="runId"
         :step-id="sdkNode.stepId" :output-key="sdkNode.outputKey" />
-      <template v-else-if="sdkNode">
+      <template v-else-if="sdkNode && !hideContent">
         <CloudMapPresentationBlocks v-if="sdkNode.presentation"
           :key="JSON.stringify([sdkNode.ref, sdkNode.presentation.revision])"
           :presentation="sdkNode.presentation" @entity="showEntity" />
